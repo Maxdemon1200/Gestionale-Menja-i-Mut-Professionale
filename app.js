@@ -4,16 +4,19 @@ const HAS_SUPABASE = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window
 const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
 const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications'];
 let state = Object.fromEntries(TABLES.map(t => [t, []]));
-let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null;
+let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti'};
 const app = document.getElementById('app');
 const $ = (s, r=document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const euro = v => new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'}).format(Number(v||0));
 const fmtDate = v => v ? new Intl.DateTimeFormat('it-IT').format(new Date(v.length===10 ? v+'T12:00:00' : v)) : '—';
 const fmtTime = v => v ? new Intl.DateTimeFormat('it-IT',{hour:'2-digit',minute:'2-digit'}).format(new Date(v)) : '';
-function todayISO(){ return new Date().toISOString().slice(0,10); }
+function todayISO(){ const d=new Date(); return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10); }
+function addDaysISO(iso,days){ const d=new Date(iso+'T12:00:00'); d.setDate(d.getDate()+days); return d.toISOString().slice(0,10); }
+function isInteracting(){ return Boolean(document.querySelector('.modal-backdrop')) || ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName); }
+function friendlyError(e){ const m=String(e?.message||e||'Errore imprevisto'); if(/row-level security|permission denied/i.test(m)) return 'Operazione non consentita dai permessi. Aggiorna la pagina o contatta Menja i Mut.'; if(/duplicate key|unique/i.test(m)) return 'Dato già presente: controlla codice o lotto.'; if(/fetch|network/i.test(m)) return 'Connessione assente o instabile: riprova.'; return m; }
 function uid(){ return crypto.randomUUID ? crypto.randomUUID() : 'id-'+Date.now()+'-'+Math.random().toString(16).slice(2); }
-function toast(msg){ const t=$('#toast'); t.textContent=msg; t.hidden=false; setTimeout(()=>t.hidden=true,4200); }
+let toastTimer=null; function toast(msg){ const t=$('#toast'); t.textContent=msg; t.hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.hidden=true,5200); }
 function isAdmin(){ return profile?.role === 'admin' && profile?.approved; }
 function myCustomer(){ return state.customers.find(c=>c.id===profile?.customer_id) || null; }
 function customerName(id){ return state.customers.find(c=>c.id===id)?.name || 'Cliente'; }
@@ -52,7 +55,7 @@ async function loadData(){
   if(!HAS_SUPABASE){ saveDemo(); return; }
   const results = await Promise.all(TABLES.map(async t=>{
     const {data,error} = await sb.from(t).select('*').limit(2000);
-    if(error) console.warn(t,error.message);
+    if(error){ console.warn(t,error.message); if(!['push_subscriptions'].includes(t)) setTimeout(()=>toast('Alcuni dati non sono stati caricati: '+friendlyError(error)),0); }
     return [t,data||[]];
   }));
   state = Object.fromEntries(results);
@@ -75,6 +78,7 @@ async function dbUpdate(table,id,patch){
   if(error) throw error;
   const i=state[table].findIndex(x=>x.id===id); if(i>=0) state[table][i]=data; return data;
 }
+async function rpcOrFallback(name,args,fallback){ const {data,error}=await sb.rpc(name,args); if(!error) return data; if(/function|schema cache|PGRST202/i.test(error.message||'')) return fallback(); throw error; }
 async function dbDelete(table,id){
   if(!HAS_SUPABASE){ state[table]=state[table].filter(x=>x.id!==id); saveDemo(); return; }
   const {error}=await sb.from(table).delete().eq('id',id); if(error) throw error;
@@ -82,8 +86,8 @@ async function dbDelete(table,id){
 }
 async function refresh(silent=false){
   if(HAS_SUPABASE && user){
-    const {data} = await sb.from('profiles').select('*').eq('id',user.id).single();
-    profile=data;
+    const {data,error} = await sb.from('profiles').select('*').eq('id',user.id).single();
+    if(error) throw error; profile=data;
   }
   await loadData();
   if(!silent) render();
@@ -102,7 +106,7 @@ async function init(){
     if(profile) render(); else renderAuth();
   }
   clearInterval(pollTimer);
-  pollTimer=setInterval(async()=>{ if(user && profile?.approved) { const before=unreadChat(); await loadData(); if(unreadChat()>before) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); render(); } },7000);
+  pollTimer=setInterval(async()=>{ if(user && profile?.approved && !document.hidden) { const before=unreadChat(); const beforeFp=JSON.stringify(state); await loadData(); const changed=JSON.stringify(state)!==beforeFp; if(unreadChat()>before) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); if(changed && !isInteracting()) render(); else if(changed) updateBadges(); } },10000);
 }
 function renderAuth(mode='login',error=''){
   app.innerHTML = `<main class="auth-wrap"><section class="auth-card">
@@ -112,18 +116,18 @@ function renderAuth(mode='login',error=''){
     ${!HAS_SUPABASE?'<div class="notice"><strong>Modalità demo locale:</strong> Supabase non è ancora configurato in config.js. I dati restano solo in questo browser.</div>':''}
     ${error?`<div class="notice error">${esc(error)}</div>`:''}
     <form id="authForm" class="form">
-      ${mode==='register'?`<label>Nome / ragione sociale<input name="full_name" required autocomplete="name"></label>
+      ${mode==='register'?`<label>Nome / ragione sociale<input name="full_name" required autocomplete="name" maxlength="120"></label><label>Telefono<input name="phone" type="tel" autocomplete="tel" maxlength="30"></label>
       <label>Tipo cliente<select name="customer_type"><option value="azienda">Azienda</option><option value="privato">Privato</option></select></label>`:''}
       <label>Email<input name="email" type="email" required autocomplete="email"></label>
       <label>Password<input name="password" type="password" required minlength="6" autocomplete="${mode==='register'?'new-password':'current-password'}"></label>
       <button class="primary">${mode==='register'?'Registrati':'Accedi'}</button>
     </form>
     <div class="row between" style="margin-top:14px">
-      <button class="ghost" id="switchAuth">${mode==='register'?'Hai già un account? Accedi':'Nuovo cliente? Registrati'}</button>
+      ${mode==='login'&&HAS_SUPABASE?'<button class="ghost" id="resetPassword" type="button">Password dimenticata?</button>':''}<button class="ghost" id="switchAuth">${mode==='register'?'Hai già un account? Accedi':'Nuovo cliente? Registrati'}</button>
     </div>
     ${!HAS_SUPABASE?`<div class="row" style="margin-top:12px"><button id="demoAdmin">Demo amministratore</button><button id="demoClient">Demo cliente</button></div>`:''}
   </section></main>`;
-  $('#switchAuth').onclick=()=>renderAuth(mode==='register'?'login':'register');
+  $('#switchAuth').onclick=()=>renderAuth(mode==='register'?'login':'register'); const rp=$('#resetPassword'); if(rp) rp.onclick=async()=>{const email=$('#authForm [name=email]').value.trim(); if(!email) return renderAuth('login','Inserisci prima la tua email.'); const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.href.split('#')[0]}); if(error) renderAuth('login',friendlyError(error)); else toast('Email di recupero inviata. Controlla anche lo spam.');};
   if(!HAS_SUPABASE){
     $('#demoAdmin').onclick=()=>{profile=state.profiles.find(p=>p.role==='admin');user={id:profile.id,email:profile.email};localStorage.setItem('menja-demo-profile',profile.id);render();};
     $('#demoClient').onclick=()=>{profile=state.profiles.find(p=>p.role==='cliente'&&p.approved);user={id:profile.id,email:profile.email};localStorage.setItem('menja-demo-profile',profile.id);render();};
@@ -133,7 +137,7 @@ function renderAuth(mode='login',error=''){
     try{
       if(HAS_SUPABASE){
         if(mode==='register'){
-          const {error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{data:{full_name:f.get('full_name'),customer_type:f.get('customer_type')}}});
+          const {error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{data:{full_name:f.get('full_name'),customer_type:f.get('customer_type'),phone:f.get('phone')},emailRedirectTo:location.href.split('#')[0]}});
           if(error) throw error;
           toast('Registrazione inviata. Attendi approvazione e conferma email se attiva.');
           renderAuth('login');
@@ -147,7 +151,7 @@ function renderAuth(mode='login',error=''){
           state.profiles.push(p); saveDemo(); toast('Registrazione demo inviata: entra come admin demo per approvarla.'); renderAuth('login');
         } else renderAuth('login','In demo usa i pulsanti Demo amministratore / Demo cliente.');
       }
-    }catch(err){ renderAuth(mode,err.message); }
+    }catch(err){ renderAuth(mode,friendlyError(err)); }
   };
 }
 async function logout(){
@@ -175,12 +179,13 @@ function navItems(){
   ];
   return [['dashboard','La mia area'],['new-order','Nuovo ordine'],['orders','I miei ordini'],['deliveries','Consegne / ritiri'],['invoices','Fatture'],['chat','Chat con Menja i Mut']];
 }
+function updateBadges(){ document.querySelectorAll('[data-section=chat] .badge').forEach(b=>b.textContent=unreadChat()); }
 function render(){
   if(!profile) return renderAuth();
   if(!profile.approved){
     app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut">
     <h1>Account in attesa di approvazione</h1><p class="muted">La registrazione è stata ricevuta. Menja i Mut deve approvare il tuo account prima che tu possa vedere catalogo, ordini e chat.</p>
-    <button onclick="logout()">Esci</button></section></main>`; return;
+    <div class="row"><button class="primary" onclick="refresh()">Controlla approvazione</button><button onclick="logout()">Esci</button></div><p class="muted">Se sei stato appena approvato, premi “Controlla approvazione” senza registrarti di nuovo.</p></section></main>`; return;
   }
   const items=navItems();
   if(!items.some(i=>i[0]===section)) section='dashboard';
@@ -193,10 +198,10 @@ function render(){
       <p class="muted" style="font-size:.82rem">${HAS_SUPABASE?'Dati protetti da Supabase RLS':'Modalità demo locale'}</p>
     </aside>
     <main class="main">
-      <div class="topbar"><div><button class="mobile-menu" onclick="document.getElementById('sidebar').classList.toggle('open')">☰ Menu</button>
+      <div class="topbar"><div><button class="mobile-menu" aria-label="Apri menu" onclick="document.getElementById('sidebar').classList.toggle('open')">☰ Menu</button>
       <h1>${esc(items.find(i=>i[0]===section)?.[1]||'Gestionale')}</h1>
       <p>${isAdmin()?'Controllo completo di Menja i Mut':'Vedi solo ordini, consegne, fatture e chat della tua area'}</p></div>
-      <div class="row"><span class="pill">${unreadNotifications()} notifiche</span><button onclick="refresh()">Aggiorna</button></div></div>
+      <div class="row"><button class="pill" onclick="showNotifications()" aria-label="Apri notifiche">${unreadNotifications()} notifiche</button><button onclick="refresh()">Aggiorna</button></div></div>
       <div id="content">${renderSection()}</div>
     </main></div>`;
   document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{section=b.dataset.section;render();});
@@ -210,9 +215,10 @@ function setupRealtime(){
       const m=payload.new;
       if((isAdmin()&&m.sender_role==='cliente')||(!isAdmin()&&m.sender_role==='admin'&&m.customer_id===profile.customer_id))
         notifyBrowser('Menja i Mut','Nuovo messaggio in chat');
-      await loadData(); render();
+      await loadData(); if(!isInteracting()) render(); else updateBadges();
     })
-    .on('postgres_changes',{event:'*',schema:'public',table:'orders'},async()=>{await loadData();render();})
+    .on('postgres_changes',{event:'INSERT',schema:'public',table:'notifications'},async payload=>{await loadData(); if(!isInteracting()) render(); else updateBadges();})
+    .on('postgres_changes',{event:'*',schema:'public',table:'orders'},async()=>{await loadData(); if(!isInteracting()) render();})
     .subscribe();
 }
 function renderSection(){
@@ -241,7 +247,7 @@ function viewDashboard(){
     <div class="card"><h3>Avvisi</h3><div class="kpi">${low.length+state.profiles.filter(p=>!p.approved).length}</div><p class="muted">scorte basse / approvazioni</p></div>`:''}
     <div class="card"><h3>Messaggi non letti</h3><div class="kpi">${unreadChat()}</div><button class="primary" onclick="go('chat')">Apri chat</button></div>
   </div>
-  <section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('${isAdmin()?'orders':'new-order'}')">${isAdmin()?'Vedi ordini':'Nuovo ordine'}</button></div>
+  ${isAdmin()?dashboardAlerts():customerAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('${isAdmin()?'orders':'new-order'}')">${isAdmin()?'Vedi ordini':'Nuovo ordine'}</button></div>
   ${ordersTable(orders.slice(-8).reverse())}</section>`;
 }
 function go(s){ section=s; render(); }
@@ -249,23 +255,24 @@ function viewApprovals(){
   const pending=state.profiles.filter(p=>!p.approved);
   return `<div class="notice">Approva solo clienti conosciuti. All’approvazione viene creata/collegata la scheda cliente e il cliente vedrà solo i propri dati grazie a RLS.</div>
   <section class="section">${table(['Nome','Email','Tipo','Registrazione','Azioni'],pending.map(p=>`<tr><td>${esc(p.full_name||'—')}</td><td>${esc(p.email)}</td><td>${esc(p.customer_type||'—')}</td><td>${fmtDate(p.created_at)}</td>
-  <td><button class="primary small" onclick="approveProfile('${p.id}')">Approva</button></td></tr>`))}</section>
+  <td><button class="primary small" onclick="approveProfile('${p.id}')">Approva</button> <button class="small danger" onclick="rejectProfile('${p.id}')">Rifiuta</button></td></tr>`))}</section>
   <section class="section"><h2>Utenti approvati</h2>${table(['Nome','Email','Ruolo','Cliente collegato'],state.profiles.filter(p=>p.approved).map(p=>`<tr><td>${esc(p.full_name||'—')}</td><td>${esc(p.email)}</td><td>${esc(p.role)}</td><td>${esc(customerName(p.customer_id))}</td></tr>`))}</section>`;
 }
 async function approveProfile(id){
   try{
     const p=state.profiles.find(x=>x.id===id); if(!p) return;
     let customer=state.customers.find(c=>c.email && c.email.toLowerCase()===p.email.toLowerCase());
-    if(!customer) customer=await dbInsert('customers',{name:p.full_name||p.email,type:p.customer_type||'privato',email:p.email,active:true});
+    if(!customer) customer=await dbInsert('customers',{name:p.full_name||p.email,type:p.customer_type||'privato',email:p.email,phone:p.phone||'',active:true});
     await dbUpdate('profiles',id,{approved:true,customer_id:customer.id,role:'cliente'});
     await dbInsert('notifications',{recipient_role:'cliente',recipient_customer_id:customer.id,title:'Account approvato',body:'Ora puoi ordinare e chattare con Menja i Mut.',link_section:'dashboard'});
     toast('Cliente approvato.'); render();
   }catch(e){ toast(e.message); }
 }
 function viewCustomers(){
-  return `<div class="section-head"><h2>Clienti</h2><button class="primary" onclick="customerForm()">+ Cliente</button></div>
-  ${table(['Nome','Tipo','Referente','Telefono','Email','Consegna','Azioni'],state.customers.map(c=>`<tr><td><strong>${esc(c.name)}</strong></td><td>${esc(c.type)}</td><td>${esc(c.contact_name||'—')}</td><td>${esc(c.phone||'—')}</td><td>${esc(c.email||'—')}</td><td>${esc(c.delivery_address||c.address||'—')}</td>
-  <td><button class="small" onclick="customerForm('${c.id}')">Modifica</button> <button class="small" onclick="openChat('${c.id}')">Chat</button></td></tr>`))}`;
+  const q=filters.customers.toLowerCase(); const rows=state.customers.filter(c=>!q||JSON.stringify(c).toLowerCase().includes(q));
+  return `<div class="section-head"><h2>Clienti</h2><button class="primary" onclick="customerForm()">+ Cliente</button></div><div class="toolbar"><input aria-label="Cerca clienti" placeholder="Cerca nome, telefono, email, città…" value="${esc(filters.customers)}" oninput="filters.customers=this.value;render();restoreFocus(this)"></div>
+  ${table(['Nome','Tipo','Referente','Telefono','Email','Consegna','Azioni'],rows.map(c=>`<tr><td><strong>${esc(c.name)}</strong></td><td>${esc(c.type)}</td><td>${esc(c.contact_name||'—')}</td><td>${esc(c.phone||'—')}</td><td>${esc(c.email||'—')}</td><td>${esc(c.delivery_address||c.address||'—')}</td>
+  <td><button class="small" onclick="customerForm('${c.id}')">Modifica</button> <button class="small" onclick="openChat('${c.id}')">Chat</button> <button class="small" onclick="toggleCustomer('${c.id}')">${c.active===false?'Riattiva':'Disattiva'}</button></td></tr>`))}`;
 }
 function viewProducts(){
   return `<div class="notice">Prezzi fissati: aziende <strong>3,00 € + IVA</strong>, minimo 50 basi e consegna; privati <strong>3,50 €</strong>, ritiro.</div>
@@ -277,12 +284,13 @@ function ordersTable(orders){
     const allocs=state.lot_allocations.filter(a=>a.order_id===o.id);
     const lotText=allocs.map(a=>{const l=state.lots.find(x=>x.id===a.lot_id);return `${l?.code||'lotto'} ×${a.quantity}`;}).join(', ')||'—';
     return `<tr><td>${fmtDate(o.created_at)}<br><span class="muted">richiesto ${fmtDate(o.requested_date)}</span></td><td>${esc(customerName(o.customer_id))}</td><td>${esc(state.customers.find(c=>c.id===o.customer_id)?.type||'')}</td><td>${esc(o.fulfillment)}</td><td><strong>${euro(o.total)}</strong></td><td>${statusPill(o.status)}</td><td>${esc(lotText)}</td>
-    <td>${isAdmin()?`<button class="small" onclick="orderAdmin('${o.id}')">Gestisci</button>`:`<button class="small" onclick="orderDetails('${o.id}')">Dettagli</button>`}</td></tr>`;
+    <td>${isAdmin()?`<button class="small" onclick="orderAdmin('${o.id}')">Gestisci</button>`:`<button class="small" onclick="orderDetails('${o.id}')">Dettagli</button>`} <button class="small" onclick="printOrder('${o.id}')">Stampa</button>${!isAdmin()&&o.status==='nuovo'?` <button class="small danger" onclick="cancelOwnOrder('${o.id}')">Annulla</button>`:''}</td></tr>`;
   }));
 }
 function viewOrders(){
-  const orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
-  return `<div class="section-head"><h2>${isAdmin()?'Ordini':'I miei ordini'}</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div>${ordersTable([...orders].reverse())}`;
+  let orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
+  const q=filters.orders.toLowerCase(); orders=orders.filter(o=>(filters.orderStatus==='tutti'||o.status===filters.orderStatus)&&(!q||(customerName(o.customer_id)+' '+o.status+' '+o.requested_date).toLowerCase().includes(q)));
+  return `<div class="section-head"><h2>${isAdmin()?'Ordini':'I miei ordini'}</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select></div>${ordersTable([...orders].reverse())}`;
 }
 function viewNewOrder(){
   const customer=isAdmin()?null:myCustomer();
@@ -291,8 +299,8 @@ function viewNewOrder(){
   <form id="orderForm" class="form-grid">
     ${isAdmin()?`<label>Cliente<select name="customer_id" required>${state.customers.map(c=>`<option value="${c.id}">${esc(c.name)} (${esc(c.type)})</option>`).join('')}</select></label>`:''}
     <label>Prodotto<select name="product_id" required>${state.products.filter(p=>p.active!==false).map(p=>`<option value="${p.id}">${esc(p.name)} ${esc(p.format||'')}</option>`).join('')}</select></label>
-    <label>Quantità basi<input name="quantity" type="number" min="1" value="${type==='azienda'?50:2}" required></label>
-    <label>Data richiesta<input name="requested_date" type="date" value="${todayISO()}" required></label>
+    <label>Quantità basi<input name="quantity" type="number" step="1" min="${type==='azienda'?50:1}" value="${type==='azienda'?50:2}" required></label>
+    <label>Data richiesta<input name="requested_date" type="date" min="${todayISO()}" value="${todayISO()}" required></label>
     <label>Fascia oraria<input name="time_slot" placeholder="es. 10:00–12:00"></label>
     <label>Modalità<select name="fulfillment"><option value="${type==='azienda'?'consegna':'ritiro'}">${type==='azienda'?'Consegna':'Ritiro'}</option>${isAdmin()?'<option value="consegna">Consegna</option><option value="ritiro">Ritiro</option>':''}</select></label>
     <label class="full">Indirizzo / note<textarea name="notes" rows="3" placeholder="Indirizzo consegna o note"></textarea></label>
@@ -318,16 +326,16 @@ function bindNewOrder(){
       const product=state.products.find(p=>p.id===form.product_id.value);
       const qty=Number(form.quantity.value);
       if(!customer||!product) throw new Error('Cliente o prodotto mancante.');
-      if(customer.type==='azienda'&&qty<50) throw new Error('Ordine minimo aziende: 50 basi.');
+      if(!Number.isInteger(qty)||qty<1) throw new Error('Inserisci una quantità intera valida.'); if(customer.type==='azienda'&&qty<50) throw new Error('Ordine minimo aziende: 50 basi.'); if(form.requested_date.value<todayISO()) throw new Error('La data richiesta non può essere passata.'); if(customer.type==='azienda'&&!(customer.delivery_address||customer.address||form.notes.value.trim())) throw new Error('Inserisci indirizzo di consegna nelle note o nella scheda cliente.'); const submitBtn=form.querySelector('button.primary'); submitBtn.disabled=true; submitBtn.textContent='Invio in corso…';
       const fulfillment=customer.type==='privato'&&!isAdmin()?'ritiro':form.fulfillment.value;
       const unit=customer.type==='azienda'?Number(product.price_business):Number(product.price_private);
       const subtotal=qty*unit, vat=customer.type==='azienda'?subtotal*Number(product.vat_rate||0)/100:0;
       const order=await dbInsert('orders',{customer_id:customer.id,status:'nuovo',fulfillment,requested_date:form.requested_date.value,time_slot:form.time_slot.value,address:customer.delivery_address||customer.address||'',notes:form.notes.value,subtotal,vat_total:vat,total:subtotal+vat,created_by:profile.id});
       await dbInsert('order_items',{order_id:order.id,product_id:product.id,product_name:product.name,quantity:qty,unit_price:unit,vat_rate:product.vat_rate});
-      await dbInsert('deliveries',{order_id:order.id,customer_id:customer.id,scheduled_date:form.requested_date.value,time_slot:form.time_slot.value,address:customer.delivery_address||customer.address||'',status:'da_preparare'});
+      if(isAdmin()||!HAS_SUPABASE) await dbInsert('deliveries',{order_id:order.id,customer_id:customer.id,scheduled_date:form.requested_date.value,time_slot:form.time_slot.value,address:customer.delivery_address||customer.address||form.notes.value||'',status:'da_preparare'});
       if(!isAdmin()) await dbInsert('notifications',{recipient_role:'admin',recipient_customer_id:customer.id,title:'Nuovo ordine',body:`${customer.name}: ${qty} basi`,link_section:'orders'});
       toast('Ordine inviato.'); section='orders'; render();
-    }catch(err){ toast(err.message); }
+    }catch(err){ toast(friendlyError(err)); const b=form.querySelector('button.primary'); if(b){b.disabled=false;b.textContent='Invia ordine';} }
   };
 }
 function orderDetails(id){
@@ -353,7 +361,7 @@ function orderAdmin(id){
     </form>
     <hr><h3>Scegli lotto</h3>
     <form id="allocForm" class="form-grid">
-      <label>Lotto disponibile<select name="lot_id" required>${state.lots.filter(l=>Number(l.quantity_available)>0).map(l=>`<option value="${l.id}">${esc(l.code)} · scad. ${fmtDate(l.expiry_date)} · disp. ${l.quantity_available}</option>`).join('')}</select></label>
+      <label>Lotto disponibile<select name="lot_id" required>${state.lots.filter(l=>Number(l.quantity_available)>0&&l.status!=='bloccato').sort((a,b)=>String(a.expiry_date).localeCompare(String(b.expiry_date))).map(l=>`<option value="${l.id}">${esc(l.code)} · scad. ${fmtDate(l.expiry_date)} · disp. ${l.quantity_available}</option>`).join('')}</select></label>
       <label>Quantità<input name="quantity" type="number" min="1" value="${Math.max(1,needed-assigned)}" required></label>
       <div class="full"><button class="primary">Assegna lotto</button></div>
     </form>
@@ -363,20 +371,21 @@ function orderAdmin(id){
     e.preventDefault();const f=new FormData(e.target);const lot=state.lots.find(l=>l.id===f.get('lot_id'));const qty=Number(f.get('quantity'));
     try{
       if(!lot) throw new Error('Nessun lotto disponibile: completa una produzione.');
-      if(qty>Number(lot.quantity_available)) throw new Error('Quantità superiore alla giacenza del lotto.');
-      const existing=state.lot_allocations.find(a=>a.order_id===id&&a.lot_id===lot.id);
-      if(existing) await dbUpdate('lot_allocations',existing.id,{quantity:Number(existing.quantity)+qty});
-      else await dbInsert('lot_allocations',{order_id:id,lot_id:lot.id,quantity:qty});
-      await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)-qty,status:Number(lot.quantity_available)-qty<=0?'esaurito':lot.status});
+      if(qty>Number(lot.quantity_available)) throw new Error('Quantità superiore alla giacenza del lotto.'); if(lot.expiry_date<todayISO()&&!confirm('Questo lotto risulta scaduto. Assegnarlo comunque?')) return;
+      if(HAS_SUPABASE){ await rpcOrFallback('allocate_lot',{p_order_id:id,p_lot_id:lot.id,p_quantity:qty},async()=>{const existing=state.lot_allocations.find(a=>a.order_id===id&&a.lot_id===lot.id); if(existing) await dbUpdate('lot_allocations',existing.id,{quantity:Number(existing.quantity)+qty}); else await dbInsert('lot_allocations',{order_id:id,lot_id:lot.id,quantity:qty}); await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)-qty,status:Number(lot.quantity_available)-qty<=0?'esaurito':lot.status});}); await loadData(); }
+      else { const existing=state.lot_allocations.find(a=>a.order_id===id&&a.lot_id===lot.id);
+        if(existing) await dbUpdate('lot_allocations',existing.id,{quantity:Number(existing.quantity)+qty});
+        else await dbInsert('lot_allocations',{order_id:id,lot_id:lot.id,quantity:qty});
+        await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)-qty,status:Number(lot.quantity_available)-qty<=0?'esaurito':lot.status}); }
       toast('Lotto assegnato.'); closeModal(); render();
-    }catch(err){toast(err.message);}
+    }catch(err){toast(friendlyError(err));}
   };
 }
 async function removeAllocation(id,orderId){
   const a=state.lot_allocations.find(x=>x.id===id); if(!a) return;
-  const lot=state.lots.find(l=>l.id===a.lot_id);
-  if(lot) await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)+Number(a.quantity),status:'in_magazzino'});
-  await dbDelete('lot_allocations',id); closeModal(); render();
+  if(HAS_SUPABASE){ try{await rpcOrFallback('remove_lot_allocation',{p_allocation_id:id},async()=>{const lot=state.lots.find(l=>l.id===a.lot_id); if(lot) await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)+Number(a.quantity),status:'in_magazzino'}); await dbDelete('lot_allocations',id);});}catch(e){toast(friendlyError(e));return;} await loadData(); }
+  else { const lot=state.lots.find(l=>l.id===a.lot_id); if(lot) await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)+Number(a.quantity),status:'in_magazzino'}); await dbDelete('lot_allocations',id); }
+  closeModal(); render();
 }
 
 function viewProduction(){
@@ -399,8 +408,8 @@ async function completeProduction(id){
   toast('Produzione completata e lotto caricato.'); render();
 }
 function viewLots(){
-  return `<div class="section-head"><h2>Lotti basi</h2></div>
-  ${table(['Codice','Prodotto','Produzione','Scadenza','Iniziali','Disponibili','Stato'],[...state.lots].reverse().map(l=>`<tr><td><strong>${esc(l.code)}</strong></td><td>${esc(productName(l.product_id))}</td><td>${fmtDate(l.production_date)}</td><td>${fmtDate(l.expiry_date)}</td><td>${l.quantity_initial}</td><td>${l.quantity_available}</td><td>${statusPill(l.status)}</td></tr>`))}`;
+  return `<div class="section-head"><h2>Lotti basi</h2><span class="muted">FIFO: usa prima le scadenze più vicine</span></div>
+  ${table(['Codice','Prodotto','Produzione','Scadenza','Iniziali','Disponibili','Stato','Azioni'],[...state.lots].sort((a,b)=>String(a.expiry_date).localeCompare(String(b.expiry_date))).map(l=>`<tr><td><strong>${esc(l.code)}</strong></td><td>${esc(productName(l.product_id))}</td><td>${fmtDate(l.production_date)}</td><td>${fmtDate(l.expiry_date)}${l.expiry_date<todayISO()?' ⚠️':''}</td><td>${l.quantity_initial}</td><td>${l.quantity_available}</td><td>${statusPill(l.status)}</td><td><button class="small" onclick="printLotLabel('${l.id}')">Etichetta</button> <button class="small" onclick="lotTrace('${l.id}')">Tracciabilità</button></td></tr>`))}`;
 }
 function viewIngredients(){
   return `<div class="section-head"><h2>Ingredienti e lotti fornitore</h2><div class="row"><button onclick="ingredientForm()">+ Ingrediente</button><button class="primary" onclick="ingredientLotForm()">+ Lotto fornitore</button></div></div>
@@ -420,7 +429,7 @@ function viewDeliveries(){
   const rows=isAdmin()?state.deliveries:state.deliveries.filter(d=>d.customer_id===profile.customer_id);
   return `<div class="section-head"><h2>Consegne / ritiri</h2></div>
   ${table(['Data','Cliente','Fascia','Indirizzo','DDT','Stato','Azioni'],[...rows].reverse().map(d=>`<tr><td>${fmtDate(d.scheduled_date)}</td><td>${esc(customerName(d.customer_id))}</td><td>${esc(d.time_slot||'—')}</td><td>${esc(d.address||'—')}</td><td>${esc(d.ddt_number||'—')}</td><td>${statusPill(d.status)}</td>
-  <td>${isAdmin()?`<button class="small" onclick="deliveryForm('${d.id}')">Gestisci</button>`:''}</td></tr>`))}`;
+  <td>${isAdmin()?`<button class="small" onclick="deliveryForm('${d.id}')">Gestisci</button>`:''} <button class="small" onclick="printDelivery('${d.id}')">DDT</button></td></tr>`))}`;
 }
 function viewInvoices(){
   const invoices=isAdmin()?state.invoices:state.invoices.filter(i=>i.customer_id===profile.customer_id);
@@ -435,7 +444,7 @@ function viewHaccp(){
   const pct=checks.length?Math.round(done/checks.length*100):0;
   return `<div class="card"><div class="row between"><div><h3>Checklist HACCP giornaliera</h3><p class="muted">Attrezzature già inserite: spunti fatto/non fatto e si salva automaticamente.</p></div>
   <div class="row"><input id="haccpDate" type="date" value="${haccpDate}" style="width:auto"><button onclick="haccpEquipmentForm()">+ Attrezzatura</button><button class="primary" onclick="ensureHaccpDay()">Apri giornata</button></div></div>
-  <p><strong>${pct}% completato</strong> · ${done}/${checks.length} controlli fatti ${day?.closed?'· giornata chiusa':''}</p></div>
+  <p><strong>${pct}% completato</strong> · ${done}/${checks.length} controlli fatti ${day?.closed?'· giornata chiusa':''}</p>${day?`<div class="row"><button onclick="toggleHaccpClose('${day.id}')">${day.closed?'Riapri giornata':'Chiudi giornata'}</button><button onclick="printHaccpDay()">Stampa scheda</button></div>`:''}</div>
   <section class="section check-list">${checks.length?checks.map(c=>{
     const item=state.haccp_items.find(i=>i.id===c.item_id);
     return `<div class="check ${c.done===true?'done':c.done===false?'notdone':''}"><div><strong>${esc(item?.equipment||'Controllo')}</strong><br><span class="muted">${esc(item?.check_type||'')} · atteso: ${esc(item?.expected_value||'—')}</span>
@@ -457,7 +466,7 @@ async function ensureHaccpDay(){
   }
   toast('Checklist pronta.'); render();
 }
-async function setHaccp(id,done){
+async function setHaccp(id,done){ const check=state.haccp_checks.find(c=>c.id===id); const day=state.haccp_days.find(d=>d.id===check?.day_id); if(day?.closed) return toast('Giornata HACCP chiusa: riaprila per modificare.');
   const value=document.querySelector(`[data-haccp-value="${id}"]`)?.value||'';
   const notes=document.querySelector(`[data-haccp-note="${id}"]`)?.value||'';
   await dbUpdate('haccp_checks',id,{done,value,notes,corrective_action:done?'':notes,checked_at:new Date().toISOString()});
@@ -484,7 +493,7 @@ function viewChat(){
   if(!selectedCustomerChat||!customers.some(c=>c.id===selectedCustomerChat)) selectedCustomerChat=customers[0]?.id||null;
   const messages=state.chat_messages.filter(m=>m.customer_id===selectedCustomerChat).sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
   return `<div class="chat-layout">
-    <aside class="conversations" id="conversations">${customers.map(c=>{
+    <aside class="conversations" id="conversations">${isAdmin()?`<div class="chat-search"><input aria-label="Cerca conversazioni" placeholder="Cerca cliente…" value="${esc(filters.chat)}" oninput="filters.chat=this.value;render();restoreFocus(this)"></div>`:''}${customers.filter(c=>!filters.chat||c.name.toLowerCase().includes(filters.chat.toLowerCase())).map(c=>{
       const last=[...state.chat_messages].filter(m=>m.customer_id===c.id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
       return `<button class="conv ${c.id===selectedCustomerChat?'active':''}" onclick="openChat('${c.id}')"><strong><span>${esc(c.name)}</span>${unreadChat(c.id)?`<span class="badge">${unreadChat(c.id)}</span>`:''}</strong><span>${esc(last?.body||'Nessun messaggio')}</span></button>`;
     }).join('')||'<div class="empty">Nessun cliente.</div>'}</aside>
@@ -527,11 +536,11 @@ function viewStats(){
   <div class="card"><h3>Basi ordinate</h3><div class="kpi">${basesSold}</div></div>
   <div class="card"><h3>Valore ordini</h3><div class="kpi">${euro(orders.reduce((a,o)=>a+Number(o.total||0),0))}</div></div>
   <div class="card"><h3>Clienti</h3><div class="kpi">${state.customers.length}</div></div></div>
-  <section class="section"><h2>Clienti per valore ordini</h2>${table(['Cliente','Tipo','Valore'],Object.entries(byCustomer).sort((a,b)=>b[1]-a[1]).map(([id,v])=>`<tr><td>${esc(customerName(id))}</td><td>${esc(state.customers.find(c=>c.id===id)?.type||'')}</td><td>${euro(v)}</td></tr>`))}</section>`;
+  ${costMarginCards(orders,basesSold)}<section class="section"><h2>Clienti per valore ordini</h2>${table(['Cliente','Tipo','Valore'],Object.entries(byCustomer).sort((a,b)=>b[1]-a[1]).map(([id,v])=>`<tr><td>${esc(customerName(id))}</td><td>${esc(state.customers.find(c=>c.id===id)?.type||'')}</td><td>${euro(v)}</td></tr>`))}</section>`;
 }
 function viewBackup(){
   return `<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
-  <div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button>
+  <div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button>
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
   <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
 }
@@ -544,8 +553,8 @@ async function importBackup(e){
 /* ---------- Modali e form ---------- */
 function openModal(title,html){
   closeModal();
-  document.body.insertAdjacentHTML('beforeend',`<div class="modal-backdrop" id="modalBackdrop"><section class="modal"><div class="row between"><h2>${esc(title)}</h2><button onclick="closeModal()">✕</button></div>${html}</section></div>`);
-  $('#modalBackdrop').addEventListener('click',e=>{if(e.target.id==='modalBackdrop')closeModal();});
+  document.body.insertAdjacentHTML('beforeend',`<div class="modal-backdrop" id="modalBackdrop"><section class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="row between"><h2>${esc(title)}</h2><button aria-label="Chiudi" onclick="closeModal()">✕</button></div>${html}</section></div>`); document.querySelector('.modal button,.modal input,.modal select,.modal textarea')?.focus();
+  $('#modalBackdrop').addEventListener('click',e=>{if(e.target.id==='modalBackdrop')closeModal();}); document.onkeydown=e=>{if(e.key==='Escape')closeModal();};
 }
 function closeModal(){ $('#modalBackdrop')?.remove(); }
 function genericForm(title,fields,initial,onSubmit){
@@ -558,7 +567,7 @@ function genericForm(title,fields,initial,onSubmit){
   $('#genericForm').onsubmit=async e=>{
     e.preventDefault(); const raw=Object.fromEntries(new FormData(e.target));
     fields.forEach(f=>{ if(f.type==='number') raw[f.name]=raw[f.name]===''?null:Number(raw[f.name]); });
-    try{ await onSubmit(raw); closeModal(); render(); }catch(err){toast(err.message);}
+    try{ await onSubmit(raw); closeModal(); render(); }catch(err){toast(friendlyError(err));}
   };
 }
 function customerForm(id){
@@ -577,8 +586,8 @@ function productForm(id){
     {name:'name',label:'Nome',required:true,full:true},{name:'sku',label:'SKU'},{name:'format',label:'Formato'},
     {name:'weight_g',label:'Peso g',type:'number'},{name:'price_business',label:'Prezzo aziende + IVA',type:'number',step:'0.01',value:3},
     {name:'price_private',label:'Prezzo privati',type:'number',step:'0.01',value:3.5},{name:'vat_rate',label:'IVA %',type:'number',step:'0.01',value:10},
-    {name:'shelf_life_days',label:'Shelf life giorni',type:'number',value:40},{name:'allergens',label:'Allergeni',full:true}
-  ],p,async v=>{ if(p) await dbUpdate('products',id,v); else await dbInsert('products',{...v,active:true}); toast('Prodotto salvato.'); });
+    {name:'shelf_life_days',label:'Shelf life giorni',type:'number',value:40},{name:'unit_cost',label:'Costo produzione per base €',type:'number',step:'0.0001',value:0},{name:'packaging_cost',label:'Packaging/assorbitore €',type:'number',step:'0.0001',value:0},{name:'allergens',label:'Allergeni',full:true}
+  ],p,async v=>{ try{ if(p) await dbUpdate('products',id,v); else await dbInsert('products',{...v,active:true}); }catch(e){ if(!/unit_cost|packaging_cost|column/i.test(e.message)) throw e; const {unit_cost,packaging_cost,...rest}=v; if(p) await dbUpdate('products',id,rest); else await dbInsert('products',{...rest,active:true}); toast('Prodotto salvato. Esegui la migrazione Supabase per salvare anche i costi.'); return; } toast('Prodotto salvato.'); });
 }
 function productionForm(){
   genericForm('Nuova produzione',[
@@ -625,8 +634,8 @@ function usageForm(productionId){
     const lot=state.ingredient_lots.find(l=>l.id===v.ingredient_lot_id);
     if(!lot) throw new Error('Nessun lotto ingrediente disponibile.');
     if(v.quantity_used>Number(lot.quantity_available)) throw new Error('Quantità superiore alla giacenza del lotto.');
-    await dbInsert('production_ingredient_usages',{production_id:productionId,...v});
-    await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-v.quantity_used});
+    if(HAS_SUPABASE){ await rpcOrFallback('consume_ingredient_lot',{p_production_id:productionId,p_ingredient_lot_id:lot.id,p_quantity:v.quantity_used},async()=>{await dbInsert('production_ingredient_usages',{production_id:productionId,...v}); await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-v.quantity_used});}); await loadData(); }
+    else { await dbInsert('production_ingredient_usages',{production_id:productionId,...v}); await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-v.quantity_used}); }
     toast('Consumo ingrediente registrato e lotto scaricato.');
   });
 }
@@ -659,12 +668,9 @@ function paymentForm(){
     {name:'amount',label:'Importo',type:'number',step:'0.01',required:true},{name:'method',label:'Metodo'},
     {name:'paid_at',label:'Data',type:'date',value:todayISO()},{name:'notes',label:'Note',type:'textarea'}
   ],null,async v=>{
-    if(!v.invoice_id) v.invoice_id=null;
-    await dbInsert('payments',v);
-    if(v.invoice_id){
-      const inv=state.invoices.find(i=>i.id===v.invoice_id);const paid=Number(inv.paid_amount||0)+Number(v.amount);
-      await dbUpdate('invoices',inv.id,{paid_amount:paid,status:paid>=Number(inv.amount)?'pagata':'parzialmente_pagata'});
-    }
+    if(!(v.amount>0)) throw new Error('Inserisci un importo maggiore di zero.'); if(v.invoice_id){const inv=state.invoices.find(i=>i.id===v.invoice_id); if(inv&&v.amount>Number(inv.amount)-Number(inv.paid_amount||0)) throw new Error('Pagamento superiore al residuo della fattura.');} if(!v.invoice_id) v.invoice_id=null;
+    if(HAS_SUPABASE){ await rpcOrFallback('register_invoice_payment',{p_invoice_id:v.invoice_id,p_customer_id:v.customer_id,p_amount:v.amount,p_method:v.method||'',p_paid_at:v.paid_at,p_notes:v.notes||''},async()=>{await dbInsert('payments',v); if(v.invoice_id){const inv=state.invoices.find(i=>i.id===v.invoice_id);const paid=Number(inv.paid_amount||0)+Number(v.amount); await dbUpdate('invoices',inv.id,{paid_amount:paid,status:paid>=Number(inv.amount)?'pagata':'parzialmente_pagata'});}}); await loadData(); }
+    else { await dbInsert('payments',v); if(v.invoice_id){ const inv=state.invoices.find(i=>i.id===v.invoice_id);const paid=Number(inv.paid_amount||0)+Number(v.amount); await dbUpdate('invoices',inv.id,{paid_amount:paid,status:paid>=Number(inv.amount)?'pagata':'parzialmente_pagata'}); } }
     toast('Pagamento registrato.');
   });
 }
@@ -674,6 +680,71 @@ function haccpEquipmentForm(){
     {name:'frequency',label:'Frequenza',type:'select',options:[{value:'giornaliera',label:'Giornaliera'},{value:'settimanale',label:'Settimanale'}]},
     {name:'expected_value',label:'Valore atteso'},{name:'responsible',label:'Responsabile'}
   ],null,async v=>{await dbInsert('haccp_items',{...v,active:true,sort_order:state.haccp_items.length+1});toast('Attrezzatura aggiunta.');});
+}
+
+/* ---------- Migliorie operative ---------- */
+function restoreFocus(el){ const pos=el.selectionStart; const n=document.querySelector(`[placeholder="${el.placeholder}"]`); if(n){n.focus(); try{n.setSelectionRange(pos,pos)}catch{}} }
+async function rejectProfile(id){ if(!confirm('Rifiutare questa registrazione? L’account resterà non approvato.'))return; await dbUpdate('profiles',id,{approved:false,customer_id:null}); toast('Registrazione rifiutata / non approvata.'); render(); }
+async function toggleCustomer(id){ const c=state.customers.find(x=>x.id===id); await dbUpdate('customers',id,{active:c.active===false}); toast(c.active===false?'Cliente riattivato.':'Cliente disattivato.'); render(); }
+function dashboardAlerts(){
+  const today=todayISO(), soon=addDaysISO(today,7);
+  const pending=state.profiles.filter(p=>!p.approved).length;
+  const todayOrders=state.orders.filter(o=>o.requested_date===today&&!['consegnato','ritirato','annullato'].includes(o.status));
+  const expiring=state.lots.filter(l=>Number(l.quantity_available)>0&&l.expiry_date<=soon);
+  const unpaid=state.invoices.filter(i=>Number(i.amount)>Number(i.paid_amount||0)&&i.status!=='annullata');
+  const haccp=state.haccp_days.find(d=>d.day===today); const checks=haccp?state.haccp_checks.filter(c=>c.day_id===haccp.id):[];
+  const haccpPct=checks.length?Math.round(checks.filter(c=>c.done).length/checks.length*100):0;
+  const card=(title,value,sub,sectionName)=>`<button class="card alert-card" onclick="go('${sectionName}')"><h3>${title}</h3><div class="kpi">${value}</div><p class="muted">${sub}</p></button>`;
+  return `<section class="section"><div class="section-head"><h2>Da fare oggi</h2><span class="muted">${fmtDate(today)}</span></div><div class="grid">
+  ${card('Approvazioni',pending,'clienti in attesa','approvals')}${card('Ordini oggi',todayOrders.length,'da preparare/consegnare','orders')}
+  ${card('Lotti in scadenza',expiring.length,'entro 7 giorni o scaduti','lots')}${card('Da incassare',euro(unpaid.reduce((a,i)=>a+Number(i.amount)-Number(i.paid_amount||0),0)),unpaid.length+' fatture aperte','invoices')}
+  ${card('HACCP oggi',haccp?haccpPct+'%':'Da aprire',haccp?(haccp.closed?'giornata chiusa':'checklist in corso'):'apri la checklist','haccp')}
+  ${card('Messaggi',unreadChat(),'non letti','chat')}</div></section>`;
+}
+function customerAlerts(){
+  const open=state.orders.filter(o=>o.customer_id===profile.customer_id&&['nuovo','confermato','in_produzione','pronto'].includes(o.status));
+  const unpaid=state.invoices.filter(i=>i.customer_id===profile.customer_id&&Number(i.amount)>Number(i.paid_amount||0));
+  return `<section class="section"><div class="grid"><button class="card alert-card" onclick="go('orders')"><h3>Ordini in corso</h3><div class="kpi">${open.length}</div><p class="muted">controlla stato e lotti</p></button>
+  <button class="card alert-card" onclick="go('invoices')"><h3>Da pagare</h3><div class="kpi">${euro(unpaid.reduce((a,i)=>a+Number(i.amount)-Number(i.paid_amount||0),0))}</div><p class="muted">${unpaid.length} fatture aperte</p></button></div></section>`;
+}
+async function showNotifications(){
+  const rows=state.notifications.filter(n=>isAdmin()?n.recipient_role==='admin':n.recipient_customer_id===profile.customer_id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
+  openModal('Notifiche',rows.length?rows.map(n=>`<div class="notice" style="margin-bottom:9px"><strong>${esc(n.title)}</strong><br>${esc(n.body||'')}<br><span class="muted">${fmtDate(n.created_at)} ${fmtTime(n.created_at)} ${n.read_at?'· letta':'· nuova'}</span></div>`).join(''):'<div class="empty">Nessuna notifica.</div>');
+  for(const n of rows.filter(n=>!n.read_at)) { try{await dbUpdate('notifications',n.id,{read_at:new Date().toISOString()});}catch{} }
+}
+async function cancelOwnOrder(id){ if(!confirm('Annullare questo ordine?'))return; try{await dbUpdate('orders',id,{status:'annullato'}); toast('Ordine annullato.'); render();}catch(e){toast(friendlyError(e));} }
+function printDocument(title,body){
+  const w=window.open('','_blank'); if(!w) return toast('Consenti le finestre pop-up per stampare.');
+  w.document.write(`<!doctype html><html lang="it"><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font-family:Arial,sans-serif;color:#111;margin:32px}header{display:flex;gap:18px;align-items:center;border-bottom:3px solid #c9a24b;padding-bottom:14px}img{width:150px;height:90px;object-fit:contain;background:#000}table{width:100%;border-collapse:collapse;margin:18px 0}th,td{border:1px solid #bbb;padding:8px;text-align:left}.muted{color:#555}.big{font-size:22px;font-weight:800}@media print{button{display:none}}</style></head><body><header><img src="${location.origin}${location.pathname.replace(/[^/]*$/,'')}assets/logo-originale.jpg"><div><h1>Menja i Mut — Pizza Lab</h1><p>Base pizza precotta artigianale · Alghero</p></div></header>${body}<p class="muted">Documento generato dal Gestionale Menja i Mut il ${fmtDate(todayISO())}. Verificare dati fiscali/etichetta con consulente prima dell’uso ufficiale.</p><button onclick="print()">Stampa / salva PDF</button></body></html>`);
+  w.document.close();
+}
+function printOrder(id){ const o=state.orders.find(x=>x.id===id); if(!o)return; const items=state.order_items.filter(i=>i.order_id===id); const lots=state.lot_allocations.filter(a=>a.order_id===id).map(a=>state.lots.find(l=>l.id===a.lot_id)?.code).filter(Boolean).join(', ');
+ printDocument('Conferma ordine',`<h2>Conferma ordine</h2><p><strong>Cliente:</strong> ${esc(customerName(o.customer_id))}<br><strong>Data richiesta:</strong> ${fmtDate(o.requested_date)} ${esc(o.time_slot||'')}<br><strong>Modalità:</strong> ${esc(o.fulfillment)}<br><strong>Stato:</strong> ${esc(o.status)}<br><strong>Lotti:</strong> ${esc(lots||'da assegnare')}</p><table><tr><th>Prodotto</th><th>Quantità</th><th>Prezzo</th><th>Totale</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`).join('')}</table><p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <span class="big">Totale ${euro(o.total)}</span></p><p>${esc(o.notes||'')}</p>`); }
+function printDelivery(id){ const d=state.deliveries.find(x=>x.id===id); if(!d)return; const o=state.orders.find(x=>x.id===d.order_id); const items=o?state.order_items.filter(i=>i.order_id===o.id):[]; const lots=o?state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>{const l=state.lots.find(x=>x.id===a.lot_id);return `${l?.code||''} ×${a.quantity}`;}).join(', '):'';
+ printDocument('DDT Menja i Mut',`<h2>Documento di trasporto</h2><p><strong>DDT:</strong> ${esc(d.ddt_number||'da numerare')}<br><strong>Data:</strong> ${fmtDate(d.scheduled_date)} ${esc(d.time_slot||'')}<br><strong>Destinatario:</strong> ${esc(customerName(d.customer_id))}<br><strong>Indirizzo:</strong> ${esc(d.address||'ritiro in sede')}<br><strong>Lotti:</strong> ${esc(lots||'—')}</p><table><tr><th>Prodotto</th><th>Quantità</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td></tr>`).join('')}</table><p>Firma mittente __________________ &nbsp;&nbsp; Firma destinatario __________________</p>`); }
+function printLotLabel(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const p=state.products.find(x=>x.id===l.product_id);
+ printDocument('Etichetta lotto',`<div style="border:2px solid #111;padding:22px;max-width:560px"><h2>${esc(p?.name||'Base pizza precotta')}</h2><p class="big">Lotto ${esc(l.code)}</p><p>Formato: ${esc(p?.format||'Ø 30 cm')} · Peso netto da verificare: ${esc(p?.weight_g||'')} g<br>Produzione: ${fmtDate(l.production_date)}<br>Da consumarsi preferibilmente entro: <strong>${fmtDate(l.expiry_date)}</strong><br>Conservare in luogo fresco e asciutto, lontano da calore e luce diretta.<br>Allergeni: <strong>${esc(p?.allergens||'Glutine')}</strong><br>Assorbitore di ossigeno: non commestibile, rimuovere prima dell’uso.</p></div>`); }
+function lotTrace(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const usages=state.production_ingredient_usages.filter(u=>u.production_id===l.production_id); const allocs=state.lot_allocations.filter(a=>a.lot_id===id);
+ openModal('Tracciabilità lotto '+l.code,`<p>Prodotto ${esc(productName(l.product_id))} · produzione ${fmtDate(l.production_date)} · scadenza ${fmtDate(l.expiry_date)} · disponibili ${l.quantity_available}</p><h3>Ingredienti usati</h3>${table(['Ingrediente','Lotto fornitore','Quantità'],usages.map(u=>{const il=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);const ing=state.ingredients.find(x=>x.id===il?.ingredient_id);return `<tr><td>${esc(ing?.name||'')}</td><td>${esc(il?.supplier_lot_code||'')}</td><td>${u.quantity_used} ${esc(ing?.unit||'')}</td></tr>`;}))}<h3>Clienti destinatari</h3>${table(['Cliente','Ordine','Quantità'],allocs.map(a=>{const o=state.orders.find(x=>x.id===a.order_id);return `<tr><td>${esc(customerName(o?.customer_id))}</td><td>${fmtDate(o?.requested_date)} · ${esc(o?.status||'')}</td><td>${a.quantity}</td></tr>`;}))}`); }
+async function toggleHaccpClose(id){ const d=state.haccp_days.find(x=>x.id===id); await dbUpdate('haccp_days',id,{closed:!d.closed,closed_at:!d.closed?new Date().toISOString():null}); toast(!d.closed?'Giornata HACCP chiusa e salvata.':'Giornata HACCP riaperta.'); render(); }
+function printHaccpDay(){ const day=state.haccp_days.find(d=>d.day===haccpDate); const checks=day?state.haccp_checks.filter(c=>c.day_id===day.id):[];
+ printDocument('HACCP '+haccpDate,`<h2>Checklist HACCP ${fmtDate(haccpDate)}</h2><table><tr><th>Attrezzatura</th><th>Controllo</th><th>Esito</th><th>Valore</th><th>Note</th></tr>${checks.map(c=>{const i=state.haccp_items.find(x=>x.id===c.item_id);return `<tr><td>${esc(i?.equipment||'')}</td><td>${esc(i?.check_type||'')}</td><td>${c.done===true?'Fatto':c.done===false?'Non fatto':'—'}</td><td>${esc(c.value||'')}</td><td>${esc(c.notes||'')}</td></tr>`;}).join('')}</table>`); }
+function costMarginCards(orders,basesSold){
+  const product=state.products[0]||{}; const unitCost=Number(product.unit_cost||0)+Number(product.packaging_cost||0);
+  const revenueNet=orders.reduce((a,o)=>a+Number(o.subtotal||o.total||0),0); const estCost=basesSold*unitCost; const margin=revenueNet-estCost;
+  return `<section class="section"><div class="section-head"><h2>Costi e margini stimati</h2><button onclick="go('products')">Imposta costo base</button></div><div class="grid">
+  <div class="card"><h3>Costo per base</h3><div class="kpi">${euro(unitCost)}</div><p class="muted">produzione + packaging, da scheda prodotto</p></div>
+  <div class="card"><h3>Margine aziende</h3><div class="kpi">${euro(3-unitCost)}</div><p class="muted">su 3,00 € + IVA</p></div>
+  <div class="card"><h3>Margine privati</h3><div class="kpi">${euro(3.5-unitCost)}</div><p class="muted">su 3,50 €, prima di imposte/costi fissi</p></div>
+  <div class="card"><h3>Margine ordini stimato</h3><div class="kpi">${euro(margin)}</div><p class="muted">ricavi netti ordini − costo basi stimato</p></div></div>
+  ${unitCost?'' : '<div class="notice" style="margin-top:12px">Inserisci costo produzione e packaging nella scheda prodotto per margini reali.</div>'}</section>`;
+}
+function exportCsv(kind){
+  let rows=[];
+  if(kind==='ordini') rows=[['data','cliente','stato','modalita','totale'],...state.orders.map(o=>[o.requested_date||o.created_at,customerName(o.customer_id),o.status,o.fulfillment,o.total])];
+  if(kind==='clienti') rows=[['nome','tipo','telefono','email','indirizzo'],...state.customers.map(c=>[c.name,c.type,c.phone,c.email,c.delivery_address||c.address])];
+  if(kind==='lotti') rows=[['codice','prodotto','produzione','scadenza','disponibili','stato'],...state.lots.map(l=>[l.code,productName(l.product_id),l.production_date,l.expiry_date,l.quantity_available,l.status])];
+  download(kind+'-menja-i-mut.csv',rows.map(r=>r.map(csvCell).join(';')).join('\n'),'text/csv');
 }
 
 init();

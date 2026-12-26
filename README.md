@@ -43,7 +43,9 @@ gestionale-menja-i-mut-web/
 ├── assets/
 │   └── logo-originale.jpg
 └── supabase/
-    └── schema.sql
+    ├── schema.sql
+    └── migrations/
+        └── 20261227_professional_upgrade.sql
 ```
 
 ## Modalità demo locale
@@ -205,3 +207,34 @@ python3 -m http.server 8000
 Poi apri <http://localhost:8000>.
 
 Senza configurazione Supabase vedrai la demo locale. Con `config.js` compilato userai Auth, database e RLS reali.
+
+
+## Upgrade professionale 27/12/2026
+
+Migliorie incluse nel frontend:
+
+- dashboard “Da fare oggi” con approvazioni, ordini, scadenze lotti, incassi, HACCP e messaggi;
+- ricerca/filtri clienti, ordini e chat; stati vuoti e messaggi d’errore più chiari;
+- recupero password, telefono in registrazione e pulsante “Controlla approvazione”;
+- polling/realtime non invasivi: non ricaricano la schermata mentre si scrive in chat o in un modulo;
+- centro notifiche cliccabile con marcatura letta;
+- documenti stampabili/salvabili in PDF dal browser: conferma ordine, DDT, etichetta lotto e scheda HACCP;
+- tracciabilità lotto → ingredienti/lotti fornitore → clienti destinatari;
+- costi per base e margini stimati aziende/privati nelle Statistiche;
+- export CSV ordini/clienti/lotti oltre al backup JSON;
+- PWA network-first: dopo un deploy GitHub Pages le nuove versioni non restano bloccate dalla vecchia cache;
+- accessibilità mobile: focus visibile, modali con Esc, aree sicure e layout piccoli schermi.
+
+### Migrazione da eseguire su Supabase già attivo
+
+Se il progetto Supabase è già stato creato con il vecchio `schema.sql`, esegui **una volta** in **Supabase → SQL Editor** tutto il file:
+
+```text
+supabase/migrations/20261227_professional_upgrade.sql
+```
+
+È idempotente e non cancella dati. Aggiunge telefono profilo, costi prodotto, indici, vincoli, trigger di validazione prezzi/minimo aziende, creazione automatica consegna/ritiro, annullamento ordine cliente ancora nuovo, protezione HACCP chiuso e funzioni atomiche per allocazione lotti, consumo ingredienti e pagamenti.
+
+Il frontend ha fallback compatibili per le funzioni atomiche e per i costi prodotto, quindi il deploy non rompe l’app prima della migrazione. La consegna automatica, la validazione server dei prezzi e le operazioni atomiche diventano attive dopo la migrazione.
+
+Prezzi invariati: **aziende 3,00 € + IVA, minimo 50 basi, consegna; privati 3,50 €, ritiro**.
