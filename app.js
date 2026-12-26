@@ -2,9 +2,11 @@
 const CFG = window.MENJA_CONFIG || {};
 const HAS_SUPABASE = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
 const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
-const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications'];
+const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots'];
+const OPTIONAL_TABLES = new Set(['fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots']);
+let fidelityMigrationMissing = false;
 let state = Object.fromEntries(TABLES.map(t => [t, []]));
-let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti'};
+let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:''};
 const app = document.getElementById('app');
 const $ = (s, r=document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -20,6 +22,11 @@ let toastTimer=null; function toast(msg){ const t=$('#toast'); t.textContent=msg
 function isAdmin(){ return profile?.role === 'admin' && profile?.approved; }
 function myCustomer(){ return state.customers.find(c=>c.id===profile?.customer_id) || null; }
 function customerName(id){ return state.customers.find(c=>c.id===id)?.name || 'Cliente'; }
+function isPrivateCustomer(){ return !isAdmin() && profile?.role==='cliente' && profile?.approved && profile?.customer_type==='privato' && myCustomer()?.type==='privato'; }
+function fidelitySettings(){ return state.fidelity_settings?.[0] || {id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato'}; }
+function fidelityAccount(customerId){ return state.fidelity_accounts?.find(a=>a.customer_id===customerId) || {customer_id:customerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}; }
+function fidelityTransactions(customerId=null){ return [...(state.fidelity_transactions||[])].filter(t=>!customerId||t.customer_id===customerId).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)); }
+function fidelityNextExpiry(customerId){ return [...(state.fidelity_point_lots||[])].filter(l=>l.customer_id===customerId&&Number(l.points_remaining)>0&&l.expires_at).sort((a,b)=>new Date(a.expires_at)-new Date(b.expires_at))[0]||null; }
 function productName(id){ return state.products.find(p=>p.id===id)?.name || 'Prodotto'; }
 function unreadChat(customerId=null){
   return state.chat_messages.filter(m=>!m.read_at && (isAdmin() ? m.sender_role==='cliente' : m.sender_role==='admin') && (!customerId || m.customer_id===customerId)).length;
@@ -28,21 +35,25 @@ function unreadNotifications(){ return state.notifications.filter(n=>!n.read_at 
 
 /* ---------- DEMO locale ---------- */
 function demoSeed(){
-  const adminId='demo-admin', clientProfileId='demo-client-profile', customerId='demo-customer', productId='demo-product';
+  const adminId='demo-admin', clientProfileId='demo-client-profile', customerId='demo-customer', privateProfileId='demo-private-profile', privateCustomerId='demo-private-customer', productId='demo-product';
   return {
     profiles:[
       {id:adminId,email:'admin@demo.local',full_name:'Massimo (demo)',role:'admin',approved:true,customer_id:null},
-      {id:clientProfileId,email:'cliente@demo.local',full_name:'Cliente Demo',role:'cliente',customer_type:'azienda',approved:true,customer_id:customerId}
+      {id:clientProfileId,email:'cliente@demo.local',full_name:'Cliente Demo',role:'cliente',customer_type:'azienda',approved:true,customer_id:customerId},
+      {id:privateProfileId,email:'privato@demo.local',full_name:'Privato Demo',role:'cliente',customer_type:'privato',approved:true,customer_id:privateCustomerId}
     ],
-    customers:[{id:customerId,name:'Hotel Demo',type:'azienda',contact_name:'Referente Demo',phone:'',email:'cliente@demo.local',delivery_address:'Alghero',active:true}],
+    customers:[{id:customerId,name:'Hotel Demo',type:'azienda',contact_name:'Referente Demo',phone:'',email:'cliente@demo.local',delivery_address:'Alghero',active:true},{id:privateCustomerId,name:'Privato Demo',type:'privato',contact_name:'Privato Demo',phone:'',email:'privato@demo.local',delivery_address:'Alghero',active:true}],
     products:[{id:productId,sku:'BASE-30-CLASSICA',name:'Base pizza precotta classica',format:'Ø 30 cm',weight_g:280,price_business:3,price_private:3.5,vat_rate:10,shelf_life_days:40,allergens:'Glutine',active:true}],
     orders:[],order_items:[],productions:[],lots:[],lot_allocations:[],ingredients:[],ingredient_lots:[],production_ingredient_usages:[],stock_movements:[],deliveries:[],invoices:[],payments:[],
     haccp_items:['Impastatrice','Impallinatrice','Banco di lavoro','Ferma-lievita / frigo','Forno','Sigillatrice','Lavapentole','Area confezionamento','Pavimenti','Servizi igienici'].map((equipment,i)=>({id:'haccp-'+i,equipment,check_type:equipment.includes('frigo')?'temperatura':'pulizia',frequency:'giornaliera',expected_value:equipment.includes('frigo')?'0–4 °C':'Pulito',active:true,sort_order:i})),
-    haccp_days:[],haccp_checks:[],chat_messages:[],notifications:[]
+    haccp_days:[],haccp_checks:[],chat_messages:[],notifications:[],
+    fidelity_settings:[{id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato'}],
+    fidelity_accounts:[{customer_id:privateCustomerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}],
+    fidelity_transactions:[],fidelity_point_lots:[]
   };
 }
 function loadDemo(){
-  try { state = {...demoSeed(), ...JSON.parse(localStorage.getItem('menja-demo-state')||'{}')}; }
+  try { const seed=demoSeed(); const saved=JSON.parse(localStorage.getItem('menja-demo-state')||'{}'); state={...seed,...saved}; for(const t of TABLES) if(!Array.isArray(state[t])) state[t]=seed[t]||[]; }
   catch { state = demoSeed(); }
   const savedProfile = localStorage.getItem('menja-demo-profile');
   profile = state.profiles.find(p=>p.id===savedProfile) || null;
@@ -53,9 +64,14 @@ function saveDemo(){ if(!HAS_SUPABASE) localStorage.setItem('menja-demo-state',J
 /* ---------- Data layer ---------- */
 async function loadData(){
   if(!HAS_SUPABASE){ saveDemo(); return; }
+  fidelityMigrationMissing = false;
   const results = await Promise.all(TABLES.map(async t=>{
     const {data,error} = await sb.from(t).select('*').limit(2000);
-    if(error){ console.warn(t,error.message); if(!['push_subscriptions'].includes(t)) setTimeout(()=>toast('Alcuni dati non sono stati caricati: '+friendlyError(error)),0); }
+    if(error){
+      console.warn(t,error.message);
+      if(OPTIONAL_TABLES.has(t)) fidelityMigrationMissing = true;
+      else if(!['push_subscriptions'].includes(t)) setTimeout(()=>toast('Alcuni dati non sono stati caricati: '+friendlyError(error)),0);
+    }
     return [t,data||[]];
   }));
   state = Object.fromEntries(results);
@@ -125,12 +141,13 @@ function renderAuth(mode='login',error=''){
     <div class="row between" style="margin-top:14px">
       ${mode==='login'&&HAS_SUPABASE?'<button class="ghost" id="resetPassword" type="button">Password dimenticata?</button>':''}<button class="ghost" id="switchAuth">${mode==='register'?'Hai già un account? Accedi':'Nuovo cliente? Registrati'}</button>
     </div>
-    ${!HAS_SUPABASE?`<div class="row" style="margin-top:12px"><button id="demoAdmin">Demo amministratore</button><button id="demoClient">Demo cliente</button></div>`:''}
+    ${!HAS_SUPABASE?`<div class="row" style="margin-top:12px"><button id="demoAdmin">Demo amministratore</button><button id="demoClient">Demo azienda</button><button id="demoPrivate">Demo privato</button></div>`:''}
   </section></main>`;
   $('#switchAuth').onclick=()=>renderAuth(mode==='register'?'login':'register'); const rp=$('#resetPassword'); if(rp) rp.onclick=async()=>{const email=$('#authForm [name=email]').value.trim(); if(!email) return renderAuth('login','Inserisci prima la tua email.'); const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.href.split('#')[0]}); if(error) renderAuth('login',friendlyError(error)); else toast('Email di recupero inviata. Controlla anche lo spam.');};
   if(!HAS_SUPABASE){
     $('#demoAdmin').onclick=()=>{profile=state.profiles.find(p=>p.role==='admin');user={id:profile.id,email:profile.email};localStorage.setItem('menja-demo-profile',profile.id);render();};
-    $('#demoClient').onclick=()=>{profile=state.profiles.find(p=>p.role==='cliente'&&p.approved);user={id:profile.id,email:profile.email};localStorage.setItem('menja-demo-profile',profile.id);render();};
+    $('#demoClient').onclick=()=>{profile=state.profiles.find(p=>p.customer_type==='azienda'&&p.approved);user={id:profile.id,email:profile.email};localStorage.setItem('menja-demo-profile',profile.id);render();};
+    $('#demoPrivate').onclick=()=>{profile=state.profiles.find(p=>p.customer_type==='privato'&&p.approved);user={id:profile.id,email:profile.email};localStorage.setItem('menja-demo-profile',profile.id);render();};
   }
   $('#authForm').onsubmit=async e=>{
     e.preventDefault(); const f=new FormData(e.target);
@@ -175,9 +192,12 @@ function navItems(){
     ['dashboard','Dashboard'],['approvals','Approvazioni'],['customers','Clienti'],['products','Prodotti e listini'],
     ['orders','Ordini'],['production','Produzione'],['lots','Lotti'],['ingredients','Ingredienti'],
     ['warehouse','Magazzino'],['deliveries','Consegne / ritiri'],['invoices','Fatture e pagamenti'],
-    ['haccp','HACCP'],['chat','Messaggi'],['stats','Statistiche'],['backup','Backup']
+    ['haccp','HACCP'],['fidelity','Fidelity privati'],['chat','Messaggi'],['stats','Statistiche'],['backup','Backup']
   ];
-  return [['dashboard','La mia area'],['new-order','Nuovo ordine'],['orders','I miei ordini'],['deliveries','Consegne / ritiri'],['invoices','Fatture'],['chat','Chat con Menja i Mut']];
+  const items=[['dashboard','La mia area'],['new-order','Nuovo ordine'],['orders','I miei ordini'],['deliveries','Consegne / ritiri'],['invoices','Fatture']];
+  if(isPrivateCustomer()) items.push(['fidelity','Fidelity']);
+  items.push(['chat','Chat con Menja i Mut']);
+  return items;
 }
 function updateBadges(){ document.querySelectorAll('[data-section=chat] .badge').forEach(b=>b.textContent=unreadChat()); }
 function render(){
@@ -219,10 +239,12 @@ function setupRealtime(){
     })
     .on('postgres_changes',{event:'INSERT',schema:'public',table:'notifications'},async payload=>{await loadData(); if(!isInteracting()) render(); else updateBadges();})
     .on('postgres_changes',{event:'*',schema:'public',table:'orders'},async()=>{await loadData(); if(!isInteracting()) render();})
+    .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_transactions'},async()=>{await loadData(); if(!isInteracting()) render();})
+    .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_accounts'},async()=>{await loadData(); if(!isInteracting()) render();})
     .subscribe();
 }
 function renderSection(){
-  const fn={dashboard:viewDashboard,approvals:viewApprovals,customers:viewCustomers,products:viewProducts,orders:viewOrders,'new-order':viewNewOrder,production:viewProduction,lots:viewLots,ingredients:viewIngredients,warehouse:viewWarehouse,deliveries:viewDeliveries,invoices:viewInvoices,haccp:viewHaccp,chat:viewChat,stats:viewStats,backup:viewBackup}[section];
+  const fn={dashboard:viewDashboard,approvals:viewApprovals,customers:viewCustomers,products:viewProducts,orders:viewOrders,'new-order':viewNewOrder,production:viewProduction,lots:viewLots,ingredients:viewIngredients,warehouse:viewWarehouse,deliveries:viewDeliveries,invoices:viewInvoices,haccp:viewHaccp,fidelity:viewFidelity,chat:viewChat,stats:viewStats,backup:viewBackup}[section];
   return fn ? fn() : '<div class="card">Sezione non disponibile.</div>';
 }
 function bindSection(){
@@ -245,6 +267,7 @@ function viewDashboard(){
     <div class="card"><h3>${isAdmin()?'Fatturato ordini':'Totale ordini'}</h3><div class="kpi">${euro(revenue)}</div></div>
     ${isAdmin()?`<div class="card"><h3>Basi in magazzino</h3><div class="kpi">${bases}</div><p class="muted">${state.lots.filter(l=>l.status==='in_magazzino').length} lotti disponibili</p></div>
     <div class="card"><h3>Avvisi</h3><div class="kpi">${low.length+state.profiles.filter(p=>!p.approved).length}</div><p class="muted">scorte basse / approvazioni</p></div>`:''}
+    ${isPrivateCustomer()?`<div class="card"><h3>Punti Fidelity</h3><div class="kpi">${fidelityAccount(profile.customer_id).points_balance}</div><p class="muted">${Math.max(0,Number(fidelitySettings().reward_threshold||20)-Number(fidelityAccount(profile.customer_id).points_balance||0))} punti al premio</p><button class="primary" onclick="go('fidelity')">Apri Fidelity</button></div>`:''}
     <div class="card"><h3>Messaggi non letti</h3><div class="kpi">${unreadChat()}</div><button class="primary" onclick="go('chat')">Apri chat</button></div>
   </div>
   ${isAdmin()?dashboardAlerts():customerAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('${isAdmin()?'orders':'new-order'}')">${isAdmin()?'Vedi ordini':'Nuovo ordine'}</button></div>
@@ -264,6 +287,9 @@ async function approveProfile(id){
     let customer=state.customers.find(c=>c.email && c.email.toLowerCase()===p.email.toLowerCase());
     if(!customer) customer=await dbInsert('customers',{name:p.full_name||p.email,type:p.customer_type||'privato',email:p.email,phone:p.phone||'',active:true});
     await dbUpdate('profiles',id,{approved:true,customer_id:customer.id,role:'cliente'});
+    if(customer.type==='privato' && !state.fidelity_accounts.some(a=>a.customer_id===customer.id)){
+      try{ await dbInsert('fidelity_accounts',{customer_id:customer.id,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}); }catch(e){ console.warn('Fidelity account non creato',e.message); }
+    }
     await dbInsert('notifications',{recipient_role:'cliente',recipient_customer_id:customer.id,title:'Account approvato',body:'Ora puoi ordinare e chattare con Menja i Mut.',link_section:'dashboard'});
     toast('Cliente approvato.'); render();
   }catch(e){ toast(e.message); }
@@ -366,7 +392,7 @@ function orderAdmin(id){
       <div class="full"><button class="primary">Assegna lotto</button></div>
     </form>
     <section class="section">${table(['Lotto','Scadenza','Quantità','Azioni'],state.lot_allocations.filter(a=>a.order_id===id).map(a=>{const l=state.lots.find(x=>x.id===a.lot_id);return `<tr><td>${esc(l?.code||'')}</td><td>${fmtDate(l?.expiry_date)}</td><td>${a.quantity}</td><td><button class="small danger" onclick="removeAllocation('${a.id}','${id}')">Rimuovi</button></td></tr>`;}))}</section>`);
-  $('#orderStatusForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);await dbUpdate('orders',id,{status:f.get('status'),requested_date:f.get('requested_date'),time_slot:f.get('time_slot')});toast('Ordine aggiornato.');closeModal();render();};
+  $('#orderStatusForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const updated=await dbUpdate('orders',id,{status:f.get('status'),requested_date:f.get('requested_date'),time_slot:f.get('time_slot')});demoAwardFidelityForOrder(updated||state.orders.find(o=>o.id===id));if(HAS_SUPABASE)await loadData();toast('Ordine aggiornato.');closeModal();render();};
   $('#allocForm').onsubmit=async e=>{
     e.preventDefault();const f=new FormData(e.target);const lot=state.lots.find(l=>l.id===f.get('lot_id'));const qty=Number(f.get('quantity'));
     try{
@@ -528,6 +554,258 @@ async function sendChat(body){
 }
 function quickChat(text){ sendChat(text); }
 
+/* ---------- Fidelity: esclusivamente clienti privati ---------- */
+function fidelityTypeLabel(type){
+  return {earn:'Punti ordine',manual_add:'Aggiunta manuale',manual_subtract:'Sottrazione manuale',redeem:'Premio riscattato',expire:'Punti scaduti'}[type]||type;
+}
+function fidelityProgress(customerId){
+  const settings=fidelitySettings();
+  const balance=Number(fidelityAccount(customerId).points_balance||0);
+  const threshold=Math.max(1,Number(settings.reward_threshold||20));
+  const inCycle=balance%threshold;
+  const missing=balance>=threshold?0:threshold-inCycle;
+  const pct=balance>=threshold?100:Math.round(inCycle/threshold*100);
+  return {settings,balance,threshold,missing,pct,rewardAvailable:balance>=threshold};
+}
+function fidelityHistoryTable(customerId=null,showCustomer=false){
+  const rows=fidelityTransactions(customerId);
+  const headers=showCustomer?['Data','Cliente','Movimento','Punti','Saldo','Ordine','Motivo']:['Data','Movimento','Punti','Saldo','Ordine','Motivo'];
+  return table(headers,rows.map(t=>{
+    const order=state.orders.find(o=>o.id===t.order_id);
+    const orderLabel=order?`${fmtDate(order.requested_date||order.created_at)} · ${euro(order.total)}`:'—';
+    const cells=[`<td>${fmtDate(t.created_at)} ${fmtTime(t.created_at)}</td>`];
+    if(showCustomer) cells.push(`<td>${esc(customerName(t.customer_id))}</td>`);
+    cells.push(`<td>${esc(fidelityTypeLabel(t.type))}${t.reward_description?`<br><span class="muted">${esc(t.reward_description)}</span>`:''}</td>`);
+    cells.push(`<td><strong>${Number(t.points)>0?'+':''}${t.points}</strong></td>`);
+    cells.push(`<td>${t.balance_after}</td><td>${esc(orderLabel)}</td><td>${esc(t.reason||'—')}${t.expires_at?`<br><span class="muted">scadenza punti ${fmtDate(t.expires_at)}</span>`:''}</td>`);
+    return `<tr>${cells.join('')}</tr>`;
+  }));
+}
+function fidelityMigrationNotice(){
+  return fidelityMigrationMissing?`<div class="notice error" style="margin-bottom:14px"><strong>Fidelity da attivare su Supabase:</strong> esegui la migrazione <code>supabase/migrations/20261227_fidelity_privati.sql</code>. Fino ad allora vedi l’area e le regole predefinite, ma punti e movimenti reali non sono ancora salvati nel database.</div>`:'';
+}
+function viewFidelity(){
+  if(isAdmin()) return viewFidelityAdmin();
+  if(!isPrivateCustomer()) return '<div class="card"><h3>Fidelity non disponibile</h3><p class="muted">La Fidelity Menja i Mut è riservata esclusivamente ai clienti privati.</p></div>';
+  const customerId=profile.customer_id;
+  const account=fidelityAccount(customerId);
+  const p=fidelityProgress(customerId);
+  const nextExpiry=fidelityNextExpiry(customerId);
+  const earnOrders=fidelityTransactions(customerId).filter(t=>t.type==='earn'&&t.order_id);
+  return `${fidelityMigrationNotice()}
+  <div class="grid">
+    <div class="card fidelity-hero"><h3>I tuoi punti Fidelity</h3><div class="kpi">${p.balance}</div>
+      <p class="muted">${p.settings.enabled?'Programma attivo per clienti privati':'Programma temporaneamente sospeso'}</p>
+      <div class="progress" aria-label="Avanzamento verso il premio"><span style="width:${p.pct}%"></span></div>
+      <p>${p.rewardAvailable?`<strong>Hai un premio disponibile:</strong> ${esc(p.settings.reward_description)}`:`Ti mancano <strong>${p.missing} punti</strong> per: ${esc(p.settings.reward_description)}`}</p>
+    </div>
+    <div class="card"><h3>Come guadagni punti</h3><p><strong>${esc(p.settings.points_per_base)} punti</strong> per ogni base ritirata${Number(p.settings.points_per_euro)>0?` + <strong>${esc(p.settings.points_per_euro)} punti</strong> per euro speso`:''}.</p>
+      <p class="muted">I punti vengono accreditati automaticamente una sola volta quando l’ordine risulta ritirato.</p></div>
+    <div class="card"><h3>Premio</h3><div class="kpi">${p.threshold} punti</div><p>${esc(p.settings.reward_description)}</p>
+      <p class="muted">Per riscattarlo chiedi a Menja i Mut al ritiro o in chat.</p></div>
+    <div class="card"><h3>Scadenza punti</h3><div class="kpi">${nextExpiry?fmtDate(nextExpiry.expires_at):'—'}</div>
+      <p class="muted">${nextExpiry?`${nextExpiry.points_remaining} punti in scadenza per primi`:(p.settings.points_expiry_days?`Validità ${p.settings.points_expiry_days} giorni dall’accredito`:'Nessuna scadenza impostata')}</p></div>
+  </div>
+  <section class="section"><div class="section-head"><h2>Ordini che hanno generato punti</h2><button class="primary" onclick="go('new-order')">Nuovo ordine</button></div>
+    ${table(['Data ordine','Basi','Totale','Punti','Saldo dopo'],earnOrders.map(t=>{
+      const order=state.orders.find(o=>o.id===t.order_id);
+      const bases=state.order_items.filter(i=>i.order_id===t.order_id).reduce((a,i)=>a+Number(i.quantity||0),0);
+      return `<tr><td>${fmtDate(order?.requested_date||t.created_at)}</td><td>${bases||'—'}</td><td>${euro(order?.total||0)}</td><td><strong>+${t.points}</strong></td><td>${t.balance_after}</td></tr>`;
+    }))}
+  </section>
+  <section class="section"><h2>Storico movimenti</h2>${fidelityHistoryTable(customerId,false)}</section>
+  <p class="muted">Punti totali guadagnati: ${account.lifetime_earned||0} · premi/punti riscattati: ${account.lifetime_redeemed||0}</p>`;
+}
+function viewFidelityAdmin(){
+  const settings=fidelitySettings();
+  const privates=state.customers.filter(c=>c.type==='privato'&&c.active!==false);
+  const q=filters.fidelity.toLowerCase();
+  const rows=privates.filter(c=>!q||(c.name+' '+(c.email||'')+' '+(c.phone||'')).toLowerCase().includes(q));
+  const totalPoints=privates.reduce((a,c)=>a+Number(fidelityAccount(c.id).points_balance||0),0);
+  const rewardsReady=privates.filter(c=>Number(fidelityAccount(c.id).points_balance||0)>=Number(settings.reward_threshold||20)).length;
+  return `${fidelityMigrationNotice()}
+  <div class="notice" style="margin-bottom:14px"><strong>Fidelity solo privati:</strong> le aziende non vedono questa sezione, non hanno account punti e non accumulano punti. Accredito automatico al ritiro completato, una sola volta per ordine.</div>
+  <div class="grid">
+    <div class="card"><h3>Clienti privati</h3><div class="kpi">${privates.length}</div></div>
+    <div class="card"><h3>Punti in circolazione</h3><div class="kpi">${totalPoints}</div></div>
+    <div class="card"><h3>Premi disponibili</h3><div class="kpi">${rewardsReady}</div><p class="muted">${esc(settings.reward_description)}</p></div>
+    <div class="card"><h3>Regola attuale</h3><p><strong>${settings.enabled?'Attiva':'Sospesa'}</strong><br>${esc(settings.points_per_base)} punti/base${Number(settings.points_per_euro)>0?` + ${esc(settings.points_per_euro)} punti/€`:''}<br>Premio a ${esc(settings.reward_threshold)} punti<br>Scadenza: ${settings.points_expiry_days?esc(settings.points_expiry_days)+' giorni':'nessuna'}</p>
+      <div class="row"><button class="primary" onclick="fidelitySettingsForm()">Modifica regole</button><button onclick="expireFidelityNow()">Controlla scadenze</button><button onclick="exportCsv('fidelity')">CSV movimenti</button></div></div>
+  </div>
+  <section class="section"><div class="section-head"><h2>Clienti privati e punti</h2><button class="primary" onclick="fidelityAdjustForm()">+ / − Punti manuali</button></div>
+    <div class="toolbar"><input aria-label="Cerca clienti privati" placeholder="Cerca privato, email, telefono…" value="${esc(filters.fidelity)}" oninput="filters.fidelity=this.value;render();restoreFocus(this)"></div>
+    ${table(['Cliente privato','Punti','Mancano al premio','Guadagnati','Riscattati','Prossima scadenza','Azioni'],rows.map(c=>{
+      const account=fidelityAccount(c.id); const p=fidelityProgress(c.id); const expiry=fidelityNextExpiry(c.id);
+      return `<tr><td><strong>${esc(c.name)}</strong><br><span class="muted">${esc(c.email||c.phone||'')}</span></td><td><strong>${account.points_balance||0}</strong></td>
+      <td>${p.rewardAvailable?'<span class="pill green">Premio disponibile</span>':p.missing}</td><td>${account.lifetime_earned||0}</td><td>${account.lifetime_redeemed||0}</td>
+      <td>${expiry?fmtDate(expiry.expires_at)+' · '+expiry.points_remaining+' punti':'—'}</td>
+      <td><button class="small" onclick="fidelityAdjustForm('${c.id}')">Modifica punti</button>
+      <button class="small primary" ${p.rewardAvailable?'':'disabled'} onclick="fidelityRedeemForm('${c.id}')">Riscatta premio</button>
+      <button class="small" onclick="fidelityCustomerHistory('${c.id}')">Storico</button></td></tr>`;
+    }))}
+  </section>
+  <section class="section"><h2>Ultimi movimenti Fidelity</h2>${fidelityHistoryTable(null,true)}</section>`;
+}
+function fidelityCustomerHistory(customerId){
+  const c=state.customers.find(x=>x.id===customerId);
+  if(!c||c.type!=='privato') return toast('Fidelity disponibile solo per clienti privati.');
+  openModal('Fidelity · '+c.name,`<p><strong>${fidelityAccount(customerId).points_balance||0} punti</strong> · premio: ${esc(fidelitySettings().reward_description)}</p>${fidelityHistoryTable(customerId,false)}`);
+}
+function fidelitySettingsForm(){
+  if(!isAdmin()) return;
+  const s=fidelitySettings();
+  genericForm('Regole Fidelity privati',[
+    {name:'enabled',label:'Programma',type:'select',options:[{value:'true',label:'Attivo'},{value:'false',label:'Sospeso'}]},
+    {name:'points_per_base',label:'Punti per base ritirata',type:'number',step:'0.01',min:0,required:true},
+    {name:'points_per_euro',label:'Punti per euro speso',type:'number',step:'0.01',min:0,required:true},
+    {name:'reward_threshold',label:'Punti necessari per premio',type:'number',step:'1',min:1,required:true},
+    {name:'reward_description',label:'Premio',required:true,full:true},
+    {name:'points_expiry_days',label:'Scadenza punti (giorni, vuoto = mai)',type:'number',step:'1',min:1}
+  ],{...s,enabled:String(s.enabled!==false)},async v=>{
+    if(fidelityMigrationMissing) throw new Error('Esegui prima la migrazione Fidelity su Supabase.');
+    const row={id:1,enabled:v.enabled==='true',points_per_base:Number(v.points_per_base),points_per_euro:Number(v.points_per_euro),reward_threshold:Math.trunc(Number(v.reward_threshold)),reward_description:v.reward_description.trim(),points_expiry_days:v.points_expiry_days?Math.trunc(Number(v.points_expiry_days)):null,accrual_event:'ritirato',updated_at:new Date().toISOString(),updated_by:profile.id};
+    if(row.points_per_base<0||row.points_per_euro<0||row.reward_threshold<1) throw new Error('Controlla valori Fidelity.');
+    if(HAS_SUPABASE){
+      const {data,error}=await sb.from('fidelity_settings').upsert(row).select().single();
+      if(error) throw error;
+      state.fidelity_settings=[data];
+    } else {
+      state.fidelity_settings=[row]; saveDemo();
+    }
+    toast('Regole Fidelity salvate.');
+  });
+}
+function fidelityAdjustForm(customerId=''){
+  if(!isAdmin()) return;
+  const privates=state.customers.filter(c=>c.type==='privato'&&c.active!==false);
+  if(!privates.length) return toast('Nessun cliente privato presente.');
+  genericForm('Aggiungi o sottrai punti Fidelity',[
+    {name:'customer_id',label:'Cliente privato',type:'select',options:privates.map(c=>({value:c.id,label:`${c.name} · ${fidelityAccount(c.id).points_balance||0} punti`}))},
+    {name:'points',label:'Punti (+ aggiungi, − sottrai)',type:'number',step:'1',required:true},
+    {name:'reason',label:'Motivazione obbligatoria',type:'textarea',required:true}
+  ],{customer_id:customerId||privates[0].id},async v=>{
+    const points=Math.trunc(Number(v.points));
+    if(!points) throw new Error('Inserisci punti diversi da zero.');
+    if(!String(v.reason||'').trim()) throw new Error('Motivazione obbligatoria.');
+    await fidelityManualAdjust(v.customer_id,points,v.reason.trim());
+    toast('Movimento Fidelity registrato.');
+  });
+}
+function fidelityRedeemForm(customerId){
+  if(!isAdmin()) return;
+  const c=state.customers.find(x=>x.id===customerId);
+  if(!c||c.type!=='privato') return toast('Premio Fidelity solo per clienti privati.');
+  const s=fidelitySettings();
+  genericForm('Riscatta premio Fidelity',[
+    {name:'reason',label:'Nota riscatto',type:'textarea',value:`Premio consegnato: ${s.reward_description}`}
+  ],null,async v=>{
+    await fidelityRedeem(customerId,String(v.reason||'').trim());
+    toast('Premio riscattato e punti scalati.');
+  });
+}
+async function fidelityManualAdjust(customerId,points,reason){
+  if(fidelityMigrationMissing) throw new Error('Esegui prima la migrazione Fidelity su Supabase.');
+  if(HAS_SUPABASE){
+    const {error}=await sb.rpc('admin_adjust_fidelity_points',{p_customer_id:customerId,p_points:points,p_reason:reason});
+    if(error) throw error;
+    await loadData(); return;
+  }
+  demoExpireFidelity(customerId);
+  if(points>0) demoFidelityAdd(customerId,points,'manual_add',reason,null);
+  else demoFidelityConsume(customerId,Math.abs(points),'manual_subtract',reason);
+  saveDemo();
+}
+async function fidelityRedeem(customerId,reason){
+  if(fidelityMigrationMissing) throw new Error('Esegui prima la migrazione Fidelity su Supabase.');
+  if(HAS_SUPABASE){
+    const {error}=await sb.rpc('admin_redeem_fidelity_reward',{p_customer_id:customerId,p_reason:reason||null});
+    if(error) throw error;
+    await loadData(); return;
+  }
+  demoExpireFidelity(customerId);
+  const s=fidelitySettings();
+  if(!s.enabled) throw new Error('Fidelity non attiva.');
+  demoFidelityConsume(customerId,Number(s.reward_threshold),'redeem',reason||'Premio riscattato',s.reward_description);
+  const account=state.fidelity_accounts.find(a=>a.customer_id===customerId);
+  if(account) account.lifetime_redeemed=Number(account.lifetime_redeemed||0)+Number(s.reward_threshold);
+  saveDemo();
+}
+async function expireFidelityNow(){
+  try{
+    if(fidelityMigrationMissing) throw new Error('Esegui prima la migrazione Fidelity su Supabase.');
+    if(HAS_SUPABASE){
+      const {data,error}=await sb.rpc('expire_fidelity_points',{p_customer_id:isAdmin()?null:profile.customer_id});
+      if(error) throw error;
+      await loadData(); toast(data?`Scaduti ${data} punti.`:'Nessun punto scaduto.');
+    } else {
+      const expired=demoExpireFidelity(isAdmin()?null:profile.customer_id); saveDemo();
+      toast(expired?`Scaduti ${expired} punti.`:'Nessun punto scaduto.');
+    }
+    render();
+  }catch(e){ toast(friendlyError(e)); }
+}
+function demoEnsureFidelityAccount(customerId){
+  const customer=state.customers.find(c=>c.id===customerId);
+  if(customer?.type!=='privato') throw new Error('Fidelity disponibile solo per clienti privati.');
+  let account=state.fidelity_accounts.find(a=>a.customer_id===customerId);
+  if(!account){ account={customer_id:customerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}; state.fidelity_accounts.push(account); }
+  return account;
+}
+function demoFidelityAdd(customerId,points,type,reason,orderId=null,idempotencyKey=null){
+  if(idempotencyKey&&state.fidelity_transactions.some(t=>t.idempotency_key===idempotencyKey)) return null;
+  const account=demoEnsureFidelityAccount(customerId);
+  const settings=fidelitySettings();
+  const expiresAt=settings.points_expiry_days?new Date(Date.now()+Number(settings.points_expiry_days)*864e5).toISOString():null;
+  account.points_balance=Number(account.points_balance||0)+points;
+  account.lifetime_earned=Number(account.lifetime_earned||0)+points;
+  const tx={id:uid(),customer_id:customerId,order_id:orderId,type,points,balance_after:account.points_balance,reason,expires_at:expiresAt,idempotency_key:idempotencyKey,created_by:profile?.id||null,created_at:new Date().toISOString()};
+  state.fidelity_transactions.push(tx);
+  state.fidelity_point_lots.push({id:uid(),customer_id:customerId,source_transaction_id:tx.id,order_id:orderId,points_initial:points,points_remaining:points,expires_at:expiresAt,created_at:tx.created_at});
+  return tx;
+}
+function demoFidelityConsume(customerId,points,type,reason,rewardDescription=null){
+  const account=demoEnsureFidelityAccount(customerId);
+  if(Number(account.points_balance||0)<points) throw new Error('Punti insufficienti.');
+  let remaining=points;
+  const lots=state.fidelity_point_lots.filter(l=>l.customer_id===customerId&&Number(l.points_remaining)>0)
+    .sort((a,b)=>String(a.expires_at||'9999').localeCompare(String(b.expires_at||'9999'))||String(a.created_at).localeCompare(String(b.created_at)));
+  for(const lot of lots){
+    if(!remaining) break;
+    const take=Math.min(remaining,Number(lot.points_remaining));
+    lot.points_remaining=Number(lot.points_remaining)-take; remaining-=take;
+  }
+  if(remaining) throw new Error('Saldo punti incoerente.');
+  account.points_balance=Number(account.points_balance)-points;
+  const tx={id:uid(),customer_id:customerId,order_id:null,type,points:-points,balance_after:account.points_balance,reason,reward_description:rewardDescription,idempotency_key:'demo:'+uid(),created_by:profile?.id||null,created_at:new Date().toISOString()};
+  state.fidelity_transactions.push(tx);
+  return tx;
+}
+function demoExpireFidelity(customerId=null){
+  let expired=0;
+  const lots=state.fidelity_point_lots.filter(l=>(!customerId||l.customer_id===customerId)&&Number(l.points_remaining)>0&&l.expires_at&&new Date(l.expires_at)<=new Date());
+  for(const lot of lots){
+    const customer=state.customers.find(c=>c.id===lot.customer_id);
+    if(customer?.type!=='privato') continue;
+    const points=Number(lot.points_remaining); lot.points_remaining=0;
+    const account=demoEnsureFidelityAccount(lot.customer_id);
+    account.points_balance=Math.max(0,Number(account.points_balance||0)-points);
+    state.fidelity_transactions.push({id:uid(),customer_id:lot.customer_id,order_id:lot.order_id||null,type:'expire',points:-points,balance_after:account.points_balance,reason:'Punti scaduti',idempotency_key:'expire:'+lot.id,created_at:new Date().toISOString()});
+    expired+=points;
+  }
+  return expired;
+}
+function demoAwardFidelityForOrder(order){
+  if(HAS_SUPABASE||!order||order.status!=='ritirato') return;
+  const customer=state.customers.find(c=>c.id===order.customer_id);
+  const settings=fidelitySettings();
+  if(customer?.type!=='privato'||!settings.enabled) return;
+  demoExpireFidelity(customer.id);
+  const bases=state.order_items.filter(i=>i.order_id===order.id).reduce((a,i)=>a+Number(i.quantity||0),0);
+  const earned=Math.floor(bases*Number(settings.points_per_base||0)+Number(order.total||0)*Number(settings.points_per_euro||0));
+  if(earned>0) demoFidelityAdd(customer.id,earned,'earn',`Punti ordine ritirato: ${bases} basi`,order.id,'order:'+order.id+':earn');
+  saveDemo();
+}
+
 function viewStats(){
   const orders=state.orders.filter(o=>o.status!=='annullato');
   const byCustomer={}; orders.forEach(o=>byCustomer[o.customer_id]=(byCustomer[o.customer_id]||0)+Number(o.total||0));
@@ -540,9 +818,9 @@ function viewStats(){
 }
 function viewBackup(){
   return `<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
-  <div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button>
+  <div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
-  <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
+  <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity è visibile solo ai clienti privati e solo per i propri punti. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
 }
 function exportBackup(){ download('backup-gestionale-menja-i-mut.json',JSON.stringify({exported_at:new Date().toISOString(),state},null,2)); }
 async function importBackup(e){
@@ -649,7 +927,11 @@ function deliveryForm(id){
   ],d,async v=>{
     await dbUpdate('deliveries',id,{...v,completed_at:['consegnata','ritirata'].includes(v.status)?new Date().toISOString():null});
     const order=state.orders.find(o=>o.id===d.order_id);
-    if(order&&['consegnata','ritirata'].includes(v.status)) await dbUpdate('orders',order.id,{status:v.status==='consegnata'?'consegnato':'ritirato'});
+    if(order&&['consegnata','ritirata'].includes(v.status)){
+      const updated=await dbUpdate('orders',order.id,{status:v.status==='consegnata'?'consegnato':'ritirato'});
+      demoAwardFidelityForOrder(updated||state.orders.find(o=>o.id===order.id));
+      if(HAS_SUPABASE) await loadData();
+    }
     toast('Consegna aggiornata.');
   });
 }
@@ -744,6 +1026,7 @@ function exportCsv(kind){
   if(kind==='ordini') rows=[['data','cliente','stato','modalita','totale'],...state.orders.map(o=>[o.requested_date||o.created_at,customerName(o.customer_id),o.status,o.fulfillment,o.total])];
   if(kind==='clienti') rows=[['nome','tipo','telefono','email','indirizzo'],...state.customers.map(c=>[c.name,c.type,c.phone,c.email,c.delivery_address||c.address])];
   if(kind==='lotti') rows=[['codice','prodotto','produzione','scadenza','disponibili','stato'],...state.lots.map(l=>[l.code,productName(l.product_id),l.production_date,l.expiry_date,l.quantity_available,l.status])];
+  if(kind==='fidelity') rows=[['data','cliente_privato','movimento','punti','saldo','ordine','motivo','premio'],...fidelityTransactions().filter(t=>state.customers.find(c=>c.id===t.customer_id)?.type==='privato').map(t=>[t.created_at,customerName(t.customer_id),fidelityTypeLabel(t.type),t.points,t.balance_after,t.order_id||'',t.reason||'',t.reward_description||''])];
   download(kind+'-menja-i-mut.csv',rows.map(r=>r.map(csvCell).join(';')).join('\n'),'text/csv');
 }
 

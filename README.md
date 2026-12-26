@@ -26,6 +26,7 @@ Obiettivo di sicurezza: **l’amministratore vede tutto; ogni cliente approvato 
 - Fatture e pagamenti base con residuo.
 - HACCP: attrezzature precaricate/modificabili, checklist giornaliera fatto/non fatto, salvataggio automatico, storico per giorno e export CSV.
 - Chat stile WhatsApp per ogni cliente, badge non letti, messaggi rapidi admin, realtime Supabase e notifiche in-app/browser ad app aperta.
+- **Fidelity esclusivamente per clienti privati**: punti, premio, storico e ordini che hanno generato punti; le aziende non vedono la sezione e non accumulano punti.
 - Predisposizione Web Push: service worker, tabella `push_subscriptions`, campo VAPID in `config.js`. Per push ad app chiusa serve una Supabase Edge Function o backend che invii le notifiche con chiavi VAPID.
 - Statistiche base e backup JSON scaricabile.
 - Logo originale copiato senza modifiche in `assets/logo-originale.jpg` (il file sorgente aveva estensione `.png` ma contenuto JPEG; i byte sono identici).
@@ -45,7 +46,8 @@ gestionale-menja-i-mut-web/
 └── supabase/
     ├── schema.sql
     └── migrations/
-        └── 20261227_professional_upgrade.sql
+        ├── 20261227_professional_upgrade.sql
+        └── 20261227_fidelity_privati.sql
 ```
 
 ## Modalità demo locale
@@ -238,3 +240,35 @@ supabase/migrations/20261227_professional_upgrade.sql
 Il frontend ha fallback compatibili per le funzioni atomiche e per i costi prodotto, quindi il deploy non rompe l’app prima della migrazione. La consegna automatica, la validazione server dei prezzi e le operazioni atomiche diventano attive dopo la migrazione.
 
 Prezzi invariati: **aziende 3,00 € + IVA, minimo 50 basi, consegna; privati 3,50 €, ritiro**.
+
+
+## Fidelity solo clienti privati
+
+La Fidelity è riservata ai **clienti privati**. Le aziende:
+
+- non vedono la voce Fidelity nel menu;
+- non hanno un account punti;
+- non accumulano punti sugli ordini;
+- non possono leggere impostazioni, saldi o movimenti Fidelity tramite RLS.
+
+Regole predefinite modificabili dall’admin in **Fidelity privati → Modifica regole**:
+
+- 1 punto per ogni base ritirata;
+- 0 punti per euro speso;
+- premio a 20 punti: **1 base pizza precotta gratis**;
+- scadenza punti dopo 365 giorni;
+- accredito automatico una sola volta quando l’ordine privato passa a **ritirato**.
+
+Il cliente privato vede punti attuali, punti mancanti, premio, prossima scadenza, ordini che hanno generato punti e storico completo. L’admin vede solo i privati, può modificare regole, aggiungere/sottrarre punti con motivazione obbligatoria, controllare le scadenze e riscattare il premio. I punti sono consumati FIFO, usando prima quelli in scadenza; chiave di idempotenza e trigger database impediscono il doppio accredito dello stesso ordine.
+
+### Migrazione Fidelity da eseguire su Supabase già attivo
+
+Esegui **una volta** in **Supabase → SQL Editor** tutto il file:
+
+```text
+supabase/migrations/20261227_fidelity_privati.sql
+```
+
+È idempotente e non cancella dati. Crea `fidelity_settings`, `fidelity_accounts`, `fidelity_transactions`, `fidelity_point_lots`, RLS privata/admin, trigger di accredito al ritiro e funzioni atomiche per rettifiche, riscatto e scadenza.
+
+Prima della migrazione il frontend mostra comunque l’area Fidelity ai privati e la gestione all’admin, con avviso di attivazione e regole predefinite; salvataggi e movimenti reali restano bloccati finché la migrazione non viene eseguita. In demo locale sono disponibili **Demo azienda** e **Demo privato** per verificare che solo il privato veda la Fidelity.
