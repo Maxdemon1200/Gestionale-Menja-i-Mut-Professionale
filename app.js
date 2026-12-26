@@ -1,0 +1,679 @@
+'use strict';
+const CFG = window.MENJA_CONFIG || {};
+const HAS_SUPABASE = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
+const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
+const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications'];
+let state = Object.fromEntries(TABLES.map(t => [t, []]));
+let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null;
+const app = document.getElementById('app');
+const $ = (s, r=document) => r.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const euro = v => new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'}).format(Number(v||0));
+const fmtDate = v => v ? new Intl.DateTimeFormat('it-IT').format(new Date(v.length===10 ? v+'T12:00:00' : v)) : '—';
+const fmtTime = v => v ? new Intl.DateTimeFormat('it-IT',{hour:'2-digit',minute:'2-digit'}).format(new Date(v)) : '';
+function todayISO(){ return new Date().toISOString().slice(0,10); }
+function uid(){ return crypto.randomUUID ? crypto.randomUUID() : 'id-'+Date.now()+'-'+Math.random().toString(16).slice(2); }
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.hidden=false; setTimeout(()=>t.hidden=true,4200); }
+function isAdmin(){ return profile?.role === 'admin' && profile?.approved; }
+function myCustomer(){ return state.customers.find(c=>c.id===profile?.customer_id) || null; }
+function customerName(id){ return state.customers.find(c=>c.id===id)?.name || 'Cliente'; }
+function productName(id){ return state.products.find(p=>p.id===id)?.name || 'Prodotto'; }
+function unreadChat(customerId=null){
+  return state.chat_messages.filter(m=>!m.read_at && (isAdmin() ? m.sender_role==='cliente' : m.sender_role==='admin') && (!customerId || m.customer_id===customerId)).length;
+}
+function unreadNotifications(){ return state.notifications.filter(n=>!n.read_at && (isAdmin() ? n.recipient_role==='admin' : n.recipient_customer_id===profile?.customer_id)).length; }
+
+/* ---------- DEMO locale ---------- */
+function demoSeed(){
+  const adminId='demo-admin', clientProfileId='demo-client-profile', customerId='demo-customer', productId='demo-product';
+  return {
+    profiles:[
+      {id:adminId,email:'admin@demo.local',full_name:'Massimo (demo)',role:'admin',approved:true,customer_id:null},
+      {id:clientProfileId,email:'cliente@demo.local',full_name:'Cliente Demo',role:'cliente',customer_type:'azienda',approved:true,customer_id:customerId}
+    ],
+    customers:[{id:customerId,name:'Hotel Demo',type:'azienda',contact_name:'Referente Demo',phone:'',email:'cliente@demo.local',delivery_address:'Alghero',active:true}],
+    products:[{id:productId,sku:'BASE-30-CLASSICA',name:'Base pizza precotta classica',format:'Ø 30 cm',weight_g:280,price_business:3,price_private:3.5,vat_rate:10,shelf_life_days:40,allergens:'Glutine',active:true}],
+    orders:[],order_items:[],productions:[],lots:[],lot_allocations:[],ingredients:[],ingredient_lots:[],production_ingredient_usages:[],stock_movements:[],deliveries:[],invoices:[],payments:[],
+    haccp_items:['Impastatrice','Impallinatrice','Banco di lavoro','Ferma-lievita / frigo','Forno','Sigillatrice','Lavapentole','Area confezionamento','Pavimenti','Servizi igienici'].map((equipment,i)=>({id:'haccp-'+i,equipment,check_type:equipment.includes('frigo')?'temperatura':'pulizia',frequency:'giornaliera',expected_value:equipment.includes('frigo')?'0–4 °C':'Pulito',active:true,sort_order:i})),
+    haccp_days:[],haccp_checks:[],chat_messages:[],notifications:[]
+  };
+}
+function loadDemo(){
+  try { state = {...demoSeed(), ...JSON.parse(localStorage.getItem('menja-demo-state')||'{}')}; }
+  catch { state = demoSeed(); }
+  const savedProfile = localStorage.getItem('menja-demo-profile');
+  profile = state.profiles.find(p=>p.id===savedProfile) || null;
+  user = profile ? {id:profile.id,email:profile.email} : null;
+}
+function saveDemo(){ if(!HAS_SUPABASE) localStorage.setItem('menja-demo-state',JSON.stringify(state)); }
+
+/* ---------- Data layer ---------- */
+async function loadData(){
+  if(!HAS_SUPABASE){ saveDemo(); return; }
+  const results = await Promise.all(TABLES.map(async t=>{
+    const {data,error} = await sb.from(t).select('*').limit(2000);
+    if(error) console.warn(t,error.message);
+    return [t,data||[]];
+  }));
+  state = Object.fromEntries(results);
+}
+async function dbInsert(table,row){
+  row = {...row};
+  if(!HAS_SUPABASE){
+    row.id = row.id || uid(); row.created_at = row.created_at || new Date().toISOString();
+    state[table].push(row); saveDemo(); return row;
+  }
+  const {data,error} = await sb.from(table).insert(row).select().single();
+  if(error) throw error;
+  state[table].push(data); return data;
+}
+async function dbUpdate(table,id,patch){
+  if(!HAS_SUPABASE){
+    const row=state[table].find(x=>x.id===id); if(row) Object.assign(row,patch); saveDemo(); return row;
+  }
+  const {data,error}=await sb.from(table).update(patch).eq('id',id).select().single();
+  if(error) throw error;
+  const i=state[table].findIndex(x=>x.id===id); if(i>=0) state[table][i]=data; return data;
+}
+async function dbDelete(table,id){
+  if(!HAS_SUPABASE){ state[table]=state[table].filter(x=>x.id!==id); saveDemo(); return; }
+  const {error}=await sb.from(table).delete().eq('id',id); if(error) throw error;
+  state[table]=state[table].filter(x=>x.id!==id);
+}
+async function refresh(silent=false){
+  if(HAS_SUPABASE && user){
+    const {data} = await sb.from('profiles').select('*').eq('id',user.id).single();
+    profile=data;
+  }
+  await loadData();
+  if(!silent) render();
+}
+
+/* ---------- Auth ---------- */
+async function init(){
+  if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if(HAS_SUPABASE){
+    const {data:{session}} = await sb.auth.getSession();
+    user=session?.user||null;
+    if(user) await refresh(false); else renderAuth();
+    sb.auth.onAuthStateChange(async (_e,session)=>{ user=session?.user||null; if(user) await refresh(false); else {profile=null;renderAuth();} });
+  } else {
+    loadDemo();
+    if(profile) render(); else renderAuth();
+  }
+  clearInterval(pollTimer);
+  pollTimer=setInterval(async()=>{ if(user && profile?.approved) { const before=unreadChat(); await loadData(); if(unreadChat()>before) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); render(); } },7000);
+}
+function renderAuth(mode='login',error=''){
+  app.innerHTML = `<main class="auth-wrap"><section class="auth-card">
+    <img class="logo" src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut">
+    <h1>Gestionale Menja i Mut</h1>
+    <p class="muted">Pizza Lab · accesso amministratore e clienti. Ogni cliente vede solo la propria area.</p>
+    ${!HAS_SUPABASE?'<div class="notice"><strong>Modalità demo locale:</strong> Supabase non è ancora configurato in config.js. I dati restano solo in questo browser.</div>':''}
+    ${error?`<div class="notice error">${esc(error)}</div>`:''}
+    <form id="authForm" class="form">
+      ${mode==='register'?`<label>Nome / ragione sociale<input name="full_name" required autocomplete="name"></label>
+      <label>Tipo cliente<select name="customer_type"><option value="azienda">Azienda</option><option value="privato">Privato</option></select></label>`:''}
+      <label>Email<input name="email" type="email" required autocomplete="email"></label>
+      <label>Password<input name="password" type="password" required minlength="6" autocomplete="${mode==='register'?'new-password':'current-password'}"></label>
+      <button class="primary">${mode==='register'?'Registrati':'Accedi'}</button>
+    </form>
+    <div class="row between" style="margin-top:14px">
+      <button class="ghost" id="switchAuth">${mode==='register'?'Hai già un account? Accedi':'Nuovo cliente? Registrati'}</button>
+    </div>
+    ${!HAS_SUPABASE?`<div class="row" style="margin-top:12px"><button id="demoAdmin">Demo amministratore</button><button id="demoClient">Demo cliente</button></div>`:''}
+  </section></main>`;
+  $('#switchAuth').onclick=()=>renderAuth(mode==='register'?'login':'register');
+  if(!HAS_SUPABASE){
+    $('#demoAdmin').onclick=()=>{profile=state.profiles.find(p=>p.role==='admin');user={id:profile.id,email:profile.email};localStorage.setItem('menja-demo-profile',profile.id);render();};
+    $('#demoClient').onclick=()=>{profile=state.profiles.find(p=>p.role==='cliente'&&p.approved);user={id:profile.id,email:profile.email};localStorage.setItem('menja-demo-profile',profile.id);render();};
+  }
+  $('#authForm').onsubmit=async e=>{
+    e.preventDefault(); const f=new FormData(e.target);
+    try{
+      if(HAS_SUPABASE){
+        if(mode==='register'){
+          const {error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{data:{full_name:f.get('full_name'),customer_type:f.get('customer_type')}}});
+          if(error) throw error;
+          toast('Registrazione inviata. Attendi approvazione e conferma email se attiva.');
+          renderAuth('login');
+        } else {
+          const {error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});
+          if(error) throw error;
+        }
+      } else {
+        if(mode==='register'){
+          const p={id:uid(),email:f.get('email'),full_name:f.get('full_name'),role:'cliente',customer_type:f.get('customer_type'),approved:false,customer_id:null};
+          state.profiles.push(p); saveDemo(); toast('Registrazione demo inviata: entra come admin demo per approvarla.'); renderAuth('login');
+        } else renderAuth('login','In demo usa i pulsanti Demo amministratore / Demo cliente.');
+      }
+    }catch(err){ renderAuth(mode,err.message); }
+  };
+}
+async function logout(){
+  if(HAS_SUPABASE) await sb.auth.signOut();
+  localStorage.removeItem('menja-demo-profile'); user=null; profile=null; renderAuth();
+}
+function notifyBrowser(title,body){
+  toast(body);
+  if('Notification' in window && Notification.permission==='granted') new Notification(title,{body,icon:'assets/logo-originale.jpg'});
+}
+async function enableNotifications(){
+  if(!('Notification' in window)) return toast('Notifiche browser non supportate su questo dispositivo.');
+  const p=await Notification.requestPermission();
+  toast(p==='granted'?'Notifiche attivate su questo dispositivo.':'Permesso notifiche non concesso.');
+  if(p==='granted' && HAS_SUPABASE && CFG.VAPID_PUBLIC_KEY) toast('Web Push predisposto: serve Edge Function con chiavi VAPID per invio ad app chiusa.');
+}
+
+/* ---------- Layout ---------- */
+function navItems(){
+  if(isAdmin()) return [
+    ['dashboard','Dashboard'],['approvals','Approvazioni'],['customers','Clienti'],['products','Prodotti e listini'],
+    ['orders','Ordini'],['production','Produzione'],['lots','Lotti'],['ingredients','Ingredienti'],
+    ['warehouse','Magazzino'],['deliveries','Consegne / ritiri'],['invoices','Fatture e pagamenti'],
+    ['haccp','HACCP'],['chat','Messaggi'],['stats','Statistiche'],['backup','Backup']
+  ];
+  return [['dashboard','La mia area'],['new-order','Nuovo ordine'],['orders','I miei ordini'],['deliveries','Consegne / ritiri'],['invoices','Fatture'],['chat','Chat con Menja i Mut']];
+}
+function render(){
+  if(!profile) return renderAuth();
+  if(!profile.approved){
+    app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut">
+    <h1>Account in attesa di approvazione</h1><p class="muted">La registrazione è stata ricevuta. Menja i Mut deve approvare il tuo account prima che tu possa vedere catalogo, ordini e chat.</p>
+    <button onclick="logout()">Esci</button></section></main>`; return;
+  }
+  const items=navItems();
+  if(!items.some(i=>i[0]===section)) section='dashboard';
+  app.innerHTML=`<div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><h2>Menja i Mut — Pizza Lab</h2>
+      <p>${isAdmin()?'Amministratore':esc(myCustomer()?.name||profile.full_name||'Cliente')}</p></div>
+      <nav class="nav">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}"><span>${label}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}${id==='approvals'&&state.profiles.some(p=>!p.approved)?`<span class="badge">${state.profiles.filter(p=>!p.approved).length}</span>`:''}</button>`).join('')}</nav>
+      <div class="form"><button onclick="enableNotifications()">Attiva notifiche</button><button onclick="logout()">Esci</button></div>
+      <p class="muted" style="font-size:.82rem">${HAS_SUPABASE?'Dati protetti da Supabase RLS':'Modalità demo locale'}</p>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div><button class="mobile-menu" onclick="document.getElementById('sidebar').classList.toggle('open')">☰ Menu</button>
+      <h1>${esc(items.find(i=>i[0]===section)?.[1]||'Gestionale')}</h1>
+      <p>${isAdmin()?'Controllo completo di Menja i Mut':'Vedi solo ordini, consegne, fatture e chat della tua area'}</p></div>
+      <div class="row"><span class="pill">${unreadNotifications()} notifiche</span><button onclick="refresh()">Aggiorna</button></div></div>
+      <div id="content">${renderSection()}</div>
+    </main></div>`;
+  document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{section=b.dataset.section;render();});
+  bindSection();
+  setupRealtime();
+}
+function setupRealtime(){
+  if(!HAS_SUPABASE || realtimeChannel) return;
+  realtimeChannel=sb.channel('menja-live')
+    .on('postgres_changes',{event:'INSERT',schema:'public',table:'chat_messages'},async payload=>{
+      const m=payload.new;
+      if((isAdmin()&&m.sender_role==='cliente')||(!isAdmin()&&m.sender_role==='admin'&&m.customer_id===profile.customer_id))
+        notifyBrowser('Menja i Mut','Nuovo messaggio in chat');
+      await loadData(); render();
+    })
+    .on('postgres_changes',{event:'*',schema:'public',table:'orders'},async()=>{await loadData();render();})
+    .subscribe();
+}
+function renderSection(){
+  const fn={dashboard:viewDashboard,approvals:viewApprovals,customers:viewCustomers,products:viewProducts,orders:viewOrders,'new-order':viewNewOrder,production:viewProduction,lots:viewLots,ingredients:viewIngredients,warehouse:viewWarehouse,deliveries:viewDeliveries,invoices:viewInvoices,haccp:viewHaccp,chat:viewChat,stats:viewStats,backup:viewBackup}[section];
+  return fn ? fn() : '<div class="card">Sezione non disponibile.</div>';
+}
+function bindSection(){
+  const fn={chat:bindChat,haccp:bindHaccp,'new-order':bindNewOrder}[section];
+  if(fn) fn();
+}
+function table(headers,rows){
+  if(!rows.length) return '<div class="table-wrap"><div class="empty">Nessun dato presente.</div></div>';
+  return `<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+}
+function statusPill(s){ return `<span class="pill ${['consegnato','ritirato','pagata','completata','in_magazzino'].includes(s)?'green':['annullato','scaduta','bloccato'].includes(s)?'red':''}">${esc(String(s||'').replaceAll('_',' '))}</span>`; }
+
+function viewDashboard(){
+  const orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
+  const revenue=orders.filter(o=>o.status!=='annullato').reduce((a,o)=>a+Number(o.total||0),0);
+  const bases=state.lots.reduce((a,l)=>a+Number(l.quantity_available||0),0);
+  const low=state.ingredients.filter(i=>state.ingredient_lots.filter(l=>l.ingredient_id===i.id).reduce((a,l)=>a+Number(l.quantity_available||0),0)<=Number(i.min_stock||0));
+  return `<div class="grid">
+    <div class="card"><h3>Ordini</h3><div class="kpi">${orders.length}</div><p class="muted">${orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length} da gestire</p></div>
+    <div class="card"><h3>${isAdmin()?'Fatturato ordini':'Totale ordini'}</h3><div class="kpi">${euro(revenue)}</div></div>
+    ${isAdmin()?`<div class="card"><h3>Basi in magazzino</h3><div class="kpi">${bases}</div><p class="muted">${state.lots.filter(l=>l.status==='in_magazzino').length} lotti disponibili</p></div>
+    <div class="card"><h3>Avvisi</h3><div class="kpi">${low.length+state.profiles.filter(p=>!p.approved).length}</div><p class="muted">scorte basse / approvazioni</p></div>`:''}
+    <div class="card"><h3>Messaggi non letti</h3><div class="kpi">${unreadChat()}</div><button class="primary" onclick="go('chat')">Apri chat</button></div>
+  </div>
+  <section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('${isAdmin()?'orders':'new-order'}')">${isAdmin()?'Vedi ordini':'Nuovo ordine'}</button></div>
+  ${ordersTable(orders.slice(-8).reverse())}</section>`;
+}
+function go(s){ section=s; render(); }
+function viewApprovals(){
+  const pending=state.profiles.filter(p=>!p.approved);
+  return `<div class="notice">Approva solo clienti conosciuti. All’approvazione viene creata/collegata la scheda cliente e il cliente vedrà solo i propri dati grazie a RLS.</div>
+  <section class="section">${table(['Nome','Email','Tipo','Registrazione','Azioni'],pending.map(p=>`<tr><td>${esc(p.full_name||'—')}</td><td>${esc(p.email)}</td><td>${esc(p.customer_type||'—')}</td><td>${fmtDate(p.created_at)}</td>
+  <td><button class="primary small" onclick="approveProfile('${p.id}')">Approva</button></td></tr>`))}</section>
+  <section class="section"><h2>Utenti approvati</h2>${table(['Nome','Email','Ruolo','Cliente collegato'],state.profiles.filter(p=>p.approved).map(p=>`<tr><td>${esc(p.full_name||'—')}</td><td>${esc(p.email)}</td><td>${esc(p.role)}</td><td>${esc(customerName(p.customer_id))}</td></tr>`))}</section>`;
+}
+async function approveProfile(id){
+  try{
+    const p=state.profiles.find(x=>x.id===id); if(!p) return;
+    let customer=state.customers.find(c=>c.email && c.email.toLowerCase()===p.email.toLowerCase());
+    if(!customer) customer=await dbInsert('customers',{name:p.full_name||p.email,type:p.customer_type||'privato',email:p.email,active:true});
+    await dbUpdate('profiles',id,{approved:true,customer_id:customer.id,role:'cliente'});
+    await dbInsert('notifications',{recipient_role:'cliente',recipient_customer_id:customer.id,title:'Account approvato',body:'Ora puoi ordinare e chattare con Menja i Mut.',link_section:'dashboard'});
+    toast('Cliente approvato.'); render();
+  }catch(e){ toast(e.message); }
+}
+function viewCustomers(){
+  return `<div class="section-head"><h2>Clienti</h2><button class="primary" onclick="customerForm()">+ Cliente</button></div>
+  ${table(['Nome','Tipo','Referente','Telefono','Email','Consegna','Azioni'],state.customers.map(c=>`<tr><td><strong>${esc(c.name)}</strong></td><td>${esc(c.type)}</td><td>${esc(c.contact_name||'—')}</td><td>${esc(c.phone||'—')}</td><td>${esc(c.email||'—')}</td><td>${esc(c.delivery_address||c.address||'—')}</td>
+  <td><button class="small" onclick="customerForm('${c.id}')">Modifica</button> <button class="small" onclick="openChat('${c.id}')">Chat</button></td></tr>`))}`;
+}
+function viewProducts(){
+  return `<div class="notice">Prezzi fissati: aziende <strong>3,00 € + IVA</strong>, minimo 50 basi e consegna; privati <strong>3,50 €</strong>, ritiro.</div>
+  <section class="section"><div class="section-head"><h2>Prodotti</h2>${isAdmin()?'<button class="primary" onclick="productForm()">+ Prodotto</button>':''}</div>
+  ${table(['Prodotto','Formato','Peso','Aziende','Privati','IVA','Shelf life','Azioni'],state.products.map(p=>`<tr><td><strong>${esc(p.name)}</strong><br><span class="muted">${esc(p.sku||'')}</span></td><td>${esc(p.format||'—')}</td><td>${esc(p.weight_g||'—')} g</td><td>${euro(p.price_business)} + IVA</td><td>${euro(p.price_private)}</td><td>${esc(p.vat_rate)}%</td><td>${esc(p.shelf_life_days)} giorni</td><td>${isAdmin()?`<button class="small" onclick="productForm('${p.id}')">Modifica</button>`:''}</td></tr>`))}</section>`;
+}
+function ordersTable(orders){
+  return table(['Data','Cliente','Tipo','Consegna/ritiro','Totale','Stato','Lotti','Azioni'],orders.map(o=>{
+    const allocs=state.lot_allocations.filter(a=>a.order_id===o.id);
+    const lotText=allocs.map(a=>{const l=state.lots.find(x=>x.id===a.lot_id);return `${l?.code||'lotto'} ×${a.quantity}`;}).join(', ')||'—';
+    return `<tr><td>${fmtDate(o.created_at)}<br><span class="muted">richiesto ${fmtDate(o.requested_date)}</span></td><td>${esc(customerName(o.customer_id))}</td><td>${esc(state.customers.find(c=>c.id===o.customer_id)?.type||'')}</td><td>${esc(o.fulfillment)}</td><td><strong>${euro(o.total)}</strong></td><td>${statusPill(o.status)}</td><td>${esc(lotText)}</td>
+    <td>${isAdmin()?`<button class="small" onclick="orderAdmin('${o.id}')">Gestisci</button>`:`<button class="small" onclick="orderDetails('${o.id}')">Dettagli</button>`}</td></tr>`;
+  }));
+}
+function viewOrders(){
+  const orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
+  return `<div class="section-head"><h2>${isAdmin()?'Ordini':'I miei ordini'}</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div>${ordersTable([...orders].reverse())}`;
+}
+function viewNewOrder(){
+  const customer=isAdmin()?null:myCustomer();
+  const type=customer?.type||'azienda';
+  return `<div class="card"><h3>Nuovo ordine</h3><p class="muted">${type==='azienda'?'Azienda: 3,00 € + IVA, minimo 50 basi, consegna.':'Privato: 3,50 € a base, ritiro.'}</p>
+  <form id="orderForm" class="form-grid">
+    ${isAdmin()?`<label>Cliente<select name="customer_id" required>${state.customers.map(c=>`<option value="${c.id}">${esc(c.name)} (${esc(c.type)})</option>`).join('')}</select></label>`:''}
+    <label>Prodotto<select name="product_id" required>${state.products.filter(p=>p.active!==false).map(p=>`<option value="${p.id}">${esc(p.name)} ${esc(p.format||'')}</option>`).join('')}</select></label>
+    <label>Quantità basi<input name="quantity" type="number" min="1" value="${type==='azienda'?50:2}" required></label>
+    <label>Data richiesta<input name="requested_date" type="date" value="${todayISO()}" required></label>
+    <label>Fascia oraria<input name="time_slot" placeholder="es. 10:00–12:00"></label>
+    <label>Modalità<select name="fulfillment"><option value="${type==='azienda'?'consegna':'ritiro'}">${type==='azienda'?'Consegna':'Ritiro'}</option>${isAdmin()?'<option value="consegna">Consegna</option><option value="ritiro">Ritiro</option>':''}</select></label>
+    <label class="full">Indirizzo / note<textarea name="notes" rows="3" placeholder="Indirizzo consegna o note"></textarea></label>
+    <div class="full row"><button class="primary">Invia ordine</button><span id="orderTotal" class="pill"></span></div>
+  </form></div>`;
+}
+function bindNewOrder(){
+  const form=$('#orderForm'); if(!form) return;
+  const update=()=>{
+    const customer=isAdmin()?state.customers.find(c=>c.id===form.customer_id.value):myCustomer();
+    const product=state.products.find(p=>p.id===form.product_id.value);
+    const qty=Number(form.quantity.value||0);
+    if(!customer||!product) return;
+    const unit=customer.type==='azienda'?Number(product.price_business):Number(product.price_private);
+    const total=customer.type==='azienda'?qty*unit*(1+Number(product.vat_rate||0)/100):qty*unit;
+    $('#orderTotal').textContent=`Totale indicativo ${euro(total)}${customer.type==='azienda'?' IVA inclusa':''}`;
+  };
+  form.oninput=update; update();
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    try{
+      const customer=isAdmin()?state.customers.find(c=>c.id===form.customer_id.value):myCustomer();
+      const product=state.products.find(p=>p.id===form.product_id.value);
+      const qty=Number(form.quantity.value);
+      if(!customer||!product) throw new Error('Cliente o prodotto mancante.');
+      if(customer.type==='azienda'&&qty<50) throw new Error('Ordine minimo aziende: 50 basi.');
+      const fulfillment=customer.type==='privato'&&!isAdmin()?'ritiro':form.fulfillment.value;
+      const unit=customer.type==='azienda'?Number(product.price_business):Number(product.price_private);
+      const subtotal=qty*unit, vat=customer.type==='azienda'?subtotal*Number(product.vat_rate||0)/100:0;
+      const order=await dbInsert('orders',{customer_id:customer.id,status:'nuovo',fulfillment,requested_date:form.requested_date.value,time_slot:form.time_slot.value,address:customer.delivery_address||customer.address||'',notes:form.notes.value,subtotal,vat_total:vat,total:subtotal+vat,created_by:profile.id});
+      await dbInsert('order_items',{order_id:order.id,product_id:product.id,product_name:product.name,quantity:qty,unit_price:unit,vat_rate:product.vat_rate});
+      await dbInsert('deliveries',{order_id:order.id,customer_id:customer.id,scheduled_date:form.requested_date.value,time_slot:form.time_slot.value,address:customer.delivery_address||customer.address||'',status:'da_preparare'});
+      if(!isAdmin()) await dbInsert('notifications',{recipient_role:'admin',recipient_customer_id:customer.id,title:'Nuovo ordine',body:`${customer.name}: ${qty} basi`,link_section:'orders'});
+      toast('Ordine inviato.'); section='orders'; render();
+    }catch(err){ toast(err.message); }
+  };
+}
+function orderDetails(id){
+  const o=state.orders.find(x=>x.id===id); if(!o) return;
+  const items=state.order_items.filter(i=>i.order_id===id);
+  openModal('Dettaglio ordine',`<p><strong>${esc(customerName(o.customer_id))}</strong> · ${statusPill(o.status)}</p>
+  ${table(['Prodotto','Quantità','Prezzo','Totale'],items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`))}
+  <p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <strong>Totale ${euro(o.total)}</strong></p>
+  <p class="muted">Lotti assegnati: ${esc(state.lot_allocations.filter(a=>a.order_id===id).map(a=>state.lots.find(l=>l.id===a.lot_id)?.code).filter(Boolean).join(', ')||'da assegnare')}</p>`);
+}
+function orderAdmin(id){
+  const o=state.orders.find(x=>x.id===id); if(!o) return;
+  const items=state.order_items.filter(i=>i.order_id===id);
+  const needed=items.reduce((a,i)=>a+Number(i.quantity),0);
+  const assigned=state.lot_allocations.filter(a=>a.order_id===id).reduce((a,x)=>a+Number(x.quantity),0);
+  openModal('Gestisci ordine',`
+    <p><strong>${esc(customerName(o.customer_id))}</strong> · ${needed} basi · assegnate ${assigned} · totale ${euro(o.total)}</p>
+    <form id="orderStatusForm" class="form-grid">
+      <label>Stato<select name="status">${['nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></label>
+      <label>Data<input name="requested_date" type="date" value="${esc(o.requested_date||todayISO())}"></label>
+      <label>Fascia<input name="time_slot" value="${esc(o.time_slot||'')}"></label>
+      <div class="full"><button class="primary">Salva ordine</button></div>
+    </form>
+    <hr><h3>Scegli lotto</h3>
+    <form id="allocForm" class="form-grid">
+      <label>Lotto disponibile<select name="lot_id" required>${state.lots.filter(l=>Number(l.quantity_available)>0).map(l=>`<option value="${l.id}">${esc(l.code)} · scad. ${fmtDate(l.expiry_date)} · disp. ${l.quantity_available}</option>`).join('')}</select></label>
+      <label>Quantità<input name="quantity" type="number" min="1" value="${Math.max(1,needed-assigned)}" required></label>
+      <div class="full"><button class="primary">Assegna lotto</button></div>
+    </form>
+    <section class="section">${table(['Lotto','Scadenza','Quantità','Azioni'],state.lot_allocations.filter(a=>a.order_id===id).map(a=>{const l=state.lots.find(x=>x.id===a.lot_id);return `<tr><td>${esc(l?.code||'')}</td><td>${fmtDate(l?.expiry_date)}</td><td>${a.quantity}</td><td><button class="small danger" onclick="removeAllocation('${a.id}','${id}')">Rimuovi</button></td></tr>`;}))}</section>`);
+  $('#orderStatusForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);await dbUpdate('orders',id,{status:f.get('status'),requested_date:f.get('requested_date'),time_slot:f.get('time_slot')});toast('Ordine aggiornato.');closeModal();render();};
+  $('#allocForm').onsubmit=async e=>{
+    e.preventDefault();const f=new FormData(e.target);const lot=state.lots.find(l=>l.id===f.get('lot_id'));const qty=Number(f.get('quantity'));
+    try{
+      if(!lot) throw new Error('Nessun lotto disponibile: completa una produzione.');
+      if(qty>Number(lot.quantity_available)) throw new Error('Quantità superiore alla giacenza del lotto.');
+      const existing=state.lot_allocations.find(a=>a.order_id===id&&a.lot_id===lot.id);
+      if(existing) await dbUpdate('lot_allocations',existing.id,{quantity:Number(existing.quantity)+qty});
+      else await dbInsert('lot_allocations',{order_id:id,lot_id:lot.id,quantity:qty});
+      await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)-qty,status:Number(lot.quantity_available)-qty<=0?'esaurito':lot.status});
+      toast('Lotto assegnato.'); closeModal(); render();
+    }catch(err){toast(err.message);}
+  };
+}
+async function removeAllocation(id,orderId){
+  const a=state.lot_allocations.find(x=>x.id===id); if(!a) return;
+  const lot=state.lots.find(l=>l.id===a.lot_id);
+  if(lot) await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)+Number(a.quantity),status:'in_magazzino'});
+  await dbDelete('lot_allocations',id); closeModal(); render();
+}
+
+function viewProduction(){
+  return `<div class="section-head"><h2>Produzione</h2><button class="primary" onclick="productionForm()">+ Produzione</button></div>
+  <div class="notice">Ogni produzione genera automaticamente un lotto. Completandola, le basi prodotte entrano in magazzino in quel lotto.</div>
+  <section class="section">${table(['Data','Prodotto','Pianificate','Prodotte','Scarti','Lotto','Stato','Azioni'],[...state.productions].reverse().map(p=>{
+    const lot=state.lots.find(l=>l.production_id===p.id);
+    return `<tr><td>${fmtDate(p.production_date)}</td><td>${esc(productName(p.product_id))}</td><td>${p.planned_quantity}</td><td>${p.produced_quantity||0}</td><td>${p.waste_quantity||0}</td><td>${esc(lot?.code||'generazione…')}<br><span class="muted">scad. ${fmtDate(lot?.expiry_date)}</span></td><td>${statusPill(p.status)}</td>
+    <td>${p.status!=='completata'?`<button class="small primary" onclick="completeProduction('${p.id}')">Completa</button>`:''} <button class="small" onclick="usageForm('${p.id}')">Ingredienti usati</button></td></tr>`;}))}</section>`;
+}
+async function completeProduction(id){
+  const p=state.productions.find(x=>x.id===id); if(!p) return;
+  const produced=Number(prompt('Basi effettivamente prodotte:',p.planned_quantity)); if(!produced&&produced!==0) return;
+  const waste=Number(prompt('Scarti:',0)||0);
+  await dbUpdate('productions',id,{status:'completata',produced_quantity:produced,waste_quantity:waste});
+  if(!HAS_SUPABASE){
+    let lot=state.lots.find(l=>l.production_id===id);
+    if(lot) await dbUpdate('lots',lot.id,{quantity_initial:produced,quantity_available:produced,status:'in_magazzino'});
+  } else await loadData();
+  toast('Produzione completata e lotto caricato.'); render();
+}
+function viewLots(){
+  return `<div class="section-head"><h2>Lotti basi</h2></div>
+  ${table(['Codice','Prodotto','Produzione','Scadenza','Iniziali','Disponibili','Stato'],[...state.lots].reverse().map(l=>`<tr><td><strong>${esc(l.code)}</strong></td><td>${esc(productName(l.product_id))}</td><td>${fmtDate(l.production_date)}</td><td>${fmtDate(l.expiry_date)}</td><td>${l.quantity_initial}</td><td>${l.quantity_available}</td><td>${statusPill(l.status)}</td></tr>`))}`;
+}
+function viewIngredients(){
+  return `<div class="section-head"><h2>Ingredienti e lotti fornitore</h2><div class="row"><button onclick="ingredientForm()">+ Ingrediente</button><button class="primary" onclick="ingredientLotForm()">+ Lotto fornitore</button></div></div>
+  ${table(['Ingrediente','Fornitore','Giacenza','Soglia','Costo','Lotti'],state.ingredients.map(i=>{
+    const lots=state.ingredient_lots.filter(l=>l.ingredient_id===i.id);
+    const qty=lots.reduce((a,l)=>a+Number(l.quantity_available||0),0);
+    return `<tr><td><strong>${esc(i.name)}</strong></td><td>${esc(i.supplier||'—')}</td><td>${qty} ${esc(i.unit)}</td><td>${i.min_stock} ${esc(i.unit)}</td><td>${euro(i.unit_cost)}/${esc(i.unit)}</td><td>${lots.map(l=>`${esc(l.supplier_lot_code)} (${l.quantity_available} ${esc(i.unit)}, scad. ${fmtDate(l.expiry_date)})`).join('<br>')||'—'}</td></tr>`;}))}`;
+}
+function viewWarehouse(){
+  const bases=state.lots.reduce((a,l)=>a+Number(l.quantity_available||0),0);
+  return `<div class="grid"><div class="card"><h3>Basi disponibili</h3><div class="kpi">${bases}</div></div>
+  <div class="card"><h3>Lotti in scadenza ≤7 giorni</h3><div class="kpi">${state.lots.filter(l=>new Date(l.expiry_date)-new Date(todayISO())<=7*864e5&&Number(l.quantity_available)>0).length}</div></div>
+  <div class="card"><h3>Ingredienti sotto soglia</h3><div class="kpi">${state.ingredients.filter(i=>state.ingredient_lots.filter(l=>l.ingredient_id===i.id).reduce((a,l)=>a+Number(l.quantity_available||0),0)<=Number(i.min_stock||0)).length}</div></div></div>
+  <section class="section"><h2>Movimenti</h2>${table(['Data','Tipo','Descrizione','Quantità','Note'],[...state.stock_movements].reverse().map(m=>`<tr><td>${fmtDate(m.movement_date||m.created_at)}</td><td>${esc(m.item_type)}</td><td>${esc(m.description)}</td><td>${m.quantity}</td><td>${esc(m.notes||'')}</td></tr>`))}</section>`;
+}
+function viewDeliveries(){
+  const rows=isAdmin()?state.deliveries:state.deliveries.filter(d=>d.customer_id===profile.customer_id);
+  return `<div class="section-head"><h2>Consegne / ritiri</h2></div>
+  ${table(['Data','Cliente','Fascia','Indirizzo','DDT','Stato','Azioni'],[...rows].reverse().map(d=>`<tr><td>${fmtDate(d.scheduled_date)}</td><td>${esc(customerName(d.customer_id))}</td><td>${esc(d.time_slot||'—')}</td><td>${esc(d.address||'—')}</td><td>${esc(d.ddt_number||'—')}</td><td>${statusPill(d.status)}</td>
+  <td>${isAdmin()?`<button class="small" onclick="deliveryForm('${d.id}')">Gestisci</button>`:''}</td></tr>`))}`;
+}
+function viewInvoices(){
+  const invoices=isAdmin()?state.invoices:state.invoices.filter(i=>i.customer_id===profile.customer_id);
+  return `<div class="section-head"><h2>Fatture e pagamenti</h2>${isAdmin()?'<div class="row"><button onclick="paymentForm()">+ Pagamento</button><button class="primary" onclick="invoiceForm()">+ Fattura</button></div>':''}</div>
+  ${table(['Numero','Cliente','Emissione','Scadenza','Importo','Pagato','Residuo','Stato'],[...invoices].reverse().map(i=>`<tr><td>${esc(i.number||'—')}</td><td>${esc(customerName(i.customer_id))}</td><td>${fmtDate(i.issue_date)}</td><td>${fmtDate(i.due_date)}</td><td>${euro(i.amount)}</td><td>${euro(i.paid_amount)}</td><td>${euro(Number(i.amount)-Number(i.paid_amount||0))}</td><td>${statusPill(i.status)}</td></tr>`))}
+  <section class="section"><h2>Pagamenti</h2>${table(['Data','Cliente','Importo','Metodo','Note'],[...state.payments].filter(p=>isAdmin()||p.customer_id===profile.customer_id).reverse().map(p=>`<tr><td>${fmtDate(p.paid_at)}</td><td>${esc(customerName(p.customer_id))}</td><td>${euro(p.amount)}</td><td>${esc(p.method||'—')}</td><td>${esc(p.notes||'')}</td></tr>`))}</section>`;
+}
+function viewHaccp(){
+  const day=state.haccp_days.find(d=>d.day===haccpDate);
+  const checks=day?state.haccp_checks.filter(c=>c.day_id===day.id):[];
+  const done=checks.filter(c=>c.done===true).length;
+  const pct=checks.length?Math.round(done/checks.length*100):0;
+  return `<div class="card"><div class="row between"><div><h3>Checklist HACCP giornaliera</h3><p class="muted">Attrezzature già inserite: spunti fatto/non fatto e si salva automaticamente.</p></div>
+  <div class="row"><input id="haccpDate" type="date" value="${haccpDate}" style="width:auto"><button onclick="haccpEquipmentForm()">+ Attrezzatura</button><button class="primary" onclick="ensureHaccpDay()">Apri giornata</button></div></div>
+  <p><strong>${pct}% completato</strong> · ${done}/${checks.length} controlli fatti ${day?.closed?'· giornata chiusa':''}</p></div>
+  <section class="section check-list">${checks.length?checks.map(c=>{
+    const item=state.haccp_items.find(i=>i.id===c.item_id);
+    return `<div class="check ${c.done===true?'done':c.done===false?'notdone':''}"><div><strong>${esc(item?.equipment||'Controllo')}</strong><br><span class="muted">${esc(item?.check_type||'')} · atteso: ${esc(item?.expected_value||'—')}</span>
+    <div class="row" style="margin-top:8px"><input data-haccp-value="${c.id}" placeholder="Valore / temperatura" value="${esc(c.value||'')}" style="max-width:190px"><input data-haccp-note="${c.id}" placeholder="Note / azione correttiva" value="${esc(c.notes||c.corrective_action||'')}" style="max-width:320px"></div></div>
+    <div class="row"><button class="primary" onclick="setHaccp('${c.id}',true)">✓ Fatto</button><button class="danger" onclick="setHaccp('${c.id}',false)">✕ Non fatto</button></div></div>`;
+  }).join(''):'<div class="card empty">Apri la giornata per generare la checklist.</div>'}</section>
+  <section class="section"><div class="section-head"><h2>Storico</h2><button onclick="exportHaccp()">Esporta CSV</button></div>
+  ${table(['Giorno','Completamento','Chiusa','Azioni'],[...state.haccp_days].sort((a,b)=>b.day.localeCompare(a.day)).map(d=>{
+    const cs=state.haccp_checks.filter(c=>c.day_id===d.id);const pc=cs.length?Math.round(cs.filter(c=>c.done).length/cs.length*100):0;
+    return `<tr><td>${fmtDate(d.day)}</td><td>${pc}% (${cs.filter(c=>c.done).length}/${cs.length})</td><td>${d.closed?'Sì':'No'}</td><td><button class="small" onclick="haccpDate='${d.day}';render()">Apri</button></td></tr>`;}))}</section>`;
+}
+async function ensureHaccpDay(){
+  let day=state.haccp_days.find(d=>d.day===haccpDate);
+  if(!day) day=await dbInsert('haccp_days',{day:haccpDate,closed:false});
+  const weekday=new Date(haccpDate+'T12:00:00').getDay();
+  for(const item of state.haccp_items.filter(i=>i.active!==false&&(i.frequency==='giornaliera'||(i.frequency==='settimanale'&&weekday===1)))){
+    if(!state.haccp_checks.some(c=>c.day_id===day.id&&c.item_id===item.id))
+      await dbInsert('haccp_checks',{day_id:day.id,item_id:item.id,done:null});
+  }
+  toast('Checklist pronta.'); render();
+}
+async function setHaccp(id,done){
+  const value=document.querySelector(`[data-haccp-value="${id}"]`)?.value||'';
+  const notes=document.querySelector(`[data-haccp-note="${id}"]`)?.value||'';
+  await dbUpdate('haccp_checks',id,{done,value,notes,corrective_action:done?'':notes,checked_at:new Date().toISOString()});
+  toast('Salvato automaticamente.'); render();
+}
+function bindHaccp(){ const d=$('#haccpDate'); if(d)d.onchange=()=>{haccpDate=d.value;render();}; }
+function exportHaccp(){
+  const rows=[['giorno','attrezzatura','controllo','fatto','valore','note']];
+  for(const d of state.haccp_days) for(const c of state.haccp_checks.filter(x=>x.day_id===d.id)){
+    const i=state.haccp_items.find(x=>x.id===c.item_id);
+    rows.push([d.day,i?.equipment||'',i?.check_type||'',c.done===true?'fatto':c.done===false?'non fatto':'',c.value||'',c.notes||'']);
+  }
+  download('haccp-menja-i-mut.csv',rows.map(r=>r.map(csvCell).join(';')).join('\n'),'text/csv');
+}
+function csvCell(v){ return '"'+String(v??'').replaceAll('"','""')+'"'; }
+function download(name,content,type='application/json'){
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();URL.revokeObjectURL(a.href);
+}
+
+/* ---------- Chat ---------- */
+function openChat(customerId){ selectedCustomerChat=customerId; section='chat'; render(); }
+function viewChat(){
+  const customers=isAdmin()?state.customers:[myCustomer()].filter(Boolean);
+  if(!selectedCustomerChat||!customers.some(c=>c.id===selectedCustomerChat)) selectedCustomerChat=customers[0]?.id||null;
+  const messages=state.chat_messages.filter(m=>m.customer_id===selectedCustomerChat).sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  return `<div class="chat-layout">
+    <aside class="conversations" id="conversations">${customers.map(c=>{
+      const last=[...state.chat_messages].filter(m=>m.customer_id===c.id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
+      return `<button class="conv ${c.id===selectedCustomerChat?'active':''}" onclick="openChat('${c.id}')"><strong><span>${esc(c.name)}</span>${unreadChat(c.id)?`<span class="badge">${unreadChat(c.id)}</span>`:''}</strong><span>${esc(last?.body||'Nessun messaggio')}</span></button>`;
+    }).join('')||'<div class="empty">Nessun cliente.</div>'}</aside>
+    <section class="chat-pane">
+      <div class="chat-head"><strong>${esc(customerName(selectedCustomerChat))}</strong><span class="muted">chat diretta</span></div>
+      <div class="messages" id="messages">${messages.map(m=>{
+        const mine=isAdmin()?m.sender_role==='admin':m.sender_role==='cliente';
+        return `<div class="bubble ${mine?'me':'other'}">${esc(m.body)}<time>${fmtDate(m.created_at)} ${fmtTime(m.created_at)} ${mine?(m.read_at?'✓✓':'✓'):''}</time></div>`;
+      }).join('')||'<div class="empty">Scrivi il primo messaggio.</div>'}</div>
+      ${isAdmin()?`<div class="row" style="padding:8px 12px;background:#202c33"><button class="small" onclick="quickChat('Il tuo ordine è pronto.')">Ordine pronto</button><button class="small" onclick="quickChat('La consegna è in arrivo.')">Consegna in arrivo</button><button class="small" onclick="quickChat('Ti ricordo gentilmente il pagamento in scadenza. Grazie!')">Promemoria pagamento</button></div>`:''}
+      <form class="composer" id="chatForm"><textarea id="chatBody" placeholder="Scrivi un messaggio" required></textarea><button aria-label="Invia">➤</button></form>
+    </section></div>`;
+}
+async function bindChat(){
+  const box=$('#messages'); if(box) box.scrollTop=box.scrollHeight;
+  const form=$('#chatForm'); if(!form) return;
+  form.onsubmit=async e=>{e.preventDefault();await sendChat($('#chatBody').value);};
+  $('#chatBody').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();form.requestSubmit();}};
+  const unread=state.chat_messages.filter(m=>m.customer_id===selectedCustomerChat&&!m.read_at&&(isAdmin()?m.sender_role==='cliente':m.sender_role==='admin'));
+  for(const m of unread) await dbUpdate('chat_messages',m.id,{read_at:new Date().toISOString()});
+  if(unread.length) setTimeout(render,50);
+}
+async function sendChat(body){
+  body=String(body||'').trim(); if(!body||!selectedCustomerChat) return;
+  try{
+    await dbInsert('chat_messages',{customer_id:selectedCustomerChat,sender_profile_id:profile.id,sender_role:isAdmin()?'admin':'cliente',body});
+    await dbInsert('notifications',isAdmin()
+      ?{recipient_role:'cliente',recipient_customer_id:selectedCustomerChat,title:'Nuovo messaggio',body,link_section:'chat'}
+      :{recipient_role:'admin',recipient_customer_id:selectedCustomerChat,title:'Nuovo messaggio cliente',body,link_section:'chat'});
+    render();
+  }catch(e){toast(e.message);}
+}
+function quickChat(text){ sendChat(text); }
+
+function viewStats(){
+  const orders=state.orders.filter(o=>o.status!=='annullato');
+  const byCustomer={}; orders.forEach(o=>byCustomer[o.customer_id]=(byCustomer[o.customer_id]||0)+Number(o.total||0));
+  const basesSold=state.order_items.reduce((a,i)=>a+Number(i.quantity||0),0);
+  return `<div class="grid"><div class="card"><h3>Ordini totali</h3><div class="kpi">${orders.length}</div></div>
+  <div class="card"><h3>Basi ordinate</h3><div class="kpi">${basesSold}</div></div>
+  <div class="card"><h3>Valore ordini</h3><div class="kpi">${euro(orders.reduce((a,o)=>a+Number(o.total||0),0))}</div></div>
+  <div class="card"><h3>Clienti</h3><div class="kpi">${state.customers.length}</div></div></div>
+  <section class="section"><h2>Clienti per valore ordini</h2>${table(['Cliente','Tipo','Valore'],Object.entries(byCustomer).sort((a,b)=>b[1]-a[1]).map(([id,v])=>`<tr><td>${esc(customerName(id))}</td><td>${esc(state.customers.find(c=>c.id===id)?.type||'')}</td><td>${euro(v)}</td></tr>`))}</section>`;
+}
+function viewBackup(){
+  return `<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
+  <div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button>
+  ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
+  <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
+}
+function exportBackup(){ download('backup-gestionale-menja-i-mut.json',JSON.stringify({exported_at:new Date().toISOString(),state},null,2)); }
+async function importBackup(e){
+  const file=e.target.files[0]; if(!file) return;
+  const data=JSON.parse(await file.text()); state=data.state||data; saveDemo(); toast('Backup demo ripristinato.'); render();
+}
+
+/* ---------- Modali e form ---------- */
+function openModal(title,html){
+  closeModal();
+  document.body.insertAdjacentHTML('beforeend',`<div class="modal-backdrop" id="modalBackdrop"><section class="modal"><div class="row between"><h2>${esc(title)}</h2><button onclick="closeModal()">✕</button></div>${html}</section></div>`);
+  $('#modalBackdrop').addEventListener('click',e=>{if(e.target.id==='modalBackdrop')closeModal();});
+}
+function closeModal(){ $('#modalBackdrop')?.remove(); }
+function genericForm(title,fields,initial,onSubmit){
+  openModal(title,`<form id="genericForm" class="form-grid">${fields.map(f=>{
+    const v=initial?.[f.name]??f.value??'';
+    if(f.type==='select') return `<label class="${f.full?'full':''}">${esc(f.label)}<select name="${f.name}" ${f.required?'required':''}>${f.options.map(o=>`<option value="${esc(o.value)}" ${String(o.value)===String(v)?'selected':''}>${esc(o.label)}</option>`).join('')}</select></label>`;
+    if(f.type==='textarea') return `<label class="full">${esc(f.label)}<textarea name="${f.name}" rows="3">${esc(v)}</textarea></label>`;
+    return `<label class="${f.full?'full':''}">${esc(f.label)}<input name="${f.name}" type="${f.type||'text'}" value="${esc(v)}" ${f.required?'required':''} ${f.step?`step="${f.step}"`:''} ${f.min!==undefined?`min="${f.min}"`:''}></label>`;
+  }).join('')}<div class="full row"><button class="primary">Salva</button><button type="button" onclick="closeModal()">Annulla</button></div></form>`);
+  $('#genericForm').onsubmit=async e=>{
+    e.preventDefault(); const raw=Object.fromEntries(new FormData(e.target));
+    fields.forEach(f=>{ if(f.type==='number') raw[f.name]=raw[f.name]===''?null:Number(raw[f.name]); });
+    try{ await onSubmit(raw); closeModal(); render(); }catch(err){toast(err.message);}
+  };
+}
+function customerForm(id){
+  const c=state.customers.find(x=>x.id===id);
+  genericForm(c?'Modifica cliente':'Nuovo cliente',[
+    {name:'name',label:'Nome / ragione sociale',required:true,full:true},{name:'type',label:'Tipo',type:'select',options:[{value:'azienda',label:'Azienda'},{value:'privato',label:'Privato'}]},
+    {name:'contact_name',label:'Referente'},{name:'phone',label:'Telefono'},{name:'email',label:'Email',type:'email'},
+    {name:'delivery_address',label:'Indirizzo consegna',full:true},{name:'vat_number',label:'P. IVA'},{name:'fiscal_code',label:'Codice fiscale'},
+    {name:'sdi_code',label:'Codice SDI'},{name:'pec',label:'PEC'},{name:'payment_terms',label:'Condizioni pagamento'},{name:'delivery_days',label:'Giorni consegna'},
+    {name:'notes',label:'Note',type:'textarea'}
+  ],c,async v=>{ if(c) await dbUpdate('customers',id,v); else await dbInsert('customers',{...v,active:true}); toast('Cliente salvato.'); });
+}
+function productForm(id){
+  const p=state.products.find(x=>x.id===id);
+  genericForm(p?'Modifica prodotto':'Nuovo prodotto',[
+    {name:'name',label:'Nome',required:true,full:true},{name:'sku',label:'SKU'},{name:'format',label:'Formato'},
+    {name:'weight_g',label:'Peso g',type:'number'},{name:'price_business',label:'Prezzo aziende + IVA',type:'number',step:'0.01',value:3},
+    {name:'price_private',label:'Prezzo privati',type:'number',step:'0.01',value:3.5},{name:'vat_rate',label:'IVA %',type:'number',step:'0.01',value:10},
+    {name:'shelf_life_days',label:'Shelf life giorni',type:'number',value:40},{name:'allergens',label:'Allergeni',full:true}
+  ],p,async v=>{ if(p) await dbUpdate('products',id,v); else await dbInsert('products',{...v,active:true}); toast('Prodotto salvato.'); });
+}
+function productionForm(){
+  genericForm('Nuova produzione',[
+    {name:'product_id',label:'Prodotto',type:'select',options:state.products.map(p=>({value:p.id,label:p.name}))},
+    {name:'planned_quantity',label:'Basi pianificate',type:'number',required:true,min:1,value:100},
+    {name:'production_date',label:'Data',type:'date',value:todayISO()},{name:'responsible',label:'Responsabile'},
+    {name:'notes',label:'Note',type:'textarea'}
+  ],null,async v=>{
+    const prod=await dbInsert('productions',{...v,status:'pianificata',produced_quantity:0,waste_quantity:0});
+    if(!HAS_SUPABASE){
+      const product=state.products.find(p=>p.id===v.product_id); const seq=state.lots.filter(l=>l.production_date===v.production_date).length+1;
+      const expiry=new Date(v.production_date+'T12:00:00'); expiry.setDate(expiry.getDate()+Number(product?.shelf_life_days||40));
+      await dbInsert('lots',{code:`L-${v.production_date.replaceAll('-','')}-${String(seq).padStart(3,'0')}`,product_id:v.product_id,production_id:prod.id,production_date:v.production_date,expiry_date:expiry.toISOString().slice(0,10),quantity_initial:v.planned_quantity,quantity_available:0,status:'da_produrre'});
+    } else await loadData();
+    toast('Produzione creata e lotto generato.');
+  });
+}
+function ingredientForm(){
+  genericForm('Nuovo ingrediente',[
+    {name:'name',label:'Ingrediente',required:true},{name:'supplier',label:'Fornitore'},
+    {name:'unit',label:'Unità',type:'select',options:['kg','g','l','pz'].map(x=>({value:x,label:x}))},
+    {name:'unit_cost',label:'Costo unitario',type:'number',step:'0.0001'},{name:'min_stock',label:'Soglia minima',type:'number',step:'0.01'}
+  ],null,async v=>{await dbInsert('ingredients',{...v,active:true});toast('Ingrediente salvato.');});
+}
+function ingredientLotForm(){
+  genericForm('Carico lotto fornitore',[
+    {name:'ingredient_id',label:'Ingrediente',type:'select',options:state.ingredients.map(i=>({value:i.id,label:i.name}))},
+    {name:'supplier_lot_code',label:'Codice lotto fornitore',required:true},
+    {name:'quantity_initial',label:'Quantità caricata',type:'number',step:'0.001',required:true},
+    {name:'received_date',label:'Data carico',type:'date',value:todayISO()},
+    {name:'expiry_date',label:'Scadenza',type:'date'},{name:'notes',label:'Note',type:'textarea'}
+  ],null,async v=>{
+    if(!v.ingredient_id) throw new Error('Crea prima un ingrediente.');
+    await dbInsert('ingredient_lots',{...v,quantity_available:v.quantity_initial});
+    await dbInsert('stock_movements',{item_type:'ingrediente',item_id:v.ingredient_id,description:'Carico lotto '+v.supplier_lot_code,quantity:v.quantity_initial});
+    toast('Lotto fornitore caricato.');
+  });
+}
+function usageForm(productionId){
+  genericForm('Ingredienti usati in produzione',[
+    {name:'ingredient_lot_id',label:'Lotto ingrediente',type:'select',options:state.ingredient_lots.filter(l=>Number(l.quantity_available)>0).map(l=>{const i=state.ingredients.find(x=>x.id===l.ingredient_id);return{value:l.id,label:`${i?.name||'Ingrediente'} · ${l.supplier_lot_code} · disp. ${l.quantity_available} ${i?.unit||''}`};})},
+    {name:'quantity_used',label:'Quantità usata',type:'number',step:'0.001',required:true}
+  ],null,async v=>{
+    const lot=state.ingredient_lots.find(l=>l.id===v.ingredient_lot_id);
+    if(!lot) throw new Error('Nessun lotto ingrediente disponibile.');
+    if(v.quantity_used>Number(lot.quantity_available)) throw new Error('Quantità superiore alla giacenza del lotto.');
+    await dbInsert('production_ingredient_usages',{production_id:productionId,...v});
+    await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-v.quantity_used});
+    toast('Consumo ingrediente registrato e lotto scaricato.');
+  });
+}
+function deliveryForm(id){
+  const d=state.deliveries.find(x=>x.id===id);
+  genericForm('Gestisci consegna / ritiro',[
+    {name:'scheduled_date',label:'Data',type:'date'},{name:'time_slot',label:'Fascia oraria'},
+    {name:'address',label:'Indirizzo',full:true},{name:'driver',label:'Autista'},{name:'ddt_number',label:'Numero DDT'},
+    {name:'status',label:'Stato',type:'select',options:['da_preparare','in_consegna','consegnata','ritirata','fallita'].map(x=>({value:x,label:x.replaceAll('_',' ')}))},
+    {name:'notes',label:'Note',type:'textarea'}
+  ],d,async v=>{
+    await dbUpdate('deliveries',id,{...v,completed_at:['consegnata','ritirata'].includes(v.status)?new Date().toISOString():null});
+    const order=state.orders.find(o=>o.id===d.order_id);
+    if(order&&['consegnata','ritirata'].includes(v.status)) await dbUpdate('orders',order.id,{status:v.status==='consegnata'?'consegnato':'ritirato'});
+    toast('Consegna aggiornata.');
+  });
+}
+function invoiceForm(){
+  genericForm('Nuova fattura',[
+    {name:'customer_id',label:'Cliente',type:'select',options:state.customers.map(c=>({value:c.id,label:c.name}))},
+    {name:'number',label:'Numero'},{name:'issue_date',label:'Emissione',type:'date',value:todayISO()},
+    {name:'due_date',label:'Scadenza',type:'date'},{name:'amount',label:'Importo',type:'number',step:'0.01',required:true},
+    {name:'notes',label:'Note',type:'textarea'}
+  ],null,async v=>{await dbInsert('invoices',{...v,paid_amount:0,status:'da_pagare'});toast('Fattura salvata.');});
+}
+function paymentForm(){
+  genericForm('Registra pagamento',[
+    {name:'invoice_id',label:'Fattura',type:'select',options:[{value:'',label:'Nessuna fattura collegata'},...state.invoices.map(i=>({value:i.id,label:`${i.number||'Fattura'} · ${customerName(i.customer_id)} · residuo ${euro(Number(i.amount)-Number(i.paid_amount||0))}`}))]},
+    {name:'customer_id',label:'Cliente',type:'select',options:state.customers.map(c=>({value:c.id,label:c.name}))},
+    {name:'amount',label:'Importo',type:'number',step:'0.01',required:true},{name:'method',label:'Metodo'},
+    {name:'paid_at',label:'Data',type:'date',value:todayISO()},{name:'notes',label:'Note',type:'textarea'}
+  ],null,async v=>{
+    if(!v.invoice_id) v.invoice_id=null;
+    await dbInsert('payments',v);
+    if(v.invoice_id){
+      const inv=state.invoices.find(i=>i.id===v.invoice_id);const paid=Number(inv.paid_amount||0)+Number(v.amount);
+      await dbUpdate('invoices',inv.id,{paid_amount:paid,status:paid>=Number(inv.amount)?'pagata':'parzialmente_pagata'});
+    }
+    toast('Pagamento registrato.');
+  });
+}
+function haccpEquipmentForm(){
+  genericForm('Nuova attrezzatura / controllo HACCP',[
+    {name:'equipment',label:'Attrezzatura / area',required:true},{name:'check_type',label:'Tipo controllo'},
+    {name:'frequency',label:'Frequenza',type:'select',options:[{value:'giornaliera',label:'Giornaliera'},{value:'settimanale',label:'Settimanale'}]},
+    {name:'expected_value',label:'Valore atteso'},{name:'responsible',label:'Responsabile'}
+  ],null,async v=>{await dbInsert('haccp_items',{...v,active:true,sort_order:state.haccp_items.length+1});toast('Attrezzatura aggiunta.');});
+}
+
+init();

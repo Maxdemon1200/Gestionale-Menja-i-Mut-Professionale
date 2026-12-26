@@ -1,0 +1,207 @@
+# Gestionale Menja i Mut — versione web gratuita
+
+Web app PWA statica per **Menja i Mut — Pizza Lab**, pensata per essere pubblicata gratis con:
+
+- **GitHub Pages** oppure **Vercel Hobby** per il frontend;
+- **Supabase Free** per database PostgreSQL, autenticazione, Row Level Security (RLS) e realtime.
+
+Obiettivo di sicurezza: **l’amministratore vede tutto; ogni cliente approvato vede solo ordini, consegne/ritiri, fatture, pagamenti e chat collegati al proprio `customer_id`.**
+
+> Non sono incluse credenziali reali. Non pubblicare mai la chiave Supabase `service_role` nel frontend.
+
+## Cosa è implementato
+
+- Login e registrazione clienti aziende/privati.
+- Approvazione account da parte dell’admin.
+- Ruoli `admin` e `cliente`, con RLS Supabase rigorosa.
+- Dashboard admin e area cliente separata.
+- Clienti, prodotti/listini:
+  - aziende: **3,00 € + IVA**, minimo **50 basi**, consegna;
+  - privati: **3,50 €**, ritiro.
+- Ordini con righe, totali, IVA, stati e scelta manuale dei lotti.
+- Produzione con **lotto generato automaticamente** da trigger SQL.
+- Ingredienti e lotti fornitore, consumi in produzione e scarico giacenze.
+- Magazzino basi/ingredienti, movimenti e soglie.
+- Consegne/ritiri e DDT base.
+- Fatture e pagamenti base con residuo.
+- HACCP: attrezzature precaricate/modificabili, checklist giornaliera fatto/non fatto, salvataggio automatico, storico per giorno e export CSV.
+- Chat stile WhatsApp per ogni cliente, badge non letti, messaggi rapidi admin, realtime Supabase e notifiche in-app/browser ad app aperta.
+- Predisposizione Web Push: service worker, tabella `push_subscriptions`, campo VAPID in `config.js`. Per push ad app chiusa serve una Supabase Edge Function o backend che invii le notifiche con chiavi VAPID.
+- Statistiche base e backup JSON scaricabile.
+- Logo originale copiato senza modifiche in `assets/logo-originale.jpg` (il file sorgente aveva estensione `.png` ma contenuto JPEG; i byte sono identici).
+
+## Struttura
+
+```text
+gestionale-menja-i-mut-web/
+├── index.html
+├── styles.css
+├── app.js
+├── config.js
+├── manifest.webmanifest
+├── sw.js
+├── assets/
+│   └── logo-originale.jpg
+└── supabase/
+    └── schema.sql
+```
+
+## Modalità demo locale
+
+Se `config.js` è vuoto, l’app parte in **demo locale**:
+
+- pulsanti “Demo amministratore” e “Demo cliente”;
+- dati salvati solo nel `localStorage` del browser;
+- utile per provare interfaccia e flussi;
+- **non** è la modalità sicura multiutente.
+
+Per clienti reali devi configurare Supabase.
+
+## Passo 1 — Creare progetto Supabase gratuito
+
+1. Vai su <https://supabase.com> e crea un account.
+2. Crea un nuovo progetto gratuito.
+3. Scegli una password database robusta e conservala fuori dal codice.
+4. Attendi la creazione del progetto.
+
+## Passo 2 — Eseguire lo schema SQL
+
+1. In Supabase apri **SQL Editor**.
+2. Copia tutto il contenuto di `supabase/schema.sql`.
+3. Eseguilo.
+4. Controlla in **Table Editor** che esistano tabelle come `profiles`, `customers`, `orders`, `lots`, `chat_messages`, `haccp_items`.
+5. Controlla in **Authentication → Policies** che RLS sia attiva.
+
+Lo schema crea anche:
+
+- prodotto base classica Ø 30 cm;
+- attrezzature HACCP iniziali;
+- trigger profilo alla registrazione;
+- trigger lotto automatico alla produzione;
+- realtime per chat, notifiche e ordini.
+
+## Passo 3 — Configurare Auth
+
+In Supabase:
+
+1. **Authentication → Providers → Email**: abilita email/password.
+2. Decidi se richiedere conferma email:
+   - consigliata per uso reale;
+   - se attiva, il cliente deve confermare l’email prima di accedere.
+3. **Authentication → URL Configuration**:
+   - imposta **Site URL** con l’URL pubblico finale, es. `https://tuonome.github.io/gestionale-menja-i-mut/`;
+   - aggiungi lo stesso URL in **Redirect URLs**.
+
+## Passo 4 — Inserire chiavi pubbliche nel frontend
+
+In Supabase vai in **Project Settings → API** e copia:
+
+- **Project URL**
+- **anon public key**
+
+Poi modifica `config.js`:
+
+```js
+window.MENJA_CONFIG = {
+  SUPABASE_URL: "https://TUO-PROGETTO.supabase.co",
+  SUPABASE_ANON_KEY: "LA_TUA_ANON_PUBLIC_KEY",
+  VAPID_PUBLIC_KEY: ""
+};
+```
+
+La `anon key` è pubblica per design: la sicurezza vera è data da Auth + RLS.  
+Non inserire mai `service_role`, password database o chiavi private.
+
+## Passo 5 — Creare il primo amministratore
+
+1. Pubblica o avvia l’app.
+2. Registrati dall’app con la tua email.
+3. Conferma l’email se richiesto.
+4. In Supabase apri **SQL Editor** ed esegui, sostituendo l’email:
+
+```sql
+update public.profiles
+set role = 'admin', approved = true, customer_id = null
+where email = 'tua-email@esempio.it';
+```
+
+5. Esci e rientra nell’app: vedrai l’area amministratore completa.
+
+Da quel momento approvi i clienti dalla sezione **Approvazioni**.
+
+## Passo 6A — Deploy gratuito su GitHub Pages
+
+1. Crea un repository GitHub, es. `gestionale-menja-i-mut`.
+2. Carica **il contenuto** di questa cartella nella root del repository.
+3. In GitHub vai in **Settings → Pages**.
+4. Source: **Deploy from a branch**.
+5. Branch: `main`, cartella `/root`.
+6. Salva e attendi l’URL pubblico.
+7. Aggiorna Site URL e Redirect URLs in Supabase con quell’URL.
+
+Nota: con repository pubblico, `config.js` con URL e anon key sarà visibile: è normale, ma RLS deve restare attiva e corretta.
+
+## Passo 6B — Deploy gratuito su Vercel
+
+1. Crea account Vercel.
+2. Importa il repository GitHub oppure carica la cartella come progetto statico.
+3. Framework preset: **Other**.
+4. Build command: vuoto.
+5. Output directory: root del progetto.
+6. Deploy.
+7. Aggiorna Site URL e Redirect URLs in Supabase con il dominio Vercel.
+
+## Chat e notifiche
+
+La chat funziona così:
+
+- admin: sezione **Messaggi**, una conversazione per cliente;
+- cliente: sezione **Chat con Menja i Mut**;
+- badge non letti e aggiornamento realtime;
+- se il browser concede il permesso, notifica browser ad app aperta/in background secondo supporto del dispositivo.
+
+Per **Web Push ad app chiusa** serve un invio server-side:
+
+1. genera chiavi VAPID;
+2. salva la chiave pubblica in `config.js`;
+3. crea una Supabase Edge Function che, a nuovo messaggio, legga `push_subscriptions` e invii la push con la chiave privata VAPID salvata nei secrets Supabase;
+4. non mettere mai la chiave privata VAPID nel frontend.
+
+Questa parte è predisposta lato database/service worker, ma l’Edge Function va creata nell’account Supabase dell’utente.
+
+## Limiti gratuiti da conoscere
+
+I limiti cambiano nel tempo: verifica sempre le pagine ufficiali Supabase, GitHub e Vercel.
+
+Indicativamente:
+
+- Supabase Free ha limiti su database, storage, banda, utenti auth e può mettere in pausa progetti inattivi.
+- GitHub Pages è adatto a siti statici, non a backend.
+- Vercel Hobby è gratuito per progetti personali/piccoli, con limiti di banda e funzioni.
+- Le email Auth gratuite possono avere limiti e mittente generico; per uso professionale valuta SMTP personalizzato.
+- Backup automatici avanzati e supporto prioritario possono richiedere piani a pagamento.
+
+Per partire con pochi clienti locali, il free tier è sufficiente. Se l’attività cresce, il primo upgrade sensato è Supabase Pro per affidabilità/backup.
+
+## Sicurezza: regole non negoziabili
+
+- RLS sempre attiva.
+- Mai `service_role` nel browser.
+- Approvare solo clienti conosciuti.
+- Admin solo per Massimo/titolari.
+- Password robuste e, se disponibile, MFA per account Supabase/GitHub/Vercel.
+- Backup JSON periodici scaricati fuori dall’app.
+- Testare con due clienti diversi che nessuno veda ordini/chat dell’altro.
+- L’etichetta alimentare e l’HACCP vanno validati con consulente/tecnologo: l’app registra dati, non sostituisce la consulenza.
+
+## Test locale
+
+Dalla cartella del progetto:
+
+```bash
+python3 -m http.server 8000
+```
+
+Poi apri <http://localhost:8000>.
+
+Senza configurazione Supabase vedrai la demo locale. Con `config.js` compilato userai Auth, database e RLS reali.
