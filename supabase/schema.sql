@@ -2398,6 +2398,7 @@ declare
   product_row public.products;
   order_row public.orders;
   final_fulfillment text;
+  effective_time_slot text;
 begin
   if auth.uid() is null or not public.is_approved() then
     raise exception 'Account non approvato';
@@ -2417,6 +2418,7 @@ begin
     raise exception 'La data richiesta non può essere passata';
   end if;
 
+  effective_time_slot := case when public.is_admin() then nullif(trim(coalesce(p_time_slot,'')),'') else null end;
   final_fulfillment := coalesce(nullif(p_fulfillment,''),
     case when customer_row.type='azienda' then 'consegna' else 'ritiro' end);
   if final_fulfillment not in ('consegna','ritiro') then
@@ -2434,7 +2436,7 @@ begin
     customer_id,status,fulfillment,requested_date,time_slot,address,notes,created_by
   ) values (
     customer_row.id,'nuovo',final_fulfillment,p_requested_date,
-    nullif(trim(coalesce(p_time_slot,'')),''),
+    effective_time_slot,
     coalesce(nullif(trim(coalesce(p_address,'')),''),customer_row.delivery_address,customer_row.address,''),
     nullif(trim(coalesce(p_notes,'')),''),auth.uid()
   ) returning * into order_row;
@@ -2446,7 +2448,7 @@ begin
   -- Qui la sincronizziamo senza duplicarla.
   update public.deliveries
   set scheduled_date=p_requested_date,
-      time_slot=nullif(trim(coalesce(p_time_slot,'')),''),
+      time_slot=effective_time_slot,
       address=order_row.address
   where order_id=order_row.id;
   if not found then
