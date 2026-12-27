@@ -27,7 +27,7 @@ Obiettivo di sicurezza: **l’amministratore vede tutto; ogni cliente approvato 
 - HACCP: attrezzature precaricate/modificabili, checklist giornaliera fatto/non fatto, salvataggio automatico, storico per giorno e export CSV.
 - Chat stile WhatsApp per ogni cliente, badge non letti, messaggi rapidi admin, realtime Supabase e notifiche in-app/browser ad app aperta.
 - **Fidelity esclusivamente per clienti privati**: punti, premio, storico e ordini che hanno generato punti; le aziende non vedono la sezione e non accumulano punti.
-- Predisposizione Web Push: service worker, tabella `push_subscriptions`, campo VAPID in `config.js`. Per push ad app chiusa serve una Supabase Edge Function o backend che invii le notifiche con chiavi VAPID.
+- **Web Push reali ad app chiusa**: pulsante Attiva/Disattiva per admin e clienti, subscription per dispositivo collegata a profilo/cliente con RLS, Edge Function Supabase `send-push`, trigger `pg_net` sulle notifiche in-app, deep-link alla sezione e pulizia subscription scadute (404/410).
 - Statistiche base e backup JSON scaricabile.
 - Logo originale copiato senza modifiche in `assets/logo-originale.jpg` (il file sorgente aveva estensione `.png` ma contenuto JPEG; i byte sono identici).
 
@@ -45,6 +45,8 @@ gestionale-menja-i-mut-web/
 │   └── logo-originale.jpg
 └── supabase/
     ├── schema.sql
+    ├── config.toml
+    ├── functions/send-push/index.ts
     └── migrations/
         ├── 20261227_professional_upgrade.sql
         ├── 20261227_fidelity_privati.sql
@@ -112,7 +114,7 @@ Poi modifica `config.js`:
 window.MENJA_CONFIG = {
   SUPABASE_URL: "https://TUO-PROGETTO.supabase.co",
   SUPABASE_ANON_KEY: "LA_TUA_ANON_PUBLIC_KEY",
-  VAPID_PUBLIC_KEY: ""
+  VAPID_PUBLIC_KEY: "CHIAVE_PUBBLICA_VAPID"
 };
 ```
 
@@ -167,14 +169,18 @@ La chat funziona così:
 - badge non letti e aggiornamento realtime;
 - se il browser concede il permesso, notifica browser ad app aperta/in background secondo supporto del dispositivo.
 
-Per **Web Push ad app chiusa** serve un invio server-side:
+Le **Web Push ad app chiusa** sono implementate:
 
-1. genera chiavi VAPID;
-2. salva la chiave pubblica in `config.js`;
-3. crea una Supabase Edge Function che, a nuovo messaggio, legga `push_subscriptions` e invii la push con la chiave privata VAPID salvata nei secrets Supabase;
-4. non mettere mai la chiave privata VAPID nel frontend.
+1. admin/cliente preme **Attiva notifiche push** e concede il permesso;
+2. la subscription del dispositivo viene salvata in `push_subscriptions`, collegata a profilo/cliente e protetta da RLS;
+3. ogni riga in `notifications` (nuovo ordine, chat, nuova registrazione, approvazione account, cambio stato ordine) attiva un trigger `pg_net`;
+4. il trigger chiama l’Edge Function `send-push` con un segreto condiviso conservato in Supabase Vault;
+5. la funzione invia solo ai dispositivi del destinatario e rimuove le subscription scadute con risposta 404/410;
+6. toccando la notifica si apre la sezione collegata.
 
-Questa parte è predisposta lato database/service worker, ma l’Edge Function va creata nell’account Supabase dell’utente.
+Su iPhone/iPad le push funzionano solo aprendo l’app installata dalla schermata Home (iOS/iPadOS 16.4+), non dalla scheda Safari. Su Android/Chrome funzionano da browser o app installata, dopo il permesso.
+
+Attivazione server gratuita: vedi la sezione finale **Web Push reali — attivazione Supabase**.
 
 ## Limiti gratuiti da conoscere
 
@@ -441,7 +447,7 @@ supabase/migrations/20261227_audit_migliorie.sql
 
 ### Limiti residui noti
 
-- Web Push ad app chiusa richiede ancora Edge Function e chiavi VAPID server-side; notifiche in-app/browser restano disponibili.
+- Web Push ad app chiusa implementate; restano da deployare Edge Function, secrets e Vault sul progetto Supabase attivo come descritto in fondo.
 - L'app carica al massimo 2.000 righe per tabella per restare gratuita e veloce: oltre quel volume serviranno paginazione server e statistiche aggregate lato database.
 - Documenti fiscali/etichette restano da validare con commercialista/consulente HACCP prima dell'uso ufficiale.
 
@@ -457,3 +463,69 @@ Correzioni incluse nella stessa migrazione `20261227_audit_migliorie.sql` (da es
 - **Mobile/UX:** modali sopra header/bottom-nav, selettore cliente in chat admin su telefono, niente modalità demo se la libreria dati non si carica (schermata errore con Riprova), avvio con gestione errori, liste ordinate dalla più recente, guard anti-sovrapposizione caricamenti con banner se dati non aggiornati, navigazione con scroll in alto e hash `#sezione`, approvazione controllata automaticamente, icone PWA quadrate PNG (180/192/512/maskable) derivate dal logo originale con margine nero, service worker più robusto, CSV protetti da formula injection.
 
 Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API da clienti approvati (serve vista/colonne limitate); scadenza punti Fidelity non automatica senza cron; backup JSON limitato alle righe caricate (max 2.000/tabella) e senza ripristino Supabase; reset password senza schermata dedicata di impostazione nuova password; password movimenti magazzino solo protezione interfaccia.
+
+
+## Web Push reali — attivazione Supabase
+
+Versione frontend/cache: `20261227-push1`.
+
+File da pubblicare su GitHub Pages: `index.html`, `app.js`, `config.js`, `sw.js`, `README.md`, `.gitignore`, `supabase/schema.sql`, `supabase/config.toml`, `supabase/functions/send-push/index.ts`, `supabase/migrations/20261227_web_push.sql`.
+
+**Non pubblicare mai** `.push-secrets.local.json`: contiene VAPID privata e segreto webhook ed è escluso da `.gitignore`.
+
+### 1. Migrazione database
+
+Esegui una volta in **Supabase → SQL Editor**:
+
+```text
+supabase/migrations/20261227_web_push.sql
+```
+
+La migrazione è idempotente, abilita `pg_net`, aggiorna `push_subscriptions`, crea la RPC sicura `claim_push_subscription`, la notifica admin per nuove registrazioni e il trigger che chiama l’Edge Function a ogni nuova notifica in-app.
+
+### 2. Secrets Edge Function
+
+In **Supabase → Edge Functions → Secrets** inserisci i valori dal file locale protetto `.push-secrets.local.json`:
+
+```text
+VAPID_PUBLIC_KEY
+VAPID_PRIVATE_KEY
+VAPID_SUBJECT
+PUSH_WEBHOOK_SECRET
+```
+
+`SUPABASE_URL`, `SUPABASE_ANON_KEY` e la chiave server/service-role sono fornite automaticamente da Supabase all’Edge Function: non vanno messe nel frontend o nel repository.
+
+### 3. Deploy Edge Function
+
+Deploya `supabase/functions/send-push/index.ts` con nome **`send-push`** e **Verify JWT disattivato** (`--no-verify-jwt` da CLI oppure opzione equivalente in dashboard). La funzione verifica da sé:
+
+- `x-push-webhook-secret` per gli eventi reali dal trigger database;
+- JWT dell’utente per la **push di prova**, inviata solo ai suoi dispositivi.
+
+### 4. Vault per il trigger database
+
+In SQL Editor crea/aggiorna due secrets Vault usando i valori del file locale protetto:
+
+```sql
+select vault.create_secret(
+  'https://rvxgobzazbqdqogosvge.supabase.co/functions/v1/send-push',
+  'push_function_url'
+);
+select vault.create_secret(
+  'VALORE_PUSH_WEBHOOK_SECRET_DAL_FILE_LOCALE',
+  'push_webhook_secret'
+);
+```
+
+Se un secret Vault esiste già, usa `vault.update_secret` con il suo UUID invece di crearne un duplicato. Non scrivere il valore reale in file del repository.
+
+### 5. Prova
+
+1. Pubblica il frontend aggiornato e ricarica/riapri l’app.
+2. Da admin apri **Altro → Attiva notifiche push** e concedi il permesso.
+3. Premi **Invia push di prova**, chiudi l’app e verifica l’arrivo.
+4. Ripeti con un cliente; su iPhone/iPad prima aggiungi l’app alla schermata Home e aprila dall’icona.
+5. Verifica un nuovo ordine/chat: la push deve arrivare solo al destinatario e aprire la sezione corretta.
+
+Tutto resta nei piani gratuiti GitHub Pages + Supabase Free, entro i limiti del piano.

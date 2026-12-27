@@ -11,6 +11,9 @@ let auditMigrationMissing = false;
 let dataTruncatedTables = [];
 let loadInFlight=false, loadQueued=false, dataLoadError='', authDraft={};
 let deferredInstallPrompt = null;
+let pushStatus = 'unknown';
+let pushBusy = false;
+let pushSyncProfileId = null;
 let lastFocusedElement = null;
 const WAREHOUSE_MOVEMENTS_SALT = 'menja-i-mut-magazzino-v1';
 const WAREHOUSE_MOVEMENTS_HASH = 'c18bc338f9f5f90e6311172d51515b7195767d1330bc1146b092e708a80c96ab';
@@ -222,6 +225,7 @@ async function refresh(silent=false){
   }
   await loadData();
   if(!silent) render();
+  void syncPushSubscription();
 }
 
 /* ---------- Auth ---------- */
@@ -235,7 +239,13 @@ async function init(){
   window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstallPrompt=e;});
   window.addEventListener('offline',()=>toast('Sei offline: i dati mostrati potrebbero non essere aggiornati e le modifiche richiedono connessione.'));
   window.addEventListener('online',async()=>{toast('Connessione ripristinata.'); if(user&&profile?.approved){await loadData(); if(!isInteracting()) render();}});
-  if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.addEventListener('message',e=>{
+      if(e.data?.type==='menja-notification' && profile?.approved){ const target=/^[a-z-]+$/.test(e.data.section||'')?e.data.section:'dashboard'; go(target); }
+      if(e.data?.type==='menja-push-subscription-changed') void syncPushSubscription(true);
+    });
+    navigator.serviceWorker.register('sw.js').then(()=>updatePushButtons()).catch(()=>{});
+  }
   const initialHash=(location.hash||'').replace('#',''); if(initialHash) section=initialHash;
   window.addEventListener('hashchange',()=>{const h=(location.hash||'').replace('#',''); if(h&&h!==section){section=h; if(profile?.approved){render(); window.scrollTo(0,0);}}});
   if(CONFIGURED && !HAS_SUPABASE){
@@ -313,6 +323,7 @@ function logoutButton(className='logout-btn',label='Esci / Cambia account'){ ret
 async function logout(){
   closeModal();
   lockWarehouseMovements(false);
+  try{ await releasePushAssociation(); }catch(err){ console.warn('Scollegamento push',err); }
   try{ if(HAS_SUPABASE) await sb.auth.signOut(); }catch(err){ console.warn('Logout Supabase',err); }
   if(realtimeChannel){ try{ await sb.removeChannel(realtimeChannel); }catch(_){} realtimeChannel=null; }
   localStorage.removeItem('menja-demo-profile');
@@ -325,11 +336,101 @@ function notifyBrowser(title,body){
   toast(body);
   if('Notification' in window && Notification.permission==='granted'){ const opts={body,icon:'assets/icon-192.png'}; if(navigator.serviceWorker?.ready) navigator.serviceWorker.ready.then(r=>r.showNotification(title,opts)).catch(()=>{try{new Notification(title,opts)}catch(_){}}); else try{new Notification(title,opts)}catch(_){} }
 }
+function isIOSDevice(){ return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1); }
+function isStandaloneApp(){ return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone===true; }
+function pushSupported(){ return HAS_SUPABASE && Boolean(CFG.VAPID_PUBLIC_KEY) && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+function vapidKeyBytes(){
+  const padding='='.repeat((4-CFG.VAPID_PUBLIC_KEY.length%4)%4);
+  const raw=atob((CFG.VAPID_PUBLIC_KEY+padding).replace(/-/g,'+').replace(/_/g,'/'));
+  return Uint8Array.from(raw,c=>c.charCodeAt(0));
+}
+function sameKey(a,b){ if(!a||!b||a.length!==b.length) return false; return a.every((v,i)=>v===b[i]); }
+async function currentPushSubscription(){
+  if(!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+  const registration=await navigator.serviceWorker.ready;
+  return registration.pushManager.getSubscription();
+}
+function pushLabel(){
+  if(pushBusy) return 'Notifiche push…';
+  if(isIOSDevice() && !isStandaloneApp()) return 'Push: aggiungi a Home';
+  if(!pushSupported()) return 'Notifiche push non disponibili';
+  if(Notification.permission==='denied') return 'Push bloccate dal telefono';
+  if(pushStatus==='active') return 'Notifiche push attive';
+  return 'Attiva notifiche push';
+}
+function updatePushButtons(){
+  document.querySelectorAll('[data-push-label]').forEach(el=>{ el.textContent=pushLabel(); });
+  document.querySelectorAll('[data-push-test]').forEach(el=>{ el.hidden=pushStatus!=='active'; });
+}
+async function savePushSubscription(subscription){
+  const json=subscription.toJSON();
+  const {error}=await sb.rpc('claim_push_subscription',{
+    p_endpoint:subscription.endpoint,
+    p_subscription:json,
+    p_user_agent:navigator.userAgent.slice(0,300)
+  });
+  if(error) throw error;
+}
+async function syncPushSubscription(force=false){
+  if(!profile?.id || !pushSupported() || Notification.permission!=='granted') { updatePushButtons(); return; }
+  if(!force && pushSyncProfileId===profile.id && pushStatus==='active'){ updatePushButtons(); return; }
+  try{
+    const subscription=await currentPushSubscription();
+    if(!subscription){ pushStatus='inactive'; pushSyncProfileId=profile.id; updatePushButtons(); return; }
+    const currentKey=subscription.options?.applicationServerKey ? new Uint8Array(subscription.options.applicationServerKey) : null;
+    if(currentKey && !sameKey(currentKey,vapidKeyBytes())){ pushStatus='inactive'; updatePushButtons(); return; }
+    await savePushSubscription(subscription);
+    pushStatus='active'; pushSyncProfileId=profile.id;
+  }catch(err){ console.warn('Sincronizzazione push',err); pushStatus='inactive'; }
+  updatePushButtons();
+}
+async function releasePushAssociation(){
+  if(!HAS_SUPABASE || !profile?.id) return;
+  const subscription=await currentPushSubscription().catch(()=>null);
+  if(subscription) await sb.from('push_subscriptions').delete().eq('endpoint',subscription.endpoint).eq('profile_id',profile.id);
+  pushSyncProfileId=null;
+}
 async function enableNotifications(){
-  if(!('Notification' in window)) return toast('Su iPhone aggiungi prima l’app alla schermata Home, poi attiva le notifiche.');
-  const p=await Notification.requestPermission();
-  toast(p==='granted'?'Avvisi attivati: riceverai notifiche mentre l’app è aperta.':'Permesso notifiche non concesso.');
-  if(p==='granted' && HAS_SUPABASE && CFG.VAPID_PUBLIC_KEY) toast('Web Push predisposto: serve Edge Function con chiavi VAPID per invio ad app chiusa.');
+  if(pushBusy) return;
+  if(!HAS_SUPABASE) return toast('Le notifiche push funzionano solo con account Supabase, non in demo.');
+  if(isIOSDevice() && !isStandaloneApp()) return toast('Su iPhone/iPad: condividi → Aggiungi alla schermata Home, apri Menja i Mut dall’icona e poi attiva le push.');
+  if(!pushSupported()) return toast('Questo browser non supporta le notifiche push. Prova Chrome su Android o l’app installata.');
+  pushBusy=true; updatePushButtons();
+  try{
+    const registration=await navigator.serviceWorker.ready;
+    let subscription=await registration.pushManager.getSubscription();
+    if(subscription && pushStatus==='active'){
+      if(!confirm('Disattivare le notifiche push su questo dispositivo?')) return;
+      await releasePushAssociation();
+      await subscription.unsubscribe();
+      pushStatus='inactive'; pushSyncProfileId=profile?.id||null;
+      toast('Notifiche push disattivate su questo dispositivo.');
+      return;
+    }
+    const permission=await Notification.requestPermission();
+    if(permission!=='granted'){ pushStatus='inactive'; return toast('Permesso notifiche non concesso. Puoi abilitarlo dalle impostazioni del telefono/browser.'); }
+    const key=vapidKeyBytes();
+    if(subscription){
+      const currentKey=subscription.options?.applicationServerKey ? new Uint8Array(subscription.options.applicationServerKey) : null;
+      if(currentKey && !sameKey(currentKey,key)){ await subscription.unsubscribe(); subscription=null; }
+    }
+    if(!subscription) subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+    await savePushSubscription(subscription);
+    pushStatus='active'; pushSyncProfileId=profile?.id||null;
+    toast('Notifiche push attive: le riceverai anche ad app chiusa.');
+  }catch(err){
+    console.error(err); pushStatus='inactive';
+    toast('Non sono riuscito ad attivare le push: '+friendlyError(err));
+  }finally{ pushBusy=false; updatePushButtons(); }
+}
+async function testPushNotification(){
+  if(pushStatus!=='active') return toast('Attiva prima le notifiche push su questo dispositivo.');
+  try{
+    const {data,error}=await sb.functions.invoke('send-push',{body:{test:true}});
+    if(error) throw error;
+    if(!data?.sent) throw new Error('Nessun dispositivo ha ricevuto la prova.');
+    toast('Push di prova inviata: chiudi l’app e controlla la notifica.');
+  }catch(err){ toast('Prova push non riuscita: '+friendlyError(err)); }
 }
 
 /* ---------- Layout ---------- */
@@ -370,7 +471,8 @@ function openMoreMenu(){
   openModal(isAdmin()?'Menu Menja i Mut':'La mia area',`<div class="more-profile"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>
   ${logoutButton('logout-btn logout-btn-large')}
   <div class="more-grid">${items.map(([id,label])=>`<button class="more-item ${section===id?'active':''}" data-more-section="${id}">${navIcon(id)}<span>${esc(label)}</span>${navBadge(id)?`<span class="badge">${navBadge(id)}</span>`:''}</button>`).join('')}</div>
-  <div class="more-actions"><button onclick="closeModal();showNotifications()">${navIcon('notifications')}<span>Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</span></button><button onclick="enableNotifications()">${navIcon('settings')}<span>Attiva notifiche</span></button></div>`);
+  <div class="more-actions"><button onclick="closeModal();showNotifications()">${navIcon('notifications')}<span>Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</span></button><button onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button></div>`);
+  updatePushButtons();
   document.querySelectorAll('[data-more-section]').forEach(b=>b.onclick=()=>{closeModal();section=b.dataset.moreSection;render();window.scrollTo({top:0,behavior:'smooth'});});
 }
 function enhanceResponsiveTables(root=document){
@@ -384,7 +486,7 @@ function render(){
   if(!profile) return renderAuth();
   if(!profile.approved){
     app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut"><span class="eyebrow">Grazie per la registrazione</span><h1>Account in attesa di approvazione</h1></div><p class="muted">La registrazione è stata ricevuta. Menja i Mut deve approvare il tuo account prima che tu possa vedere catalogo, ordini e chat.</p>
-    <div class="row"><button class="primary" onclick="refresh()">Controlla approvazione</button>${logoutButton('logout-btn')}</div><p class="muted">Se sei stato appena approvato, premi “Controlla approvazione” senza registrarti di nuovo.</p></section></main>`; return;
+    <div class="row"><button class="primary" onclick="refresh()">Controlla approvazione</button><button onclick="enableNotifications()"><span data-push-label>Attiva notifiche push</span></button>${logoutButton('logout-btn')}</div><p class="muted">Attiva le push ora: ti avviseremo quando l’account sarà approvato.</p><p class="muted">Se sei stato appena approvato, premi “Controlla approvazione” senza registrarti di nuovo.</p></section></main>`; return;
   }
   const items=navItems();
   const allowedSections=new Set([...items.map(i=>i[0]),...(isAdmin()?['new-order']:[])]);
@@ -396,7 +498,7 @@ function render(){
       <p>${isAdmin()?'Amministratore':esc(myCustomer()?.name||profile.full_name||'Cliente')}</p></div>
       <section class="account-card" aria-label="Account collegato"><div class="account-card-head"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>${logoutButton('logout-btn logout-btn-sidebar')}</section>
       <nav class="nav">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" aria-current="${section===id?'page':'false'}">${navIcon(id)}<span>${label}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}${id==='approvals'&&state.profiles.some(p=>!p.approved)?`<span class="badge">${state.profiles.filter(p=>!p.approved).length}</span>`:''}</button>`).join('')}</nav>
-      <div class="form"><button class="sidebar-settings" onclick="enableNotifications()">${navIcon('settings')}<span>Attiva notifiche</span></button></div>
+      <div class="form"><button class="sidebar-settings" onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button class="sidebar-settings" data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button></div>
       <p class="muted" style="font-size:.82rem">${HAS_SUPABASE?'Dati protetti da Supabase RLS':'Modalità demo locale'}</p>
     </aside>
     <main class="main">
@@ -409,6 +511,7 @@ function render(){
     </main>${bottomNav(items)}</div>`;
   document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{section=b.dataset.section;render();window.scrollTo({top:0,behavior:'smooth'});});
   enhanceResponsiveTables();
+  updatePushButtons();
   bindSection();
   setupRealtime();
 }
@@ -1508,7 +1611,7 @@ function viewBackup(){
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
   <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity è visibile solo ai clienti privati e solo per i propri punti; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
 }
-function exportBackup(){ download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261227-audit2',truncated_tables:dataTruncatedTables,state},null,2)); }
+function exportBackup(){ download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261227-push1',truncated_tables:dataTruncatedTables,state},null,2)); }
 async function installApp(){
   if(deferredInstallPrompt){ deferredInstallPrompt.prompt(); await deferredInstallPrompt.userChoice.catch(()=>null); deferredInstallPrompt=null; return; }
   toast('Per installarla: menu del browser → Aggiungi a schermata Home / Installa app.');
