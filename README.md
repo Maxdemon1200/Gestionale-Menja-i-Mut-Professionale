@@ -386,3 +386,8 @@ Dashboard amministratore e cliente sono navigabili toccando direttamente card e 
 - Card cliccabili coerenti anche in Magazzino, Statistiche e costi/margini.
 
 Prezzi, logo originale, funzioni e RLS restano invariati.
+
+
+## App telefono fissa
+
+Su smartphone l’interfaccia è contenuta nella larghezza dello schermo e consente solo lo scorrimento verticale: shell, header, card, griglie, tabelle-card, moduli/bottom sheet, chat, menu laterale e bottom navigation non possono allargare la pagina. Testi lunghi, immagini e logo si adattano, le safe-area vengono rispettate e non sono previste liste a scorrimento orizzontale.
