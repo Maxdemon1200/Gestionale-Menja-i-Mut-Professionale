@@ -22,7 +22,7 @@ const WAREHOUSE_MOVEMENTS_HASH = 'c18bc338f9f5f90e6311172d51515b7195767d1330bc11
 let warehouseMovementsUnlocked = sessionStorage.getItem('menja-warehouse-movements-unlocked') === '1';
 let warehouseMovementsError = '';
 let state = Object.fromEntries(TABLES.map(t => [t, []]));
-let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:'',suppliers:''};
+let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, selectedCustomerId = null, pendingOrderCustomerId = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:'',suppliers:'',customerHistory:'',customerHistoryStatus:'tutti',customerHistoryPeriod:'tutti'};
 const app = document.getElementById('app');
 const $ = (s, r=document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -456,7 +456,7 @@ async function logout(){
   if(realtimeChannel){ try{ await sb.removeChannel(realtimeChannel); }catch(_){} realtimeChannel=null; }
   localStorage.removeItem('menja-demo-profile');
   user=null; profile=null; section='dashboard'; selectedCustomerChat=null;
-  filters={orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:'',suppliers:''};
+  filters={orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:'',suppliers:'',customerHistory:'',customerHistoryStatus:'tutti',customerHistoryPeriod:'tutti'}; selectedCustomerId=null; pendingOrderCustomerId=null;
   state=Object.fromEntries(TABLES.map(t=>[t,[]])); lastDataFingerprint='';
   renderAuth(); toast('Sei uscito. Ora puoi accedere con un altro account.');
 }
@@ -935,12 +935,169 @@ async function approveProfile(id,priceSelection=null){
   if(HAS_SUPABASE) await loadData();
   toast(selection.custom_unit_price===null?'Cliente approvato al listino standard.':'Cliente approvato con prezzo personalizzato.'); render();
 }
+function openCustomer(id){
+  if(!isAdmin()) return;
+  selectedCustomerId=id;
+  filters.customerHistory=''; filters.customerHistoryStatus='tutti'; filters.customerHistoryPeriod='tutti';
+  section='customers'; render(); window.scrollTo(0,0);
+}
+function closeCustomer(){ selectedCustomerId=null; render(); window.scrollTo(0,0); }
+function newOrderForCustomer(id){
+  if(!isAdmin()) return;
+  const customer=state.customers.find(c=>c.id===id);
+  if(!customer||customer.active===false) return toast('Cliente non attivo: riattivalo prima di creare un ordine.');
+  pendingOrderCustomerId=id; go('new-order');
+}
+function customerOrderRows(customerId){
+  return state.orders.filter(o=>o.customer_id===customerId)
+    .sort((a,b)=>new Date(b.created_at||b.requested_date||0)-new Date(a.created_at||a.requested_date||0));
+}
+function orderItemsOf(orderId){ return state.order_items.filter(i=>i.order_id===orderId); }
+function orderBases(orderId){ return orderItemsOf(orderId).reduce((a,i)=>a+Number(i.quantity||0),0); }
+function orderInvoice(orderId){ return state.invoices.find(i=>i.order_id===orderId)||null; }
+function orderPayments(order){
+  const invoice=orderInvoice(order.id);
+  return invoice?state.payments.filter(p=>p.invoice_id===invoice.id).sort((a,b)=>new Date(b.paid_at||b.created_at||0)-new Date(a.paid_at||a.created_at||0)):[];
+}
+function customerPaymentSummary(customerId){
+  const invoices=state.invoices.filter(i=>i.customer_id===customerId&&i.status!=='annullata');
+  const total=invoices.reduce((a,i)=>a+Number(i.amount||0),0);
+  const paid=invoices.reduce((a,i)=>a+Number(i.paid_amount||0),0);
+  const residual=Math.max(0,roundMoney(total-paid));
+  const open=invoices.filter(i=>Number(i.amount||0)>Number(i.paid_amount||0));
+  return {invoices,total:roundMoney(total),paid:roundMoney(paid),residual,openCount:open.length,
+    label:!invoices.length?'Nessuna fattura':residual>0?euro(residual)+' da incassare':'Tutto pagato'};
+}
+function orderPaymentLabel(order){
+  const invoice=orderInvoice(order.id);
+  if(order.status==='annullato') return 'Ordine annullato';
+  if(!invoice) return 'Fattura non creata';
+  const residual=Math.max(0,roundMoney(Number(invoice.amount||0)-Number(invoice.paid_amount||0)));
+  if(invoice.status==='annullata') return 'Fattura annullata';
+  if(residual<=0) return 'Pagato';
+  if(Number(invoice.paid_amount||0)>0) return 'Pagato in parte · restano '+euro(residual);
+  return 'Da pagare · '+euro(residual);
+}
+function orderHistoryPeriodMatch(order,period){
+  if(period==='tutti') return true;
+  const raw=String(order.requested_date||order.created_at||'').slice(0,10);
+  if(!raw) return false;
+  const today=todayISO();
+  if(period==='30') return raw>=addDaysISO(today,-30);
+  if(period==='90') return raw>=addDaysISO(today,-90);
+  if(period==='anno') return raw.slice(0,4)===today.slice(0,4);
+  if(period==='anno-scorso') return raw.slice(0,4)===String(Number(today.slice(0,4))-1);
+  return true;
+}
+function orderHistorySearchText(order){
+  const items=orderItemsOf(order.id);
+  const invoice=orderInvoice(order.id);
+  const lots=state.lot_allocations.filter(a=>a.order_id===order.id).map(a=>allocationLotCode(a)).join(' ');
+  return [order.created_at,order.requested_date,fmtDate(order.created_at),fmtDate(order.requested_date),order.status,order.fulfillment,order.notes,order.address,items.map(i=>i.product_name).join(' '),lots,invoice?.number,orderPaymentLabel(order)].join(' ').toLowerCase();
+}
+function canRepeatCustomerOrder(order){
+  const customer=state.customers.find(c=>c.id===order.customer_id);
+  const items=orderItemsOf(order.id);
+  return Boolean(isAdmin()&&order.status!=='annullato'&&customer&&customer.active!==false&&items.length===1&&state.products.some(p=>p.id===items[0].product_id&&p.active!==false));
+}
+function customerHistoryOrderCard(order){
+  const items=orderItemsOf(order.id);
+  const bases=orderBases(order.id);
+  const allocs=state.lot_allocations.filter(a=>a.order_id===order.id);
+  const lotText=allocs.map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', ');
+  const delivery=state.deliveries.find(d=>d.order_id===order.id);
+  const invoice=orderInvoice(order.id);
+  const payments=orderPayments(order);
+  const paymentText=payments.length?payments.map(p=>`${euro(p.amount)} · ${fmtDate(p.paid_at)}${p.method?' · '+esc(p.method):''}`).join('<br>'):'Nessun pagamento registrato';
+  return `<article class="customer-history-order">
+    <div class="customer-history-order-head">
+      <div><span class="eyebrow">${esc(order.fulfillment||'Ordine')} · ${fmtDate(order.requested_date)}</span>
+      <h3>${bases?bases+' basi precotte':'Ordine Menja i Mut'}</h3>
+      <p>Ordinato il ${fmtDate(order.created_at)}${order.time_slot?' · fascia interna '+esc(order.time_slot):''}</p></div>
+      <div class="order-total"><strong>${euro(order.total)}</strong>${statusPill(order.status)}</div>
+    </div>
+    <div class="customer-history-lines">
+      ${items.length?items.map(i=>`<div><span>${esc(i.product_name||productName(i.product_id))}</span><strong>${i.quantity} × ${euro(i.unit_price)}</strong></div>`).join(''):'<div><span>Prodotti non registrati</span><strong>—</strong></div>'}
+      <div><span>Subtotale</span><strong>${euro(order.subtotal)}</strong></div>
+      <div><span>IVA</span><strong>${euro(order.vat_total)}</strong></div>
+    </div>
+    <dl class="customer-history-meta">
+      <div><dt>Consegna / ritiro</dt><dd>${esc(order.fulfillment||'—')} · ${fmtDate(delivery?.scheduled_date||order.requested_date)}${delivery?.status?' · '+esc(String(delivery.status).replaceAll('_',' ')):''}${delivery?.address||order.address?'<br>'+esc(delivery?.address||order.address):''}</dd></div>
+      <div><dt>Lotti</dt><dd>${lotText?esc(lotText):'Da assegnare'}</dd></div>
+      <div><dt>Fattura</dt><dd>${invoice?esc(invoice.number||'Da numerare')+' · '+esc(String(invoice.status||'').replaceAll('_',' '))+' · scadenza '+fmtDate(invoice.due_date):'Non creata'}</dd></div>
+      <div><dt>Pagamento</dt><dd><strong>${esc(orderPaymentLabel(order))}</strong><br>${paymentText}</dd></div>
+      ${order.notes?`<div class="full"><dt>Note</dt><dd>${esc(order.notes)}</dd></div>`:''}
+    </dl>
+    <div class="order-actions">
+      <button class="primary" onclick="orderDetails('${order.id}')">Dettagli ordine</button>
+      <button onclick="orderAdmin('${order.id}')">Gestisci</button>
+      <button onclick="printOrder('${order.id}')">Conferma</button>
+      ${canRepeatCustomerOrder(order)?`<button onclick="repeatOrder('${order.id}')">Ripeti ordine</button>`:''}
+    </div>
+  </article>`;
+}
+function viewCustomerDetail(customer){
+  const orders=customerOrderRows(customer.id);
+  const valid=orders.filter(o=>o.status!=='annullato');
+  const bases=valid.reduce((a,o)=>a+orderBases(o.id),0);
+  const spent=roundMoney(valid.reduce((a,o)=>a+Number(o.total||0),0));
+  const last=orders[0]||null;
+  const payments=customerPaymentSummary(customer.id);
+  const q=filters.customerHistory.trim().toLowerCase();
+  const filtered=orders.filter(o=>
+    (filters.customerHistoryStatus==='tutti'||o.status===filters.customerHistoryStatus)&&
+    orderHistoryPeriodMatch(o,filters.customerHistoryPeriod)&&
+    (!q||orderHistorySearchText(o).includes(q)));
+  const statusOptions=['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'];
+  return `<div class="section-head customer-detail-head"><div><span class="eyebrow">Scheda cliente · storico ordini</span><h2>${esc(customer.name)}</h2><p class="muted">${esc(customer.type)}${customer.active===false?' · non attivo':''}${customer.contact_name?' · '+esc(customer.contact_name):''}</p></div>
+    <div class="row customer-detail-actions"><button onclick="closeCustomer()">‹ Tutti i clienti</button><button class="primary" onclick="newOrderForCustomer('${customer.id}')" ${customer.active===false?'disabled':''}>+ Nuovo ordine</button></div></div>
+  <section class="customer-profile-card">
+    <div><span>Telefono</span><strong>${esc(customer.phone||'—')}</strong></div>
+    <div><span>Email</span><strong>${esc(customer.email||'—')}</strong></div>
+    <div><span>Prezzo base</span><strong>${priceBadge(customer,mainProduct())}</strong></div>
+    <div><span>Consegna / indirizzo</span><strong>${esc(customer.delivery_address||customer.address||'—')}</strong></div>
+    <div class="customer-profile-actions"><button class="small primary" onclick="customerPriceForm('${customer.id}')">Prezzo / sconto</button><button class="small" onclick="customerForm('${customer.id}')">Modifica cliente</button><button class="small" onclick="openChat('${customer.id}')">Chat</button><button class="small" onclick="toggleCustomer('${customer.id}')">${customer.active===false?'Riattiva':'Disattiva'}</button></div>
+  </section>
+  <div class="grid customer-history-kpis">
+    <div class="card"><span class="clickable-card-title">Ordini totali</span><div class="kpi">${orders.length}</div><span class="muted">${valid.length} validi · ${orders.length-valid.length} annullati</span></div>
+    <div class="card"><span class="clickable-card-title">Basi ordinate</span><div class="kpi">${bases}</div><span class="muted">esclusi ordini annullati</span></div>
+    <div class="card"><span class="clickable-card-title">Totale speso</span><div class="kpi">${euro(spent)}</div><span class="muted">valore ordini non annullati</span></div>
+    <div class="card"><span class="clickable-card-title">Ultimo ordine</span><div class="kpi customer-history-date">${last?fmtDate(last.created_at):'—'}</div><span class="muted">${last?esc(String(last.status||'').replaceAll('_',' '))+' · '+euro(last.total):'nessun ordine'}</span></div>
+    <div class="card"><span class="clickable-card-title">Pagamenti</span><div class="kpi customer-history-money">${esc(payments.label)}</div><span class="muted">fatturato ${euro(payments.total)} · incassato ${euro(payments.paid)}${payments.openCount?' · '+payments.openCount+' fatture aperte':''}</span></div>
+  </div>
+  <section class="section customer-history-section">
+    <div class="section-head"><div><span class="eyebrow">Cronologia completa</span><h2>Storico ordini</h2></div><span class="muted">${filtered.length} di ${orders.length} ordini</span></div>
+    <div class="toolbar customer-history-toolbar">
+      <input aria-label="Cerca nello storico ordini" placeholder="Cerca prodotto, lotto, nota, fattura…" value="${esc(filters.customerHistory)}" oninput="filters.customerHistory=this.value;render();restoreFocus(this)">
+      <select aria-label="Filtro stato storico" onchange="filters.customerHistoryStatus=this.value;render()">${statusOptions.map(x=>`<option value="${x}" ${filters.customerHistoryStatus===x?'selected':''}>${x==='tutti'?'Tutti gli stati':x.replaceAll('_',' ')}</option>`).join('')}</select>
+      <select aria-label="Filtro periodo storico" onchange="filters.customerHistoryPeriod=this.value;render()">
+        <option value="tutti" ${filters.customerHistoryPeriod==='tutti'?'selected':''}>Tutto il periodo</option>
+        <option value="30" ${filters.customerHistoryPeriod==='30'?'selected':''}>Ultimi 30 giorni</option>
+        <option value="90" ${filters.customerHistoryPeriod==='90'?'selected':''}>Ultimi 90 giorni</option>
+        <option value="anno" ${filters.customerHistoryPeriod==='anno'?'selected':''}>Anno corrente</option>
+        <option value="anno-scorso" ${filters.customerHistoryPeriod==='anno-scorso'?'selected':''}>Anno scorso</option>
+      </select>
+    </div>
+    ${filtered.length?`<div class="customer-history-list">${filtered.map(customerHistoryOrderCard).join('')}</div>`:
+      orders.length?emptyState('Nessun ordine con questi filtri','Prova a cambiare ricerca, stato o periodo.'):
+      emptyState('Nessun ordine ancora','Quando questo cliente ordinerà, qui troverai tutto lo storico completo.')}
+  </section>`;
+}
 function viewCustomers(){
+  if(!isAdmin()) return '<div class="card">Sezione riservata all’amministratore.</div>';
+  const selected=selectedCustomerId?state.customers.find(c=>c.id===selectedCustomerId):null;
+  if(selected) return viewCustomerDetail(selected);
+  if(selectedCustomerId) selectedCustomerId=null;
   const q=filters.customers.toLowerCase(); const rows=state.customers.filter(c=>!q||JSON.stringify(c).toLowerCase().includes(q));
   return `<div class="section-head"><h2>Clienti</h2><button class="primary" onclick="customerForm()">+ Cliente</button></div><div class="toolbar"><input aria-label="Cerca clienti" placeholder="Cerca nome, telefono, email, città…" value="${esc(filters.customers)}" oninput="filters.customers=this.value;render();restoreFocus(this)"></div>
   ${pricingMigrationMissing?'<div class="notice error">Prezzi personalizzati non ancora attivi sul database: esegui la migrazione Supabase dedicata.</div>':''}
-  ${table(['Nome','Tipo','Referente','Telefono','Email','Prezzo base','Consegna','Azioni'],rows.map(c=>`<tr><td><strong>${esc(c.name)}</strong></td><td>${esc(c.type)}</td><td>${esc(c.contact_name||'—')}</td><td>${esc(c.phone||'—')}</td><td>${esc(c.email||'—')}</td><td>${priceBadge(c,mainProduct())}</td><td>${esc(c.delivery_address||c.address||'—')}</td>
-  <td><button class="small primary" onclick="customerPriceForm('${c.id}')">Prezzo / sconto</button> <button class="small" onclick="customerForm('${c.id}')">Modifica</button> <button class="small" onclick="openChat('${c.id}')">Chat</button> <button class="small" onclick="toggleCustomer('${c.id}')">${c.active===false?'Riattiva':'Disattiva'}</button></td></tr>`))}`;
+  ${table(['Cliente','Tipo','Referente','Telefono','Email','Prezzo base','Storico ordini','Azioni'],rows.map(c=>{
+    const orders=customerOrderRows(c.id); const valid=orders.filter(o=>o.status!=='annullato');
+    const spent=valid.reduce((a,o)=>a+Number(o.total||0),0); const last=orders[0];
+    return `<tr><td><button type="button" class="customer-name-link" onclick="openCustomer('${c.id}')" aria-label="Apri scheda e storico ordini di ${esc(c.name)}"><strong>${esc(c.name)}</strong><span>Apri scheda ›</span></button></td><td>${esc(c.type)}</td><td>${esc(c.contact_name||'—')}</td><td>${esc(c.phone||'—')}</td><td>${esc(c.email||'—')}</td><td>${priceBadge(c,mainProduct())}</td>
+    <td><strong>${orders.length} ordini</strong><br><span class="muted">${euro(spent)} · ultimo ${last?fmtDate(last.created_at):'—'}</span></td>
+    <td><button class="small primary" onclick="openCustomer('${c.id}')">Storico ordini</button> <button class="small" onclick="customerPriceForm('${c.id}')">Prezzo / sconto</button> <button class="small" onclick="customerForm('${c.id}')">Modifica</button> <button class="small" onclick="openChat('${c.id}')">Chat</button> <button class="small" onclick="toggleCustomer('${c.id}')">${c.active===false?'Riattiva':'Disattiva'}</button></td></tr>`;
+  }))}`;
 }
 function customerPriceForm(customerId){
   const customer=state.customers.find(c=>c.id===customerId); if(!customer) return;
@@ -1005,7 +1162,7 @@ function viewOrders(){
   return `<div class="section-head"><h2>Ordini</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select></div>${ordersTable(sorted)}`;
 }
 function viewNewOrder(){
-  const customer=isAdmin()?state.customers.find(c=>c.active!==false)||null:myCustomer();
+  const customer=isAdmin()?(state.customers.find(c=>c.id===pendingOrderCustomerId&&c.active!==false)||state.customers.find(c=>c.active!==false)||null):myCustomer();
   const type=customer?.type||'azienda';
   const product=mainProduct();
   const initialPrice=effectivePrice(customer,product);
@@ -1117,11 +1274,23 @@ function bindNewOrder(){
 }
 function orderDetails(id){
   const o=state.orders.find(x=>x.id===id); if(!o) return;
-  const items=state.order_items.filter(i=>i.order_id===id);
+  const items=orderItemsOf(id);
+  const allocs=state.lot_allocations.filter(a=>a.order_id===id);
+  const delivery=state.deliveries.find(d=>d.order_id===id);
+  const invoice=orderInvoice(id);
+  const payments=orderPayments(o);
   openModal('Dettaglio ordine',`<p><strong>${esc(customerName(o.customer_id))}</strong> · ${statusPill(o.status)}</p>
+  <p class="muted">Ordinato il ${fmtDate(o.created_at)} · ${esc(o.fulfillment||'Ordine')} ${fmtDate(o.requested_date)}${isAdmin()&&o.time_slot?' · fascia interna '+esc(o.time_slot):''}</p>
   ${table(['Prodotto','Quantità','Prezzo','Totale'],items.map(i=>`<tr><td>${esc(i.product_name)}${i.custom_price_applied?`<br><span class="muted">Prezzo personalizzato${i.discount_percent_snapshot?' · sconto '+String(i.discount_percent_snapshot).replace('.',',')+'%':''}${i.list_unit_price?' · listino '+euro(i.list_unit_price):''}</span>`:''}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`))}
   <p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <strong>Totale ${euro(o.total)}</strong></p>
-  <p class="muted">Lotti assegnati: ${esc(state.lot_allocations.filter(a=>a.order_id===id).map(a=>allocationLotCode(a)).join(', ')||'da assegnare')}</p>`);
+  <dl class="customer-history-meta modal-order-meta">
+    <div><dt>Consegna / ritiro</dt><dd>${esc(o.fulfillment||'—')} · ${fmtDate(delivery?.scheduled_date||o.requested_date)}${delivery?.status?' · '+esc(String(delivery.status).replaceAll('_',' ')):''}${delivery?.address||o.address?'<br>'+esc(delivery?.address||o.address):''}</dd></div>
+    <div><dt>Lotti assegnati</dt><dd>${allocs.length?esc(allocs.map(a=>allocationLotCode(a)+' ×'+a.quantity).join(', ')):'Da assegnare'}</dd></div>
+    <div><dt>Fattura</dt><dd>${invoice?esc(invoice.number||'Da numerare')+' · '+esc(String(invoice.status||'').replaceAll('_',' '))+' · scadenza '+fmtDate(invoice.due_date):'Non creata'}</dd></div>
+    <div><dt>Pagamento</dt><dd><strong>${esc(orderPaymentLabel(o))}</strong>${payments.length?'<br>'+payments.map(p=>euro(p.amount)+' · '+fmtDate(p.paid_at)+(p.method?' · '+esc(p.method):'')).join('<br>'):''}</dd></div>
+    ${o.notes?`<div class="full"><dt>Note</dt><dd>${esc(o.notes)}</dd></div>`:''}
+  </dl>
+  <div class="row"><button onclick="printOrder('${o.id}')">Conferma ordine</button>${canRepeatCustomerOrder(o)?`<button class="primary" onclick="closeModal();repeatOrder('${o.id}')">Ripeti ordine</button>`:''}</div>`);
 }
 function orderAdmin(id){
   const o=state.orders.find(x=>x.id===id); if(!o) return;
@@ -2966,13 +3135,19 @@ async function showNotifications(){
 }
 function repeatOrder(id){
   const order=state.orders.find(o=>o.id===id); if(!order) return;
-  const item=state.order_items.find(i=>i.order_id===id);
+  const items=orderItemsOf(id); const item=items[0];
+  const customer=state.customers.find(c=>c.id===order.customer_id);
+  if(order.status==='annullato') return toast('Non puoi ripetere un ordine annullato.');
+  if(isAdmin()&&(!customer||customer.active===false)) return toast('Cliente non attivo: riattivalo prima di ripetere l’ordine.');
+  if(items.length!==1||!item?.product_id||!state.products.some(p=>p.id===item.product_id&&p.active!==false))
+    return toast('Questo ordine non può essere ripetuto automaticamente: crea un nuovo ordine controllando prodotti e quantità.');
+  if(isAdmin()) pendingOrderCustomerId=order.customer_id;
   section='new-order'; render();
   setTimeout(()=>{
     const form=$('#orderForm'); if(!form) return;
     if(isAdmin()&&form.customer_id) form.customer_id.value=order.customer_id;
-    if(item?.product_id&&form.product_id) form.product_id.value=item.product_id;
-    if(item?.quantity&&form.quantity) form.quantity.value=item.quantity;
+    if(form.product_id) form.product_id.value=item.product_id;
+    if(form.quantity) form.quantity.value=item.quantity;
     if(form.notes) form.notes.value=order.notes||'';
     form.dispatchEvent(new Event('input',{bubbles:true}));
     toast('Ordine precedente copiato: controlla data e quantità, poi invia.');
