@@ -1,0 +1,5 @@
+.push-secrets.local.json
+supabase/functions/.env
+supabase/functions/.env.local
+.env
+.env.local
