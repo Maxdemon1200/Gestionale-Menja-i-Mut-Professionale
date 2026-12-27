@@ -1803,14 +1803,16 @@ async function saveIngredient(id,v){
     catch(e){ if(!/notes|column/i.test(e.message||'')) throw e; const {notes,...rest}=v; await dbInsert('ingredients',{...rest,active:true}); toast('Ingrediente salvato. Esegui la migrazione ingredienti per salvare anche le note.'); }
   }
 }
+function supplierNames(){ return [...new Set(state.ingredients.map(i=>String(i.supplier||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'it')); }
+function supplierFieldHtml(value='',id='supplierNames'){ return `<label>Fornitore<input name="supplier" list="${id}" value="${esc(value||'')}" placeholder="Scegli un fornitore o scrivine uno nuovo" autocomplete="off"><datalist id="${id}">${supplierNames().map(n=>`<option value="${esc(n)}"></option>`).join('')}</datalist><small class="field-hint">Puoi scegliere tra i fornitori già usati oppure scriverne uno nuovo.</small></label>`; }
 function ingredientForm(id=null){
   if(!isAdmin()) return toast('Solo amministratore.');
   const i=id?state.ingredients.find(x=>x.id===id):null;
   openModal(i?'Modifica ingrediente':'Nuovo ingrediente',`<form id="ingredientSimpleForm" class="simple-form">
     <label>Nome ingrediente<input name="name" required value="${esc(i?.name||'')}" placeholder="Es. Farina Caputo Pizzeria" autocomplete="off"></label>
+    ${supplierFieldHtml(i?.supplier||'','supplierNamesEdit')}
     <label>Unità<select name="unit">${['kg','g','l','ml','pz'].map(x=>`<option value="${x}" ${i?.unit===x?'selected':''}>${x}</option>`).join('')}</select></label>
     <details class="advanced-fields"><summary>Altri dati (facoltativi)</summary><div class="form-grid advanced-grid">
-      <label>Fornitore<input name="supplier" value="${esc(i?.supplier||'')}"></label>
       <label>Costo €/${esc(i?.unit||'unità')}<input name="unit_cost" type="number" step="0.0001" min="0" value="${esc(i?.unit_cost??'')}"></label>
       <label>Avvisami sotto<input name="min_stock" type="number" step="0.001" min="0" value="${esc(i?.min_stock??'')}" placeholder="Quantità minima"></label>
       <label class="full">Note<textarea name="notes" rows="2">${esc(i?.notes||'')}</textarea></label>
@@ -1878,6 +1880,7 @@ function arrivedIngredientForm(presetIngredientId=null){
       <datalist id="ingredientNames">${state.ingredients.map(i=>`<option value="${esc(i.name)}"></option>`).join('')}</datalist>
       <small id="arrivalIngredientHint" class="field-hint">${preset?'Ingrediente già presente: aggiungiamo solo il nuovo lotto.':'Nuovo o già presente, va bene lo stesso.'}</small>
     </label>
+    ${supplierFieldHtml(preset?.supplier||'','supplierNamesArrival')}
     <div class="arrival-quantity">
       <label>Quantità arrivata<input name="quantity" type="number" step="0.001" min="0.001" required inputmode="decimal" placeholder="Es. 25"></label>
       <label>Unità<select name="unit" id="arrivalUnit">${['kg','g','l','ml','pz'].map(x=>`<option value="${x}" ${preset?.unit===x?'selected':''}>${x}</option>`).join('')}</select></label>
@@ -1887,7 +1890,6 @@ function arrivedIngredientForm(presetIngredientId=null){
       <label>Scadenza<input name="expiry_date" type="date"></label>
     </div>
     <details class="advanced-fields"><summary>Altri dati (facoltativi)</summary><div class="form-grid advanced-grid">
-      <label>Fornitore<input name="supplier" value="${esc(preset?.supplier||'')}"></label>
       <label>Costo €/unità<input name="unit_cost" type="number" step="0.0001" min="0" value="${esc(preset?.unit_cost??'')}"></label>
       <label>Avvisami sotto<input name="min_stock" type="number" step="0.001" min="0" value="${esc(preset?.min_stock??'')}" placeholder="Quantità minima"></label>
       <label>Data arrivo<input name="received_date" type="date" value="${todayISO()}"></label>
@@ -1895,7 +1897,7 @@ function arrivedIngredientForm(presetIngredientId=null){
     </div></details>
     <div class="form-actions"><button class="primary">Salva arrivo</button><button type="button" onclick="closeModal()">Annulla</button></div>
   </form>`);
-  const nameInput=$('#arrivalIngredientName'), unitInput=$('#arrivalUnit'), hint=$('#arrivalIngredientHint');
+  const nameInput=$('#arrivalIngredientName'), unitInput=$('#arrivalUnit'), hint=$('#arrivalIngredientHint'), supplierInput=document.querySelector('#arrivedIngredientForm [name=supplier]'); supplierInput?.addEventListener('input',()=>supplierInput.dataset.touched='1');
   const findExisting=()=>{
     const name=nameInput.value.trim().toLowerCase();
     if(preset&&name===preset.name.trim().toLowerCase()) return preset;
@@ -1903,7 +1905,7 @@ function arrivedIngredientForm(presetIngredientId=null){
   };
   const syncExisting=()=>{
     const existing=findExisting();
-    if(existing){ unitInput.value=existing.unit; hint.textContent='Ingrediente già presente: aggiungiamo solo il nuovo lotto.'; }
+    if(existing){ unitInput.value=existing.unit; if(supplierInput&&!supplierInput.dataset.touched) supplierInput.value=existing.supplier||''; hint.textContent='Ingrediente già presente: aggiungiamo solo il nuovo lotto.'; }
     else hint.textContent=nameInput.value.trim()?'Nuovo ingrediente: lo creiamo insieme al lotto.':'Nuovo o già presente, va bene lo stesso.';
   };
   nameInput.addEventListener('input',syncExisting); syncExisting(); setTimeout(()=>(preset?document.querySelector('[name=quantity]'):nameInput)?.focus(),0);
@@ -1923,7 +1925,7 @@ function arrivedIngredientForm(presetIngredientId=null){
       if(existing){
         const patch={};
         if(f.unit!==existing.unit) patch.unit=f.unit;
-        if(f.supplier.trim()&&f.supplier.trim()!==String(existing.supplier||'')) patch.supplier=f.supplier.trim();
+        if(f.supplier.trim()!==String(existing.supplier||'')) patch.supplier=f.supplier.trim()||null;
         if(unitCost!=null&&unitCost!==Number(existing.unit_cost||0)) patch.unit_cost=unitCost;
         if(minStock!=null&&minStock!==Number(existing.min_stock||0)) patch.min_stock=minStock;
         if(Object.keys(patch).length) await saveIngredient(existing.id,{name:existing.name,supplier:existing.supplier||null,unit:existing.unit,unit_cost:Number(existing.unit_cost||0),min_stock:Number(existing.min_stock||0),notes:existing.notes||null,...patch});
@@ -1986,14 +1988,15 @@ function ingredientLotForm(id=null,presetIngredientId=null){
   const initial=l||{ingredient_id:presetIngredientId||state.ingredients[0].id,received_date:todayISO(),quantity_initial:'',quantity_available:'',unit_cost:'',supplier_lot_code:'',expiry_date:'',notes:''};
   const ing=state.ingredients.find(i=>i.id===initial.ingredient_id);
   openModal(l?'Modifica lotto':'Aggiungi lotto',`<form id="ingredientLotSimpleForm" class="simple-form">
-    ${l?'':`<label>Ingrediente<select name="ingredient_id">${state.ingredients.map(i=>`<option value="${esc(i.id)}" ${i.id===initial.ingredient_id?'selected':''}>${esc(i.name)}</option>`).join('')}</select></label>`}
+    ${l?'':`<label>Ingrediente<select name="ingredient_id" id="lotIngredientSelect">${state.ingredients.map(i=>`<option value="${esc(i.id)}" ${i.id===initial.ingredient_id?'selected':''}>${esc(i.name)}</option>`).join('')}</select></label>`}
+    ${supplierFieldHtml(ing?.supplier||'','supplierNamesLot')}
     <label>Codice lotto<input name="supplier_lot_code" required value="${esc(initial.supplier_lot_code||'')}" autocomplete="off"></label>
     <div class="form-grid arrival-essential">
       <label>Quantità disponibile${ing?` (${esc(ing.unit)})`:''}<input name="quantity_available" type="number" step="0.001" min="0" required value="${esc(initial.quantity_available)}"></label>
       <label>Scadenza<input name="expiry_date" type="date" value="${esc(initial.expiry_date||'')}"></label>
     </div>
     <details class="advanced-fields"><summary>Altri dati (facoltativi)</summary><div class="form-grid advanced-grid">
-      ${l?`<label>Ingrediente<select name="ingredient_id">${state.ingredients.map(i=>`<option value="${esc(i.id)}" ${i.id===initial.ingredient_id?'selected':''}>${esc(i.name)}</option>`).join('')}</select></label>`:''}
+      ${l?`<label>Ingrediente<select name="ingredient_id" id="lotIngredientSelect">${state.ingredients.map(i=>`<option value="${esc(i.id)}" ${i.id===initial.ingredient_id?'selected':''}>${esc(i.name)}</option>`).join('')}</select></label>`:''}
       <label>Quantità arrivata<input name="quantity_initial" type="number" step="0.001" min="0" value="${esc(initial.quantity_initial)}"></label>
       <label>Data arrivo<input name="received_date" type="date" value="${esc(initial.received_date||todayISO())}"></label>
       <label>Costo €/unità<input name="unit_cost" type="number" step="0.0001" min="0" value="${esc(initial.unit_cost??'')}"></label>
@@ -2002,6 +2005,9 @@ function ingredientLotForm(id=null,presetIngredientId=null){
     </div></details>
     <div class="form-actions"><button class="primary">Salva lotto</button><button type="button" onclick="closeModal()">Annulla</button></div>
   </form>`);
+  const lotSupplierInput=document.querySelector('#ingredientLotSimpleForm [name=supplier]');
+  lotSupplierInput?.addEventListener('input',()=>lotSupplierInput.dataset.touched='1');
+  document.querySelector('#lotIngredientSelect')?.addEventListener('change',e=>{ const sel=state.ingredients.find(i=>i.id===e.target.value); if(lotSupplierInput&&!lotSupplierInput.dataset.touched) lotSupplierInput.value=sel?.supplier||''; });
   $('#ingredientLotSimpleForm').onsubmit=async e=>{
     e.preventDefault(); const f=Object.fromEntries(new FormData(e.target));
     try{
@@ -2011,6 +2017,11 @@ function ingredientLotForm(id=null,presetIngredientId=null){
         expiry_date:f.expiry_date||null,unit_cost:f.unit_cost===''?null:Number(f.unit_cost),correction_reason:f.correction_reason.trim()||null,notes:f.notes.trim()||null};
       if(!v.ingredient_id) throw new Error('Seleziona un ingrediente.');
       if(!v.supplier_lot_code) throw new Error('Inserisci il codice lotto.');
+      const supplierName=(f.supplier||'').trim()||null;
+      const linkedIngredient=state.ingredients.find(i=>i.id===v.ingredient_id);
+      if(linkedIngredient&&(supplierName||'')!==String(linkedIngredient.supplier||'')){
+        await saveIngredient(linkedIngredient.id,{name:linkedIngredient.name,supplier:supplierName,unit:linkedIngredient.unit,unit_cost:Number(linkedIngredient.unit_cost||0),min_stock:Number(linkedIngredient.min_stock||0),notes:linkedIngredient.notes||null});
+      }
       await saveIngredientLot(id,v); closeModal(); toast(l?'Lotto aggiornato.':'Lotto aggiunto.'); render();
     }catch(err){ toast(friendlyError(err)); }
   };

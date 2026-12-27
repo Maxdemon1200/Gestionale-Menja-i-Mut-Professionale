@@ -536,3 +536,6 @@ Tutto resta nei piani gratuiti GitHub Pages + Supabase Free, entro i limiti del 
 
 La base **Classica** è sempre il prodotto principale: compare per prima in dashboard/vetrina cliente, nuovo ordine (selezione predefinita), approvazioni, prezzi personalizzati, elenco prodotti e produzione. Il riconoscimento non dipende solo dallo SKU `BASE-30-CLASSICA`: valgono anche varianti di nome come “Classica”, “Base classica” o “Pizza Classica”. Le basi speciali restano selezionabili dopo le altre; i prodotti non attivi sono esclusi da ordine/approvazioni/prezzi, mostrati come “Non attivo” nell’elenco admin e riattivabili da **Prodotti → Modifica → Stato prodotto**. Prezzi invariati; nessuna migrazione Supabase necessaria.
 
+### Fornitore ingredienti evidente (versione 20261227-fornitore1)
+
+Nei form **Ingrediente arrivato**, **Modifica ingrediente** e **Aggiungi/Modifica lotto** il campo **Fornitore** è ora nella schermata principale (non più nascosto in “Altri dati”). Suggerisce i fornitori già usati e accetta anche un nuovo fornitore scritto liberamente. Se l’ingrediente esiste già, il fornitore viene compilato automaticamente e può essere cambiato; il valore viene salvato sull’ingrediente collegato al lotto. Nessuna migrazione Supabase necessaria.
