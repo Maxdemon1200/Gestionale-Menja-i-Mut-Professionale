@@ -2156,7 +2156,7 @@ begin
     raise exception 'Prezzo personalizzato non valido';
   end if;
   if p_discount_percent is not null and (p_discount_percent < 0 or p_discount_percent > 100) then
-    raise exception 'Sconto non valido: deve essere tra 0 e 100%';
+    raise exception 'Sconto non valido: deve essere tra 0 e 100%%';
   end if;
 
   select * into profile_row from public.profiles where id = p_profile_id for update;
