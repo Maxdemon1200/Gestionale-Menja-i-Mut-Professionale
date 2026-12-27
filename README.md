@@ -412,3 +412,48 @@ supabase/migrations/20261227_prezzi_personalizzati_clienti.sql
 
 È idempotente, non cancella dati e non modifica ordini esistenti. Crea tabella/policy prezzi cliente, snapshot sulle righe ordine, trigger di imposizione prezzo e RPC atomica `approve_profile_with_price`. Prima della migrazione l’app mostra i campi e avvisa che il salvataggio del prezzo speciale richiede la migrazione; il listino standard resta invariato.
 
+
+## Audit e migliorie operative 2026-12-27
+
+Audit completo di flussi admin/cliente, sicurezza, mobile e performance, con correzioni senza stravolgere l'app:
+
+- **Bug corretto:** l'amministratore può di nuovo aprire **Nuovo ordine** da Ordini/dashboard; prima la sezione nascosta veniva resettata alla dashboard.
+- **Ordini atomici:** con la migrazione audit, ordine, riga, consegna/ritiro e notifica admin vengono creati in una sola transazione tramite `create_order_atomic`. Validazioni server: account approvato, cliente proprio o admin, prodotto attivo, minimo 50 per aziende, data non passata, privati solo ritiro e indirizzo per consegne azienda. Il prezzo resta imposto dal database (listino standard o personalizzato).
+- **Niente consegne duplicate:** con Supabase la consegna/ritiro è creata dal trigger database e il frontend non la inserisce una seconda volta; indice unico per ordine creato se i dati esistenti non hanno duplicati.
+- **Chat/notifiche:** notifica creata dal trigger database insieme al messaggio, senza duplicati per messaggio; il cliente riceve anche notifica quando l'admin cambia stato ordine.
+- **Registrazione più utile:** telefono obbligatorio, indirizzo di consegna e P. IVA/CF facoltativi, password nuova di almeno 8 caratteri; indirizzo e P. IVA vengono copiati nella scheda cliente all'approvazione.
+- **Dashboard più vera:** saluto in base all'ora e nome account, basi disponibili solo da lotti in magazzino non scaduti, conteggio avvisi coerente, ultimo ordine ordinato per data reale.
+- **Cliente:** pulsante **Ripeti ordine**, consegne/ritiri completati non conteggiati come prossimi, chat ordinate con non letti prima.
+- **Admin:** creazione fattura direttamente da ordine, CSV ordini arricchito con basi/prezzi/sconto/lotti, backup JSON con data e avviso se una tabella supera 2.000 righe, pulsante installazione app.
+- **Performance:** caricamento ordinato per data/rilevanza con limite e rilevazione troncamento, polling leggero ogni 20 secondi con fingerprint economico invece di serializzare tutto lo stato, notifiche marcate lette in parallelo.
+- **Accessibilità/modali:** focus trap, ritorno del focus, blocco scroll pagina sotto modale, prevenzione doppio invio nei form generici, avvisi offline/online.
+- **Database:** indici aggiuntivi, codice lotto produzione protetto da lock transazionale contro duplicati contemporanei, indici unici HACCP creati solo se non esistono duplicati da verificare.
+
+### Migrazione audit da eseguire su Supabase già attivo
+
+Esegui **una volta** in **Supabase → SQL Editor** tutto il file:
+
+```text
+supabase/migrations/20261227_audit_migliorie.sql
+```
+
+È idempotente e non cancella dati. Prima dell'esecuzione il frontend usa fallback compatibili, ma ordini atomici, notifiche chat da trigger, copia indirizzo/P. IVA in approvazione e protezioni database complete diventano attivi dopo la migrazione. Il frontend è compatibile prima e dopo la migrazione e non duplica le notifiche chat.
+
+### Limiti residui noti
+
+- Web Push ad app chiusa richiede ancora Edge Function e chiavi VAPID server-side; notifiche in-app/browser restano disponibili.
+- L'app carica al massimo 2.000 righe per tabella per restare gratuita e veloce: oltre quel volume serviranno paginazione server e statistiche aggregate lato database.
+- Documenti fiscali/etichette restano da validare con commercialista/consulente HACCP prima dell'uso ufficiale.
+
+### Audit sicurezza/UX — seconda passata (versione 20261227-audit2)
+
+Correzioni incluse nella stessa migrazione `20261227_audit_migliorie.sql` (da eseguire una volta, dopo le migrazioni precedenti; **non** rieseguire migrazioni più vecchie dopo questa, perché potrebbero ripristinare regole superate):
+
+- **Sicurezza RPC:** revoca EXECUTE ad `anon`/`authenticated` per le funzioni interne (fidelity, snapshot tracciabilità, prezzo effettivo) e ad `anon` per tutte le RPC applicative.
+- **Ordini cliente:** rimossi gli insert diretti su ordini/righe: i clienti passano solo da `create_order_atomic`; cliente disattivato bloccato; annullamento cliente `nuovo → annullato` funzionante, con liberazione allocazioni e chiusura consegna.
+- **Notifiche:** il cliente vede/marca lette solo le proprie (`recipient_role='cliente'`); niente insert notifiche da cliente, solo trigger/RPC.
+- **Lotti/pagamenti:** allocazione solo su lotto in magazzino non scaduto, stesso prodotto, entro quantità ordinata, ordine non chiuso; rimozione allocazione vietata se già consegnata; pagamento coerente cliente/fattura e fattura annullata non pagabile; indice unico fattura-per-ordine se dati puliti.
+- **Chat:** cliente può modificare solo `read_at`; corpo massimo 2.000 caratteri.
+- **Mobile/UX:** modali sopra header/bottom-nav, selettore cliente in chat admin su telefono, niente modalità demo se la libreria dati non si carica (schermata errore con Riprova), avvio con gestione errori, liste ordinate dalla più recente, guard anti-sovrapposizione caricamenti con banner se dati non aggiornati, navigazione con scroll in alto e hash `#sezione`, approvazione controllata automaticamente, icone PWA quadrate PNG (180/192/512/maskable) derivate dal logo originale con margine nero, service worker più robusto, CSV protetti da formula injection.
+
+Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API da clienti approvati (serve vista/colonne limitate); scadenza punti Fidelity non automatica senza cron; backup JSON limitato alle righe caricate (max 2.000/tabella) e senza ripristino Supabase; reset password senza schermata dedicata di impostazione nuova password; password movimenti magazzino solo protezione interfaccia.

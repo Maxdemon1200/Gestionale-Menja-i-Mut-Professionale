@@ -24,7 +24,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--gold)}label{display:g
 .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:16px;background:var(--panel)}table{width:100%;border-collapse:collapse;min-width:680px}th,td{text-align:left;padding:11px 12px;border-bottom:1px solid #29241b;vertical-align:top}th{color:var(--gold2);font-size:.82rem;text-transform:uppercase;letter-spacing:.04em}tr:last-child td{border-bottom:0}
 .pill{display:inline-block;padding:3px 9px;border-radius:999px;background:#2a2110;color:var(--gold2);font-size:.8rem;font-weight:800}.pill.green{background:#123524;color:#8be0b2}.pill.red{background:#3a1717;color:#ffb1b1}
 .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.full{grid-column:1/-1}
-.modal-backdrop{position:fixed;inset:0;background:#000b;display:grid;place-items:center;padding:16px;z-index:50}.modal{width:min(820px,100%);max-height:92vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:20px}
+.modal-backdrop{position:fixed;inset:0;background:#000b;display:grid;place-items:center;padding:16px;z-index:80}.modal{width:min(820px,100%);max-height:92vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:20px}
 .chat-layout{display:grid;grid-template-columns:330px 1fr;gap:0;height:calc(100vh - 150px);min-height:560px;border:1px solid var(--line);border-radius:20px;overflow:hidden;background:var(--wa)}
 .conversations{background:var(--wa-panel);border-right:1px solid #222d34;overflow:auto}.conv{width:100%;text-align:left;border:0;border-bottom:1px solid #222d34;border-radius:0;background:transparent;padding:14px}.conv.active{background:#2a3942}.conv strong{display:flex;justify-content:space-between;gap:8px}.conv span{color:#8696a0;font-size:.88rem;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
 .chat-pane{display:flex;flex-direction:column;min-width:0;background:radial-gradient(circle at 20% 20%,#14232c,transparent 35%),var(--wa)}
@@ -537,3 +537,18 @@ pre,code{max-width:100%;overflow-wrap:anywhere;white-space:pre-wrap}
 .approval-price-grid{margin-bottom:10px}.price-preview{border:1px solid rgba(134,239,172,.28);background:rgba(21,128,61,.13);color:#dcfce7;border-radius:14px;padding:11px 13px;line-height:1.45}.price-preview strong{color:#fff;font-size:1.05rem}.approval-help{font-size:.88rem;margin:9px 0 13px}
 .customer-price-list{display:grid;gap:14px}.customer-price-row{border:1px solid rgba(232,200,119,.22);border-radius:18px;padding:14px;margin:0;min-width:0}.customer-price-row legend{padding:0 7px;font-weight:800;color:var(--gold3)}.customer-price-row .price-preview{margin:10px 0}.customer-price-row .danger{margin-top:2px}
 @media(max-width:640px){.approval-form{padding:14px;border-radius:18px}.approval-person{display:grid}.approval-form .row{display:grid;grid-template-columns:minmax(0,1fr)}.approval-form .row button{width:100%;min-height:50px}.customer-price-row{padding:12px}}
+
+
+/* Audit 2026-12-27: modali, installazione e leggibilità mobile */
+body.modal-open{overflow:hidden;overscroll-behavior:none}
+.modal{overscroll-behavior:contain}
+button:disabled{cursor:wait;opacity:.62}
+.auth-card .form label small{color:var(--muted2);font-weight:650}
+@media(max-width:760px){
+  .order-actions button,.info-side button{min-height:46px}
+  .chat-layout{min-height:calc(100dvh - 210px)}
+  .composer textarea{font-size:16px}
+}
+
+.chat-mobile-picker{display:none}
+@media(max-width:860px){.chat-mobile-picker{display:block;flex:1;margin-left:12px}.chat-mobile-picker select{padding:9px 10px;border-radius:10px}}
