@@ -19,7 +19,7 @@ Obiettivo di sicurezza: **l’amministratore vede tutto; ogni cliente approvato 
   - aziende: **3,00 € + IVA**, minimo **50 basi**, consegna;
   - privati: **3,50 €**, ritiro.
 - Ordini con righe, totali, IVA, stati e scelta manuale dei lotti.
-- Produzione con **lotto generato automaticamente** da trigger SQL.
+- Produzione con **lotto generato automaticamente** da trigger SQL; admin può sempre modificare/eliminare produzioni con conferma forte, liberando allocazioni non consegnate, conservando snapshot delle consegnate e ripristinando ingredienti consumati.
 - Ingredienti e lotti fornitore modificabili/eliminabili in sicurezza dall’admin, flusso unico “Ingrediente arrivato” per nuovo/esistente + lotto, consumi in produzione, rettifiche motivate e scarico giacenze.
 - Magazzino basi/ingredienti, movimenti e soglie.
 - Consegne/ritiri e DDT base.
@@ -48,7 +48,9 @@ gestionale-menja-i-mut-web/
     └── migrations/
         ├── 20261227_professional_upgrade.sql
         ├── 20261227_fidelity_privati.sql
-        └── 20261227_ingredienti_modificabili.sql
+        ├── 20261227_ingredienti_modificabili.sql
+        ├── 20261227_ingredienti_liberta_admin.sql
+        └── 20261227_produzione_liberta_admin.sql
 ```
 
 ## Modalità demo locale
@@ -330,3 +332,28 @@ Prezzi invariati: aziende **3,00 € + IVA**, minimo 50 e consegna; privati **3,
 In **Magazzino** le giacenze restano visibili all’amministratore, mentre l’elenco **Movimenti** è protetto da una password aggiuntiva di interfaccia. Prima dello sblocco i movimenti non vengono mostrati e, con Supabase attivo, non vengono caricati dal database; dopo l’inserimento corretto restano sbloccati solo per la sessione corrente del browser. Il pulsante **Blocca movimenti** li nasconde di nuovo immediatamente e l’uscita dall’account ripristina il blocco.
 
 La password non è salvata in chiaro nel codice: il frontend confronta un hash SHA-256 con salt applicativo tramite WebCrypto. Questa è una protezione aggiuntiva dell’interfaccia e non sostituisce login amministratore e policy RLS di Supabase.
+
+## Produzione: modifica ed eliminazione sempre disponibili
+
+In **Produzione** ogni riga ha sempre attivi **Modifica**, **Ingredienti usati** ed **Elimina**, anche se la produzione è completata o collegata a lotti, ordini, consegne/ritiri e consumi ingredienti.
+
+- **Modifica** consente di correggere prodotto, quantità pianificate/prodotte, scarti, data, stato, responsabile e note. Il lotto generato viene sincronizzato: prodotto, data produzione, scadenza, quantità iniziale e disponibile tengono conto delle allocazioni già riservate. Se le basi prodotte sono meno di quelle allocate o si riporta indietro lo stato, l’app avvisa e chiede conferma; le allocazioni non vengono cancellate in silenzio.
+- **Elimina** mostra prima un riepilogo delle conseguenze e richiede di digitare `ELIMINA`. L’operazione database è atomica:
+  - rimuove produzione e lotto generato e registra il movimento delle basi disponibili eliminate;
+  - libera le allocazioni non ancora consegnate/ritirate, così gli ordini possono essere riassegnati;
+  - conserva le allocazioni già consegnate/ritirate come snapshot storico scollegato (`lot_id=NULL`) con codice lotto, prodotto, date e scadenza, leggibile in ordini e documenti;
+  - scollega eventuali messaggi chat dal lotto conservandone il codice snapshot;
+  - ripristina le quantità nei lotti ingrediente consumati, registra movimenti di magazzino e conserva i consumi come snapshot storico scollegato dalla produzione;
+  - ribadisce RLS: produzione, lotti, consumi e movimenti sono solo admin; il cliente può leggere solo le proprie allocazioni.
+- Prezzi invariati: aziende **3,00 € + IVA**, minimo 50 e consegna; privati **3,50 €** e ritiro. Logo originale invariato.
+
+### Migrazione produzione da eseguire su Supabase già attivo
+
+Esegui **una volta** in **Supabase → SQL Editor** tutto il file:
+
+```text
+supabase/migrations/20261227_produzione_liberta_admin.sql
+```
+
+È idempotente. Aggiunge colonne snapshot a allocazioni/chat/consumi, rende scollegabili i riferimenti storici, aggiorna trigger lotto/completamento e crea le RPC admin `update_production_admin` e `delete_production_admin`. Prima della migrazione il frontend mostra comunque Modifica/Elimina e usa fallback compatibili, ma eliminazione atomica e snapshot completo diventano attivi dopo l’esecuzione.
+

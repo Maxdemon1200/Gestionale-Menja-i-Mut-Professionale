@@ -32,6 +32,26 @@ function fidelityAccount(customerId){ return state.fidelity_accounts?.find(a=>a.
 function fidelityTransactions(customerId=null){ return [...(state.fidelity_transactions||[])].filter(t=>!customerId||t.customer_id===customerId).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)); }
 function fidelityNextExpiry(customerId){ return [...(state.fidelity_point_lots||[])].filter(l=>l.customer_id===customerId&&Number(l.points_remaining)>0&&l.expires_at).sort((a,b)=>new Date(a.expires_at)-new Date(b.expires_at))[0]||null; }
 function productName(id){ return state.products.find(p=>p.id===id)?.name || 'Prodotto'; }
+function allocationLot(a){ return a?.lot_id ? state.lots.find(l=>l.id===a.lot_id) : null; }
+function allocationLotCode(a){ return allocationLot(a)?.code || a?.lot_code_snapshot || 'lotto eliminato'; }
+function allocationLotExpiry(a){ return allocationLot(a)?.expiry_date || a?.expiry_date_snapshot || null; }
+function allocationIsDelivered(a){
+  const o=state.orders.find(x=>x.id===a.order_id);
+  return Boolean(a.delivered || ['consegnato','ritirato'].includes(o?.status) || state.deliveries.some(d=>d.order_id===a.order_id&&['consegnata','ritirata'].includes(d.status)));
+}
+function productionStats(id){
+  const lots=state.lots.filter(l=>l.production_id===id);
+  const lotIds=new Set(lots.map(l=>l.id));
+  const allocations=state.lot_allocations.filter(a=>lotIds.has(a.lot_id));
+  const delivered=allocations.filter(allocationIsDelivered);
+  const usages=state.production_ingredient_usages.filter(u=>u.production_id===id);
+  return {lots,allocations,delivered,usages,
+    available:lots.reduce((a,l)=>a+Number(l.quantity_available||0),0),
+    allocated:allocations.reduce((a,x)=>a+Number(x.quantity||0),0),
+    deliveredQty:delivered.reduce((a,x)=>a+Number(x.quantity||0),0),
+    orders:new Set(allocations.map(a=>a.order_id)).size,
+    deliveredOrders:new Set(delivered.map(a=>a.order_id)).size};
+}
 function fmtQty(v){ const n=Number(v||0); return Number.isInteger(n)?String(n):String(Math.round(n*1000)/1000).replace('.',','); }
 function ingredientLotUsed(lotId){ return state.production_ingredient_usages.filter(u=>u.ingredient_lot_id===lotId).reduce((a,u)=>a+Number(u.quantity_used||0),0); }
 function ingredientUsed(ingredientId){ const ids=new Set(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId).map(l=>l.id)); return state.production_ingredient_usages.filter(u=>ids.has(u.ingredient_lot_id)||u.ingredient_id_snapshot===ingredientId).reduce((a,u)=>a+Number(u.quantity_used||0),0); }
@@ -288,7 +308,7 @@ function customerOrderCards(orders){
     const items=state.order_items.filter(i=>i.order_id===o.id);
     const qty=items.reduce((a,i)=>a+Number(i.quantity||0),0);
     const allocs=state.lot_allocations.filter(a=>a.order_id===o.id);
-    const lotText=allocs.map(a=>{const l=state.lots.find(x=>x.id===a.lot_id);return `${l?.code||'lotto'} ×${a.quantity}`;}).join(', ');
+    const lotText=allocs.map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', ');
     return `<article class="order-card">
       <div class="order-card-head"><div><span class="eyebrow">${esc(o.fulfillment||'Ordine')} · ${fmtDate(o.requested_date)}${o.time_slot?' · '+esc(o.time_slot):''}</span><h3>${qty?qty+' basi precotte':'Ordine Menja i Mut'}</h3><p>${esc(items.map(i=>i.product_name).join(', ')||'Base pizza precotta')}</p></div><div class="order-total"><strong>${euro(o.total)}</strong>${statusPill(o.status)}</div></div>
       ${orderTimeline(o.status)}
@@ -377,7 +397,7 @@ function viewProducts(){
 function ordersTable(orders){
   return table(['Data','Cliente','Tipo','Consegna/ritiro','Totale','Stato','Lotti','Azioni'],orders.map(o=>{
     const allocs=state.lot_allocations.filter(a=>a.order_id===o.id);
-    const lotText=allocs.map(a=>{const l=state.lots.find(x=>x.id===a.lot_id);return `${l?.code||'lotto'} ×${a.quantity}`;}).join(', ')||'—';
+    const lotText=allocs.map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', ')||'—';
     return `<tr><td>${fmtDate(o.created_at)}<br><span class="muted">richiesto ${fmtDate(o.requested_date)}</span></td><td>${esc(customerName(o.customer_id))}</td><td>${esc(state.customers.find(c=>c.id===o.customer_id)?.type||'')}</td><td>${esc(o.fulfillment)}</td><td><strong>${euro(o.total)}</strong></td><td>${statusPill(o.status)}</td><td>${esc(lotText)}</td>
     <td>${isAdmin()?`<button class="small" onclick="orderAdmin('${o.id}')">Gestisci</button>`:`<button class="small" onclick="orderDetails('${o.id}')">Dettagli</button>`} <button class="small" onclick="printOrder('${o.id}')">Stampa</button>${!isAdmin()&&o.status==='nuovo'?` <button class="small danger" onclick="cancelOwnOrder('${o.id}')">Annulla</button>`:''}</td></tr>`;
   }));
@@ -448,7 +468,7 @@ function orderDetails(id){
   openModal('Dettaglio ordine',`<p><strong>${esc(customerName(o.customer_id))}</strong> · ${statusPill(o.status)}</p>
   ${table(['Prodotto','Quantità','Prezzo','Totale'],items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`))}
   <p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <strong>Totale ${euro(o.total)}</strong></p>
-  <p class="muted">Lotti assegnati: ${esc(state.lot_allocations.filter(a=>a.order_id===id).map(a=>state.lots.find(l=>l.id===a.lot_id)?.code).filter(Boolean).join(', ')||'da assegnare')}</p>`);
+  <p class="muted">Lotti assegnati: ${esc(state.lot_allocations.filter(a=>a.order_id===id).map(a=>allocationLotCode(a)).join(', ')||'da assegnare')}</p>`);
 }
 function orderAdmin(id){
   const o=state.orders.find(x=>x.id===id); if(!o) return;
@@ -469,17 +489,17 @@ function orderAdmin(id){
       <label>Quantità<input name="quantity" type="number" min="1" value="${Math.max(1,needed-assigned)}" required></label>
       <div class="full"><button class="primary">Assegna lotto</button></div>
     </form>
-    <section class="section">${table(['Lotto','Scadenza','Quantità','Azioni'],state.lot_allocations.filter(a=>a.order_id===id).map(a=>{const l=state.lots.find(x=>x.id===a.lot_id);return `<tr><td>${esc(l?.code||'')}</td><td>${fmtDate(l?.expiry_date)}</td><td>${a.quantity}</td><td><button class="small danger" onclick="removeAllocation('${a.id}','${id}')">Rimuovi</button></td></tr>`;}))}</section>`);
+    <section class="section">${table(['Lotto','Scadenza','Quantità','Azioni'],state.lot_allocations.filter(a=>a.order_id===id).map(a=>`<tr><td>${esc(allocationLotCode(a))}${a.source_deleted_at?'<br><span class="muted">snapshot storico</span>':''}</td><td>${fmtDate(allocationLotExpiry(a))}</td><td>${a.quantity}</td><td><button class="small danger" onclick="removeAllocation('${a.id}','${id}')">Rimuovi</button></td></tr>`))}</section>`);
   $('#orderStatusForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const updated=await dbUpdate('orders',id,{status:f.get('status'),requested_date:f.get('requested_date'),time_slot:f.get('time_slot')});demoAwardFidelityForOrder(updated||state.orders.find(o=>o.id===id));if(HAS_SUPABASE)await loadData();toast('Ordine aggiornato.');closeModal();render();};
   $('#allocForm').onsubmit=async e=>{
     e.preventDefault();const f=new FormData(e.target);const lot=state.lots.find(l=>l.id===f.get('lot_id'));const qty=Number(f.get('quantity'));
     try{
       if(!lot) throw new Error('Nessun lotto disponibile: completa una produzione.');
       if(qty>Number(lot.quantity_available)) throw new Error('Quantità superiore alla giacenza del lotto.'); if(lot.expiry_date<todayISO()&&!confirm('Questo lotto risulta scaduto. Assegnarlo comunque?')) return;
-      if(HAS_SUPABASE){ await rpcOrFallback('allocate_lot',{p_order_id:id,p_lot_id:lot.id,p_quantity:qty},async()=>{const existing=state.lot_allocations.find(a=>a.order_id===id&&a.lot_id===lot.id); if(existing) await dbUpdate('lot_allocations',existing.id,{quantity:Number(existing.quantity)+qty}); else await dbInsert('lot_allocations',{order_id:id,lot_id:lot.id,quantity:qty}); await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)-qty,status:Number(lot.quantity_available)-qty<=0?'esaurito':lot.status});}); await loadData(); }
+      if(HAS_SUPABASE){ await rpcOrFallback('allocate_lot',{p_order_id:id,p_lot_id:lot.id,p_quantity:qty},async()=>{const existing=state.lot_allocations.find(a=>a.order_id===id&&a.lot_id===lot.id); if(existing) await dbUpdate('lot_allocations',existing.id,{quantity:Number(existing.quantity)+qty}); else await dbInsert('lot_allocations',{order_id:id,lot_id:lot.id,quantity:qty,lot_code_snapshot:lot.code,product_id_snapshot:lot.product_id,product_name_snapshot:productName(lot.product_id),production_id_snapshot:lot.production_id,production_date_snapshot:lot.production_date,expiry_date_snapshot:lot.expiry_date}); await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)-qty,status:Number(lot.quantity_available)-qty<=0?'esaurito':lot.status});}); await loadData(); }
       else { const existing=state.lot_allocations.find(a=>a.order_id===id&&a.lot_id===lot.id);
         if(existing) await dbUpdate('lot_allocations',existing.id,{quantity:Number(existing.quantity)+qty});
-        else await dbInsert('lot_allocations',{order_id:id,lot_id:lot.id,quantity:qty});
+        else await dbInsert('lot_allocations',{order_id:id,lot_id:lot.id,quantity:qty,lot_code_snapshot:lot.code,product_id_snapshot:lot.product_id,product_name_snapshot:productName(lot.product_id),production_id_snapshot:lot.production_id,production_date_snapshot:lot.production_date,expiry_date_snapshot:lot.expiry_date});
         await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)-qty,status:Number(lot.quantity_available)-qty<=0?'esaurito':lot.status}); }
       toast('Lotto assegnato.'); closeModal(); render();
     }catch(err){toast(friendlyError(err));}
@@ -487,29 +507,114 @@ function orderAdmin(id){
 }
 async function removeAllocation(id,orderId){
   const a=state.lot_allocations.find(x=>x.id===id); if(!a) return;
-  if(HAS_SUPABASE){ try{await rpcOrFallback('remove_lot_allocation',{p_allocation_id:id},async()=>{const lot=state.lots.find(l=>l.id===a.lot_id); if(lot) await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)+Number(a.quantity),status:'in_magazzino'}); await dbDelete('lot_allocations',id);});}catch(e){toast(friendlyError(e));return;} await loadData(); }
-  else { const lot=state.lots.find(l=>l.id===a.lot_id); if(lot) await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)+Number(a.quantity),status:'in_magazzino'}); await dbDelete('lot_allocations',id); }
+  if(HAS_SUPABASE){ try{await rpcOrFallback('remove_lot_allocation',{p_allocation_id:id},async()=>{const lot=state.lots.find(l=>l.id===a.lot_id); if(lot) await dbUpdate('lots',lot.id,{quantity_available:Math.min(Number(lot.quantity_initial||0),Number(lot.quantity_available)+Number(a.quantity)),status:'in_magazzino'}); await dbDelete('lot_allocations',id);});}catch(e){toast(friendlyError(e));return;} await loadData(); }
+  else { const lot=state.lots.find(l=>l.id===a.lot_id); if(lot) await dbUpdate('lots',lot.id,{quantity_available:Math.min(Number(lot.quantity_initial||0),Number(lot.quantity_available)+Number(a.quantity)),status:'in_magazzino'}); await dbDelete('lot_allocations',id); }
   closeModal(); render();
 }
 
 function viewProduction(){
+  if(!isAdmin()) return '<div class="card">Sezione riservata all’amministratore.</div>';
   return `<div class="section-head"><h2>Produzione</h2><button class="primary" onclick="productionForm()">+ Produzione</button></div>
-  <div class="notice">Ogni produzione genera automaticamente un lotto. Completandola, le basi prodotte entrano in magazzino in quel lotto.</div>
+  <div class="notice">Ogni produzione genera automaticamente un lotto. Come amministratore puoi <strong>modificare ed eliminare in ogni momento</strong> ogni produzione, anche completata o collegata a ordini, consegne e consumi ingredienti. L’eliminazione chiede conferma forte, libera le allocazioni non consegnate, conserva lo snapshot di quelle consegnate e ripristina gli ingredienti consumati.</div>
   <section class="section">${table(['Data','Prodotto','Pianificate','Prodotte','Scarti','Lotto','Stato','Azioni'],[...state.productions].reverse().map(p=>{
     const lot=state.lots.find(l=>l.production_id===p.id);
-    return `<tr><td>${fmtDate(p.production_date)}</td><td>${esc(productName(p.product_id))}</td><td>${p.planned_quantity}</td><td>${p.produced_quantity||0}</td><td>${p.waste_quantity||0}</td><td>${esc(lot?.code||'generazione…')}<br><span class="muted">scad. ${fmtDate(lot?.expiry_date)}</span></td><td>${statusPill(p.status)}</td>
-    <td>${p.status!=='completata'?`<button class="small primary" onclick="completeProduction('${p.id}')">Completa</button>`:''} <button class="small" onclick="usageForm('${p.id}')">Ingredienti usati</button></td></tr>`;}))}</section>`;
+    return `<tr><td>${fmtDate(p.production_date)}${p.responsible?`<br><span class="muted">${esc(p.responsible)}</span>`:''}</td><td>${esc(productName(p.product_id))}${p.notes?`<br><span class="muted">${esc(p.notes)}</span>`:''}</td><td>${p.planned_quantity}</td><td>${p.produced_quantity||0}</td><td>${p.waste_quantity||0}</td><td>${esc(lot?.code||'generazione…')}<br><span class="muted">scad. ${fmtDate(lot?.expiry_date)} · disp. ${lot?.quantity_available??0}</span></td><td>${statusPill(p.status)}</td>
+    <td><button class="small" onclick="productionForm('${p.id}')">Modifica</button> ${p.status!=='completata'?`<button class="small primary" onclick="completeProduction('${p.id}')">Completa</button>`:''} <button class="small" onclick="usageForm('${p.id}')">Ingredienti usati</button> <button class="small danger" onclick="deleteProduction('${p.id}')">Elimina</button></td></tr>`;}))}</section>`;
 }
 async function completeProduction(id){
+  if(!isAdmin()) return;
   const p=state.productions.find(x=>x.id===id); if(!p) return;
-  const produced=Number(prompt('Basi effettivamente prodotte:',p.planned_quantity)); if(!produced&&produced!==0) return;
-  const waste=Number(prompt('Scarti:',0)||0);
-  await dbUpdate('productions',id,{status:'completata',produced_quantity:produced,waste_quantity:waste});
-  if(!HAS_SUPABASE){
-    let lot=state.lots.find(l=>l.production_id===id);
-    if(lot) await dbUpdate('lots',lot.id,{quantity_initial:produced,quantity_available:produced,status:'in_magazzino'});
-  } else await loadData();
-  toast('Produzione completata e lotto caricato.'); render();
+  const producedRaw=prompt('Basi effettivamente prodotte:',p.planned_quantity); if(producedRaw===null) return;
+  const wasteRaw=prompt('Scarti:',p.waste_quantity||0); if(wasteRaw===null) return;
+  const produced=Number(producedRaw), waste=Number(wasteRaw);
+  if(!Number.isInteger(produced)||produced<0||!Number.isInteger(waste)||waste<0) return toast('Inserisci quantità intere non negative.');
+  try{
+    await saveProduction(id,{product_id:p.product_id,planned_quantity:p.planned_quantity,produced_quantity:produced,waste_quantity:waste,production_date:p.production_date,responsible:p.responsible||'',status:'completata',notes:p.notes||''});
+    toast('Produzione completata e lotto caricato.'); render();
+  }catch(e){ toast(friendlyError(e)); }
+}
+async function deleteProduction(id){
+  if(!isAdmin()) return;
+  const p=state.productions.find(x=>x.id===id); if(!p) return;
+  const stats=productionStats(id);
+  const lotText=stats.lots.map(l=>l.code).join(', ')||'nessun lotto';
+  const usageText=stats.usages.length?stats.usages.map(u=>{
+    const il=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);
+    const ing=state.ingredients.find(x=>x.id===il?.ingredient_id);
+    return `• ${ing?.name||u.ingredient_name_snapshot||'Ingrediente'}: ${fmtQty(u.quantity_used)} ${ing?.unit||u.unit_snapshot||''} (lotto ${il?.supplier_lot_code||u.supplier_lot_code_snapshot||'eliminato'})`;
+  }).join('\n'):'• nessun consumo registrato';
+  const summary=`Eliminare definitivamente questa produzione?
+
+• Data: ${fmtDate(p.production_date)}
+• Prodotto: ${productName(p.product_id)}
+• Stato: ${p.status}
+• Pianificate/prodotte/scarti: ${p.planned_quantity}/${p.produced_quantity||0}/${p.waste_quantity||0}
+• Lotto generato: ${lotText}
+• Basi disponibili da rimuovere: ${stats.available}
+• Allocazioni collegate: ${stats.allocated} basi in ${stats.orders} ordini
+• Già consegnate/ritirate: ${stats.deliveredQty} basi in ${stats.deliveredOrders} ordini (resteranno come snapshot storico negli ordini/documenti)
+• Allocazioni non consegnate: verranno liberate e gli ordini andranno riassegnati
+• Ingredienti consumati da ripristinare:
+${usageText}
+
+La produzione e il lotto verranno rimossi; movimenti e snapshot storici resteranno registrati.`;
+  if(!confirm(summary)) return;
+  if(prompt('Conferma forte: scrivi ELIMINA per eliminare definitivamente la produzione.')!=='ELIMINA') return toast('Eliminazione annullata.');
+  try{
+    if(HAS_SUPABASE){
+      await rpcOrFallback('delete_production_admin',{p_id:id},async()=>deleteProductionFallback(p,stats));
+      await loadData();
+    }else{
+      await deleteProductionLocal(p,stats);
+    }
+    toast('Produzione eliminata; allocazioni e ingredienti aggiornati.'); render();
+  }catch(e){ toast(friendlyError(e)); }
+}
+async function deleteProductionLocal(p,stats){
+  const now=new Date().toISOString();
+  for(const a of stats.allocations){
+    const lot=stats.lots.find(l=>l.id===a.lot_id);
+    if(allocationIsDelivered(a)){
+      await dbUpdate('lot_allocations',a.id,{lot_id:null,delivered:true,lot_code_snapshot:a.lot_code_snapshot||lot?.code||'lotto eliminato',product_id_snapshot:a.product_id_snapshot||lot?.product_id||p.product_id,product_name_snapshot:a.product_name_snapshot||productName(lot?.product_id||p.product_id),production_id_snapshot:a.production_id_snapshot||p.id,production_date_snapshot:a.production_date_snapshot||lot?.production_date||p.production_date,expiry_date_snapshot:a.expiry_date_snapshot||lot?.expiry_date||null,source_deleted_at:now});
+    }else{
+      await dbDelete('lot_allocations',a.id);
+    }
+  }
+  for(const m of state.chat_messages.filter(m=>stats.lots.some(l=>l.id===m.lot_id))){
+    const lot=stats.lots.find(l=>l.id===m.lot_id);
+    await dbUpdate('chat_messages',m.id,{lot_id:null,lot_code_snapshot:m.lot_code_snapshot||lot?.code||null});
+  }
+  for(const u of stats.usages){
+    const il=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);
+    const ing=state.ingredients.find(x=>x.id===il?.ingredient_id);
+    if(il){
+      await dbUpdate('ingredient_lots',il.id,{quantity_available:Number(il.quantity_available)+Number(u.quantity_used)});
+      await dbInsert('stock_movements',{item_type:'ingrediente',item_id:ing?.id||u.ingredient_id_snapshot||null,description:'Ripristino ingrediente da eliminazione produzione '+(stats.lots.map(l=>l.code).join(', ')||''),quantity:Number(u.quantity_used),notes:`Produzione eliminata dall’amministratore. Ingrediente: ${ing?.name||u.ingredient_name_snapshot||''}; lotto fornitore: ${il.supplier_lot_code}.`});
+    }
+    await dbUpdate('production_ingredient_usages',u.id,{production_id:null,production_id_snapshot:u.production_id_snapshot||p.id,production_date_snapshot:u.production_date_snapshot||p.production_date,production_product_name_snapshot:u.production_product_name_snapshot||productName(p.product_id),production_status_snapshot:u.production_status_snapshot||p.status,production_deleted_at:now,source_deleted_at:u.source_deleted_at||now});
+  }
+  for(const lot of stats.lots){
+    if(Number(lot.quantity_available)) await dbInsert('stock_movements',{item_type:'base',item_id:lot.id,description:'Eliminazione produzione lotto '+lot.code,quantity:-Number(lot.quantity_available),notes:`Produzione eliminata dall’amministratore. Allocate ${stats.allocated}; consegnate snapshot ${stats.deliveredQty}.`});
+    await dbDelete('lots',lot.id);
+  }
+  await dbDelete('productions',p.id); saveDemo();
+}
+async function deleteProductionFallback(p,stats){
+  // Prima della migrazione: conserva lotto storico bloccato se ci sono consegne,
+  // libera le altre allocazioni, ripristina ingredienti e rimuove la produzione.
+  for(const a of stats.allocations) if(!allocationIsDelivered(a)) await dbDelete('lot_allocations',a.id);
+  for(const u of stats.usages){
+    const il=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);
+    if(il) await dbUpdate('ingredient_lots',il.id,{quantity_available:Number(il.quantity_available)+Number(u.quantity_used)});
+    await dbDelete('production_ingredient_usages',u.id);
+  }
+  for(const lot of stats.lots){
+    if(Number(lot.quantity_available)) await dbInsert('stock_movements',{item_type:'base',item_id:lot.id,description:'Eliminazione produzione lotto '+lot.code,quantity:-Number(lot.quantity_available),notes:'Produzione eliminata dall’amministratore. Eseguire la migrazione produzione per snapshot completo.'});
+    if(stats.delivered.length) await dbUpdate('lots',lot.id,{production_id:null,quantity_available:0,status:'bloccato'});
+    else await dbDelete('lots',lot.id);
+  }
+  await dbDelete('productions',p.id);
+  toast('Produzione eliminata. Esegui la migrazione produzione per lo snapshot completo delle consegne.');
 }
 function viewLots(){
   return `<div class="section-head"><h2>Lotti basi</h2><span class="muted">FIFO: usa prima le scadenze più vicine</span></div>
@@ -1003,20 +1108,76 @@ function productForm(id){
     {name:'shelf_life_days',label:'Shelf life giorni',type:'number',value:40},{name:'unit_cost',label:'Costo produzione per base €',type:'number',step:'0.0001',value:0},{name:'packaging_cost',label:'Packaging/assorbitore €',type:'number',step:'0.0001',value:0},{name:'allergens',label:'Allergeni',full:true}
   ],p,async v=>{ try{ if(p) await dbUpdate('products',id,v); else await dbInsert('products',{...v,active:true}); }catch(e){ if(!/unit_cost|packaging_cost|column/i.test(e.message)) throw e; const {unit_cost,packaging_cost,...rest}=v; if(p) await dbUpdate('products',id,rest); else await dbInsert('products',{...rest,active:true}); toast('Prodotto salvato. Esegui la migrazione Supabase per salvare anche i costi.'); return; } toast('Prodotto salvato.'); });
 }
-function productionForm(){
-  genericForm('Nuova produzione',[
-    {name:'product_id',label:'Prodotto',type:'select',options:state.products.map(p=>({value:p.id,label:p.name}))},
-    {name:'planned_quantity',label:'Basi pianificate',type:'number',required:true,min:1,value:100},
-    {name:'production_date',label:'Data',type:'date',value:todayISO()},{name:'responsible',label:'Responsabile'},
+async function saveProduction(id,v){
+  const current=id?state.productions.find(x=>x.id===id):null;
+  if(id&&HAS_SUPABASE){
+    await rpcOrFallback('update_production_admin',{
+      p_id:id,p_product_id:v.product_id||null,p_planned_quantity:v.planned_quantity,
+      p_produced_quantity:v.produced_quantity,p_waste_quantity:v.waste_quantity,
+      p_production_date:v.production_date,p_responsible:v.responsible||'',p_status:v.status,p_notes:v.notes||''
+    },async()=>{
+      await dbUpdate('productions',id,v);
+      await syncProductionLotLocal({...current,...v,id});
+    });
+    await loadData(); return;
+  }
+  if(id){
+    await dbUpdate('productions',id,v);
+    await syncProductionLotLocal({...current,...v,id});
+    saveDemo(); return;
+  }
+  const prod=await dbInsert('productions',v);
+  if(!HAS_SUPABASE){
+    const product=state.products.find(p=>p.id===v.product_id);
+    let seq=1, code;
+    do{ code=`L-${v.production_date.replaceAll('-','')}-${String(seq++).padStart(3,'0')}`; }while(state.lots.some(l=>l.code===code));
+    await dbInsert('lots',{code,product_id:v.product_id,production_id:prod.id,production_date:v.production_date,expiry_date:addDaysISO(v.production_date,Number(product?.shelf_life_days||40)),quantity_initial:v.status==='completata'?v.produced_quantity:v.planned_quantity,quantity_available:v.status==='completata'?v.produced_quantity:0,status:v.status==='completata'?(v.produced_quantity>0?'in_magazzino':'esaurito'):'da_produrre'});
+  }else { await loadData(); if(v.status==='completata') await saveProduction(prod.id,v); }
+}
+async function syncProductionLotLocal(p){
+  let lot=state.lots.find(l=>l.production_id===p.id);
+  const product=state.products.find(x=>x.id===p.product_id);
+  const expiry=addDaysISO(p.production_date,Number(product?.shelf_life_days||40));
+  if(!lot){
+    let seq=1, code;
+    do{ code=`L-${p.production_date.replaceAll('-','')}-${String(seq++).padStart(3,'0')}`; }while(state.lots.some(l=>l.code===code));
+    lot=await dbInsert('lots',{code,product_id:p.product_id,production_id:p.id,production_date:p.production_date,expiry_date:expiry,quantity_initial:0,quantity_available:0,status:'da_produrre'});
+  }
+  const allocated=state.lot_allocations.filter(a=>a.lot_id===lot.id).reduce((a,x)=>a+Number(x.quantity||0),0);
+  const completed=p.status==='completata';
+  const initial=completed?Number(p.produced_quantity||0):Math.max(Number(p.planned_quantity||0),allocated);
+  const available=completed?Math.max(initial-allocated,0):0;
+  await dbUpdate('lots',lot.id,{product_id:p.product_id,production_date:p.production_date,expiry_date:expiry,quantity_initial:initial,quantity_available:available,status:!completed?'da_produrre':available>0?'in_magazzino':'esaurito'});
+  for(const a of state.lot_allocations.filter(a=>a.lot_id===lot.id)){
+    try{ await dbUpdate('lot_allocations',a.id,{lot_code_snapshot:lot.code,product_id_snapshot:p.product_id,product_name_snapshot:productName(p.product_id),production_id_snapshot:p.id,production_date_snapshot:p.production_date,expiry_date_snapshot:expiry}); }catch{}
+  }
+}
+function productionForm(id=null){
+  if(!isAdmin()) return toast('Solo amministratore.');
+  const p=id?state.productions.find(x=>x.id===id):null;
+  const stats=p?productionStats(id):null;
+  genericForm(p?'Modifica produzione':'Nuova produzione',[
+    {name:'product_id',label:'Prodotto',type:'select',options:state.products.map(x=>({value:x.id,label:x.name}))},
+    {name:'planned_quantity',label:'Basi pianificate',type:'number',required:true,min:0,value:100},
+    {name:'produced_quantity',label:'Basi prodotte',type:'number',required:true,min:0,value:0},
+    {name:'waste_quantity',label:'Scarti',type:'number',required:true,min:0,value:0},
+    {name:'production_date',label:'Data produzione',type:'date',required:true,value:todayISO()},
+    {name:'status',label:'Stato',type:'select',options:['pianificata','in_corso','completata','annullata'].map(x=>({value:x,label:x.replaceAll('_',' ')}))},
+    {name:'responsible',label:'Responsabile'},
     {name:'notes',label:'Note',type:'textarea'}
-  ],null,async v=>{
-    const prod=await dbInsert('productions',{...v,status:'pianificata',produced_quantity:0,waste_quantity:0});
-    if(!HAS_SUPABASE){
-      const product=state.products.find(p=>p.id===v.product_id); const seq=state.lots.filter(l=>l.production_date===v.production_date).length+1;
-      const expiry=new Date(v.production_date+'T12:00:00'); expiry.setDate(expiry.getDate()+Number(product?.shelf_life_days||40));
-      await dbInsert('lots',{code:`L-${v.production_date.replaceAll('-','')}-${String(seq).padStart(3,'0')}`,product_id:v.product_id,production_id:prod.id,production_date:v.production_date,expiry_date:expiry.toISOString().slice(0,10),quantity_initial:v.planned_quantity,quantity_available:0,status:'da_produrre'});
-    } else await loadData();
-    toast('Produzione creata e lotto generato.');
+  ],p,async v=>{
+    for(const k of ['planned_quantity','produced_quantity','waste_quantity']){
+      if(!Number.isInteger(v[k])||v[k]<0) throw new Error('Le quantità devono essere intere e non negative.');
+    }
+    if(!v.production_date) throw new Error('Inserisci la data di produzione.');
+    if(p&&stats.allocated>0&&(v.status!=='completata'||v.produced_quantity<stats.allocated)){
+      const msg=v.status!=='completata'
+        ?`Questa produzione ha ${stats.allocated} basi allocate (${stats.deliveredQty} già consegnate/ritirate). Riportandola a “${v.status}” le allocazioni restano collegate ma la giacenza disponibile diventa 0. Continuare?`
+        :`Hai indicato ${v.produced_quantity} basi prodotte ma ne risultano allocate ${stats.allocated} (${stats.deliveredQty} già consegnate/ritirate). La giacenza disponibile sarà 0 e le allocazioni resteranno collegate. Continuare?`;
+      if(!confirm(msg)) throw new Error('Modifica annullata.');
+    }
+    await saveProduction(id,v);
+    toast(p?'Produzione e lotto aggiornati.':'Produzione creata e lotto generato.');
   });
 }
 async function saveIngredient(id,v){
@@ -1328,9 +1489,9 @@ function printDocument(title,body){
   w.document.write(`<!doctype html><html lang="it"><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font-family:Arial,sans-serif;color:#111;margin:32px}header{display:flex;gap:18px;align-items:center;border-bottom:3px solid #c9a24b;padding-bottom:14px}img{width:150px;height:90px;object-fit:contain;background:#000}table{width:100%;border-collapse:collapse;margin:18px 0}th,td{border:1px solid #bbb;padding:8px;text-align:left}.muted{color:#555}.big{font-size:22px;font-weight:800}@media print{button{display:none}}</style></head><body><header><img src="${location.origin}${location.pathname.replace(/[^/]*$/,'')}assets/logo-originale.jpg"><div><h1>Menja i Mut — Pizza Lab</h1><p>Base pizza precotta artigianale · Alghero</p></div></header>${body}<p class="muted">Documento generato dal Gestionale Menja i Mut il ${fmtDate(todayISO())}. Verificare dati fiscali/etichetta con consulente prima dell’uso ufficiale.</p><button onclick="print()">Stampa / salva PDF</button></body></html>`);
   w.document.close();
 }
-function printOrder(id){ const o=state.orders.find(x=>x.id===id); if(!o)return; const items=state.order_items.filter(i=>i.order_id===id); const lots=state.lot_allocations.filter(a=>a.order_id===id).map(a=>state.lots.find(l=>l.id===a.lot_id)?.code).filter(Boolean).join(', ');
+function printOrder(id){ const o=state.orders.find(x=>x.id===id); if(!o)return; const items=state.order_items.filter(i=>i.order_id===id); const lots=state.lot_allocations.filter(a=>a.order_id===id).map(a=>allocationLotCode(a)).join(', ');
  printDocument('Conferma ordine',`<h2>Conferma ordine</h2><p><strong>Cliente:</strong> ${esc(customerName(o.customer_id))}<br><strong>Data richiesta:</strong> ${fmtDate(o.requested_date)} ${esc(o.time_slot||'')}<br><strong>Modalità:</strong> ${esc(o.fulfillment)}<br><strong>Stato:</strong> ${esc(o.status)}<br><strong>Lotti:</strong> ${esc(lots||'da assegnare')}</p><table><tr><th>Prodotto</th><th>Quantità</th><th>Prezzo</th><th>Totale</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`).join('')}</table><p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <span class="big">Totale ${euro(o.total)}</span></p><p>${esc(o.notes||'')}</p>`); }
-function printDelivery(id){ const d=state.deliveries.find(x=>x.id===id); if(!d)return; const o=state.orders.find(x=>x.id===d.order_id); const items=o?state.order_items.filter(i=>i.order_id===o.id):[]; const lots=o?state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>{const l=state.lots.find(x=>x.id===a.lot_id);return `${l?.code||''} ×${a.quantity}`;}).join(', '):'';
+function printDelivery(id){ const d=state.deliveries.find(x=>x.id===id); if(!d)return; const o=state.orders.find(x=>x.id===d.order_id); const items=o?state.order_items.filter(i=>i.order_id===o.id):[]; const lots=o?state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', '):'';
  printDocument('DDT Menja i Mut',`<h2>Documento di trasporto</h2><p><strong>DDT:</strong> ${esc(d.ddt_number||'da numerare')}<br><strong>Data:</strong> ${fmtDate(d.scheduled_date)} ${esc(d.time_slot||'')}<br><strong>Destinatario:</strong> ${esc(customerName(d.customer_id))}<br><strong>Indirizzo:</strong> ${esc(d.address||'ritiro in sede')}<br><strong>Lotti:</strong> ${esc(lots||'—')}</p><table><tr><th>Prodotto</th><th>Quantità</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td></tr>`).join('')}</table><p>Firma mittente __________________ &nbsp;&nbsp; Firma destinatario __________________</p>`); }
 function printLotLabel(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const p=state.products.find(x=>x.id===l.product_id);
  printDocument('Etichetta lotto',`<div style="border:2px solid #111;padding:22px;max-width:560px"><h2>${esc(p?.name||'Base pizza precotta')}</h2><p class="big">Lotto ${esc(l.code)}</p><p>Formato: ${esc(p?.format||'Ø 30 cm')} · Peso netto da verificare: ${esc(p?.weight_g||'')} g<br>Produzione: ${fmtDate(l.production_date)}<br>Da consumarsi preferibilmente entro: <strong>${fmtDate(l.expiry_date)}</strong><br>Conservare in luogo fresco e asciutto, lontano da calore e luce diretta.<br>Allergeni: <strong>${esc(p?.allergens||'Glutine')}</strong><br>Assorbitore di ossigeno: non commestibile, rimuovere prima dell’uso.</p></div>`); }
