@@ -3,12 +3,13 @@ const CFG = window.MENJA_CONFIG || {};
 const CONFIGURED = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
 const HAS_SUPABASE = Boolean(CONFIGURED && window.supabase);
 const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
-const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers'];
-const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers']);
+const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings'];
+const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings']);
 let fidelityMigrationMissing = false;
 let menjaClubMigrationMissing = false;
 let pricingMigrationMissing = false;
 let suppliersMigrationMissing = false;
+let orderReminderMigrationMissing = false;
 let auditMigrationMissing = false;
 let dataTruncatedTables = [];
 let loadInFlight=false, loadQueued=false, dataLoadError='', authDraft={};
@@ -263,7 +264,7 @@ function demoSeed(){
     haccp_days:[],haccp_checks:[],chat_messages:[],notifications:[],
     fidelity_settings:[{id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato',...MENJA_CLUB_DEFAULTS}],
     fidelity_accounts:[{customer_id:privateCustomerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}],
-    fidelity_transactions:[],fidelity_point_lots:[],menja_club_memberships:[],menja_club_vouchers:[]
+    fidelity_transactions:[],fidelity_point_lots:[],menja_club_memberships:[],menja_club_vouchers:[],order_reminder_settings:[{id:1,enabled:true,reminder_time:'18:00',timezone:'Europe/Rome'}]
   };
 }
 function loadDemo(){
@@ -288,6 +289,7 @@ async function loadDataInner(){
   menjaClubMigrationMissing = false;
   pricingMigrationMissing = false;
   suppliersMigrationMissing = false;
+  orderReminderMigrationMissing = false;
   dataTruncatedTables = [];
   const orderBy={
     profiles:['created_at',false],customers:['name',true],products:['name',true],orders:['created_at',false],
@@ -309,7 +311,7 @@ async function loadDataInner(){
     const {data,error} = await query.limit(2001);
     if(error){
       console.warn(t,error.message);
-      if(OPTIONAL_TABLES.has(t)){ if(t==='suppliers') suppliersMigrationMissing=true; else if(t==='customer_product_prices') pricingMigrationMissing=true; else if(t.startsWith('menja_club_')) menjaClubMigrationMissing=true; else fidelityMigrationMissing=true; }
+      if(OPTIONAL_TABLES.has(t)){ if(t==='suppliers') suppliersMigrationMissing=true; else if(t==='customer_product_prices') pricingMigrationMissing=true; else if(t==='order_reminder_settings') orderReminderMigrationMissing=true; else if(t.startsWith('menja_club_')) menjaClubMigrationMissing=true; else fidelityMigrationMissing=true; }
       return [t,null,error];
     }
     if((data||[]).length>2000) dataTruncatedTables.push(t);
@@ -785,7 +787,7 @@ function viewDashboard(){
     ${clickableCard({icon:'notifications',title:'Avvisi',value:dashboardAlertItems().filter(i=>Number(i.value)>0).length+unreadNotifications(),sub:'scorte, approvazioni e notifiche',action:'openDashboardAlerts()',label:'Apri avvisi e cose da fare',cls:'kpi-card alert-kpi'})}
     ${clickableCard({icon:'chat',title:'Messaggi non letti',value:unreadChat(),sub:'apri le chat clienti',action:"go('chat')",label:'Apri chat clienti',cls:'kpi-card'})}
   </div>
-  ${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
+  ${tomorrowOrdersSection()}${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
   ${ordersTable(orders.slice(0,8))}</section>`;
 }
 function go(s){ section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); }
@@ -802,6 +804,35 @@ function openNotificationSection(sectionName){
     : ['dashboard','new-order','orders','deliveries','invoices','fidelity','chat'];
   closeModal(); go(allowed.includes(sectionName)?sectionName:'dashboard');
 }
+
+function orderReminderSettings(){ const r=(state.order_reminder_settings||[])[0]||{}; return {id:1,enabled:r.enabled!==false,reminder_time:String(r.reminder_time||'18:00').slice(0,5),timezone:r.timezone||'Europe/Rome'}; }
+function tomorrowISO(){ return addDaysISO(todayISO(),1); }
+function tomorrowOrders(){ const d=tomorrowISO(); return state.orders.filter(o=>o.requested_date===d&&!['annullato','consegnato','ritirato'].includes(o.status)).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at))); }
+function goTomorrowOrders(){ goOrdersFiltered('tutti',tomorrowISO()); }
+function orderReminderSettingsForm(){
+  const r=orderReminderSettings();
+  genericForm('Promemoria ordini di domani',[
+    {name:'enabled',label:'Avviso giorno prima',type:'select',options:[{value:'true',label:'Attivo'},{value:'false',label:'Disattivato'}]},
+    {name:'reminder_time',label:'Orario avviso (Europe/Rome)',type:'time',required:true}
+  ],{enabled:String(r.enabled),reminder_time:r.reminder_time},async v=>{
+    if(!/^\d{2}:\d{2}$/.test(v.reminder_time)) throw new Error('Scegli un orario valido.');
+    const row={id:1,enabled:v.enabled==='true',reminder_time:v.reminder_time,timezone:'Europe/Rome',updated_at:new Date().toISOString(),updated_by:profile.id};
+    if(HAS_SUPABASE){
+      const {error}=await sb.from('order_reminder_settings').upsert(row);
+      if(error) throw new Error(/order_reminder_settings|schema cache|does not exist/i.test(error.message||'')?'Esegui prima la migrazione Supabase 20261227_promemoria_ordini_domani.sql.':error.message);
+      await loadData();
+    } else { state.order_reminder_settings=[row]; saveDemo(); }
+    toast(row.enabled?`Promemoria attivo: avviso alle ${row.reminder_time} del giorno prima.`:'Promemoria ordini disattivato.');
+  });
+}
+function tomorrowOrdersSection(){
+  if(!isAdmin()) return '';
+  const rows=tomorrowOrders(), r=orderReminderSettings(), d=tomorrowISO();
+  const bases=rows.reduce((a,o)=>a+state.order_items.filter(i=>i.order_id===o.id).reduce((x,i)=>x+Number(i.quantity||0),0),0);
+  return `<section class="section tomorrow-orders"><div class="section-head"><div><span class="eyebrow">Promemoria automatico</span><h2>Avvisi domani</h2><p class="muted">${fmtDateLong(d)} · ${r.enabled?'avviso alle '+esc(r.reminder_time):'promemoria disattivato'} · solo amministratore</p></div><div class="row"><button onclick="orderReminderSettingsForm()">Impostazioni promemoria</button><button class="primary" onclick="goTomorrowOrders()">Apri ordini domani</button></div></div>
+  ${orderReminderMigrationMissing?'<div class="notice error">Per attivare notifica e push automatiche esegui la migrazione Supabase <code>20261227_promemoria_ordini_domani.sql</code>.</div>':''}
+  ${rows.length?`<div class="grid">${rows.map(o=>{const qty=state.order_items.filter(i=>i.order_id===o.id).reduce((a,i)=>a+Number(i.quantity||0),0);return clickableCard({icon:'deliveries',title:esc(customerName(o.customer_id)),value:qty+' basi',sub:(o.fulfillment==='consegna'?'Consegna':'Ritiro')+' domani · '+euro(o.total)+' · '+String(o.status).replaceAll('_',' '),action:"goTomorrowOrders()",label:'Apri ordine di domani di '+customerName(o.customer_id),cls:'alert-card'});}).join('')}</div><p class="muted">Totale domani: <strong>${rows.length} ordini · ${bases} basi</strong>.</p>`:'<div class="empty">Nessun ordine per domani.</div>'}</section>`;
+}
 function dashboardAlertItems(){
   const today=todayISO(), soon=addDaysISO(today,7);
   const pending=state.profiles.filter(p=>!p.approved).length;
@@ -816,6 +847,7 @@ function dashboardAlertItems(){
     {icon:'approvals',title:'Approvazioni',value:pending,sub:'clienti in attesa',action:"go('approvals')"},
     {icon:'orders',title:'Ordini nuovi',value:newOrders,sub:'da confermare',action:"goOrdersFiltered('nuovo')"},
     {icon:'deliveries',title:'Ordini oggi',value:todayOrders,sub:'da preparare o consegnare',action:'goTodayOrders()'},
+    {icon:'notifications',title:'Ordini domani',value:tomorrowOrders().length,sub:'promemoria giorno prima alle '+orderReminderSettings().reminder_time,action:'goTomorrowOrders()'},
     {icon:'chat',title:'Messaggi',value:unreadChat(),sub:'non letti',action:"go('chat')"},
     {icon:'haccp',title:'HACCP oggi',value:haccp?haccpPct+'%':'Da aprire',sub:haccp?(haccp.closed?'giornata chiusa':'checklist in corso'):'apri la checklist',action:"go('haccp')"},
     {icon:'lots',title:'Lotti in scadenza',value:expiring,sub:'entro 7 giorni o scaduti',action:"go('lots')"},
