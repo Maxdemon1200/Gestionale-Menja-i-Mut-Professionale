@@ -1,0 +1,5 @@
+# Configurazione locale Supabase CLI.
+# send-push verifica da sé segreto webhook / JWT utente, quindi il controllo
+# JWT automatico della piattaforma va disattivato per questa funzione.
+[functions.send-push]
+verify_jwt = false
