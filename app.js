@@ -3,10 +3,11 @@ const CFG = window.MENJA_CONFIG || {};
 const CONFIGURED = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
 const HAS_SUPABASE = Boolean(CONFIGURED && window.supabase);
 const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
-const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots'];
-const OPTIONAL_TABLES = new Set(['customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots']);
+const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots'];
+const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots']);
 let fidelityMigrationMissing = false;
 let pricingMigrationMissing = false;
+let suppliersMigrationMissing = false;
 let auditMigrationMissing = false;
 let dataTruncatedTables = [];
 let loadInFlight=false, loadQueued=false, dataLoadError='', authDraft={};
@@ -20,7 +21,7 @@ const WAREHOUSE_MOVEMENTS_HASH = 'c18bc338f9f5f90e6311172d51515b7195767d1330bc11
 let warehouseMovementsUnlocked = sessionStorage.getItem('menja-warehouse-movements-unlocked') === '1';
 let warehouseMovementsError = '';
 let state = Object.fromEntries(TABLES.map(t => [t, []]));
-let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:''};
+let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:'',suppliers:''};
 const app = document.getElementById('app');
 const $ = (s, r=document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -164,7 +165,7 @@ function demoSeed(){
     customers:[{id:customerId,name:'Hotel Demo',type:'azienda',contact_name:'Referente Demo',phone:'',email:'cliente@demo.local',delivery_address:'Alghero',active:true},{id:privateCustomerId,name:'Privato Demo',type:'privato',contact_name:'Privato Demo',phone:'',email:'privato@demo.local',delivery_address:'Alghero',active:true}],
     products:[{id:productId,sku:'BASE-30-CLASSICA',name:'Base pizza precotta classica',format:'Ø 30 cm',weight_g:280,price_business:3,price_private:3.5,vat_rate:10,shelf_life_days:40,allergens:'Glutine',active:true}],
     customer_product_prices:[{id:'demo-price-hotel',customer_id:customerId,product_id:productId,custom_unit_price:2.7,discount_percent:10,note:'Prezzo demo riservato'}],
-    orders:[],order_items:[],productions:[],lots:[],lot_allocations:[],ingredients:[],ingredient_lots:[],production_ingredient_usages:[],stock_movements:[],deliveries:[],invoices:[],payments:[],
+    orders:[],order_items:[],productions:[],lots:[],lot_allocations:[],ingredients:[],suppliers:[{id:'demo-supplier',name:'Ditta Calaresu (demo)',contact_name:'Referente demo',phone:'',whatsapp:'',email:'',city:'Alghero',active:true}],ingredient_lots:[],production_ingredient_usages:[],stock_movements:[],deliveries:[],invoices:[],payments:[],
     haccp_items:['Impastatrice','Impallinatrice','Banco di lavoro','Ferma-lievita / frigo','Forno','Sigillatrice','Lavapentole','Area confezionamento','Pavimenti','Servizi igienici'].map((equipment,i)=>({id:'haccp-'+i,equipment,check_type:equipment.includes('frigo')?'temperatura':'pulizia',frequency:'giornaliera',expected_value:equipment.includes('frigo')?'0–4 °C':'Pulito',active:true,sort_order:i})),
     haccp_days:[],haccp_checks:[],chat_messages:[],notifications:[],
     fidelity_settings:[{id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato'}],
@@ -192,11 +193,12 @@ async function loadDataInner(){
   if(!HAS_SUPABASE){ saveDemo(); return; }
   fidelityMigrationMissing = false;
   pricingMigrationMissing = false;
+  suppliersMigrationMissing = false;
   dataTruncatedTables = [];
   const orderBy={
     profiles:['created_at',false],customers:['name',true],products:['name',true],orders:['created_at',false],
     order_items:['id',false],productions:['production_date',false],lots:['expiry_date',true],
-    lot_allocations:['created_at',false],ingredients:['name',true],ingredient_lots:['expiry_date',true],
+    lot_allocations:['created_at',false],ingredients:['name',true],suppliers:['name',true],ingredient_lots:['expiry_date',true],
     production_ingredient_usages:['created_at',false],stock_movements:['movement_date',false],
     deliveries:['scheduled_date',false],invoices:['issue_date',false],payments:['paid_at',false],
     haccp_items:['sort_order',true],haccp_days:['day',false],haccp_checks:['checked_at',false],
@@ -212,7 +214,7 @@ async function loadDataInner(){
     const {data,error} = await query.limit(2001);
     if(error){
       console.warn(t,error.message);
-      if(OPTIONAL_TABLES.has(t)){ if(t==='customer_product_prices') pricingMigrationMissing=true; else fidelityMigrationMissing=true; }
+      if(OPTIONAL_TABLES.has(t)){ if(t==='suppliers') suppliersMigrationMissing=true; else if(t==='customer_product_prices') pricingMigrationMissing=true; else fidelityMigrationMissing=true; }
       return [t,null,error];
     }
     if((data||[]).length>2000) dataTruncatedTables.push(t);
@@ -359,7 +361,7 @@ async function logout(){
   if(realtimeChannel){ try{ await sb.removeChannel(realtimeChannel); }catch(_){} realtimeChannel=null; }
   localStorage.removeItem('menja-demo-profile');
   user=null; profile=null; section='dashboard'; selectedCustomerChat=null;
-  filters={orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:''};
+  filters={orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:'',suppliers:''};
   state=Object.fromEntries(TABLES.map(t=>[t,[]])); lastDataFingerprint='';
   renderAuth(); toast('Sei uscito. Ora puoi accedere con un altro account.');
 }
@@ -468,7 +470,7 @@ async function testPushNotification(){
 function navItems(){
   if(isAdmin()) return [
     ['dashboard','Dashboard'],['approvals','Approvazioni'],['customers','Clienti'],['products','Prodotti e listini'],
-    ['orders','Ordini'],['production','Produzione'],['lots','Lotti'],['ingredients','Ingredienti'],
+    ['orders','Ordini'],['production','Produzione'],['lots','Lotti'],['ingredients','Ingredienti'],['suppliers','Fornitori'],
     ['warehouse','Magazzino'],['deliveries','Consegne / ritiri'],['invoices','Fatture e pagamenti'],
     ['haccp','HACCP'],['fidelity','Fidelity privati'],['chat','Messaggi'],['stats','Statistiche'],['backup','Backup']
   ];
@@ -562,7 +564,7 @@ function setupRealtime(){
     .subscribe();
 }
 function renderSection(){
-  const fn={dashboard:viewDashboard,approvals:viewApprovals,customers:viewCustomers,products:viewProducts,orders:viewOrders,'new-order':viewNewOrder,production:viewProduction,lots:viewLots,ingredients:viewIngredients,warehouse:viewWarehouse,deliveries:viewDeliveries,invoices:viewInvoices,haccp:viewHaccp,fidelity:viewFidelity,chat:viewChat,stats:viewStats,backup:viewBackup}[section];
+  const fn={dashboard:viewDashboard,approvals:viewApprovals,customers:viewCustomers,products:viewProducts,orders:viewOrders,'new-order':viewNewOrder,production:viewProduction,lots:viewLots,ingredients:viewIngredients,suppliers:viewSuppliers,warehouse:viewWarehouse,deliveries:viewDeliveries,invoices:viewInvoices,haccp:viewHaccp,fidelity:viewFidelity,chat:viewChat,stats:viewStats,backup:viewBackup}[section];
   return fn ? fn() : '<div class="card">Sezione non disponibile.</div>';
 }
 function bindSection(){
@@ -591,6 +593,7 @@ function navIcon(id){
     products:'<path d="M12 3.5 20 7.6v8.8l-8 4.1-8-4.1V7.6z"/><path d="m4.3 7.8 7.7 3.9 7.7-3.9M12 11.7v8.5"/><path class="icon-fill" d="M9.2 5.9 12 4.5l2.8 1.4-2.8 1.45z"/>',
     lots:'<path d="M5 4.5h11.5L20 8v11.5H5z"/><path d="M16.5 4.5V8H20"/><circle cx="9" cy="11" r="1.35"/><path d="M9 12.4 14.8 18M13.5 11.5h3M13.5 14.5h3"/>',
     ingredients:'<path d="M12 3.2c2.9 3.8 5.8 6.25 5.8 9.7a5.8 5.8 0 1 1-11.6 0C6.2 9.45 9.1 7 12 3.2z"/><path class="icon-soft" d="M9.2 14.2a2.9 2.9 0 0 0 2.15 3.15"/>',
+    suppliers:'<path d="M4 20.5v-13h11v13"/><path d="M15 11h2.6l2.9 3.1v6.4H15"/><path d="M7 11h5M7 14.5h5"/><circle class="icon-fill" cx="7.2" cy="19" r="1.7"/><circle class="icon-fill" cx="17.4" cy="19" r="1.7"/><path d="M8.9 19h6.8"/>',
     warehouse:'<path d="M3.5 20.5v-11L12 4l8.5 5.5v11"/><path d="M7 20.5v-8h10v8M7 16.5h10M7 12.5h10"/><path class="icon-fill" d="M10.2 20.5v-2.7h3.6v2.7z"/>',
     haccp:'<path d="M9 4.2h6l.8 2.1h3v13.9H5.2V6.3h3z"/><rect x="9" y="3.2" width="6" height="3.4" rx="1.4"/><path class="icon-fill" d="m8.6 14.1 2.15 2.15 4.65-4.9 1.3 1.25-5.95 6.25-3.45-3.45z"/>',
     stats:'<path d="M4 20.2h16.5"/><rect class="icon-soft" x="5.2" y="12" width="3.2" height="6.8" rx="1"/><rect x="10.4" y="7.2" width="3.2" height="11.6" rx="1"/><rect class="icon-fill" x="15.6" y="4.2" width="3.2" height="14.6" rx="1"/>',
@@ -605,7 +608,7 @@ function navIcon(id){
     deliveries:['#7dd3fc','#0369a1'], invoices:['#a7f3d0','#047857'], fidelity:['#fda4af','#be123c'],
     chat:['#6ee7b7','#047857'], production:['#fdba74','#c2410c'], more:['#e7e5e4','#57534e'],
     approvals:['#86efac','#15803d'], customers:['#93c5fd','#1d4ed8'], products:['#fcd34d','#92400e'],
-    lots:['#c4b5fd','#6d28d9'], ingredients:['#fde68a','#b45309'], warehouse:['#fbbf24','#78350f'],
+    lots:['#c4b5fd','#6d28d9'], ingredients:['#fde68a','#b45309'], suppliers:['#7dd3fc','#075985'], warehouse:['#fbbf24','#78350f'],
     haccp:['#5eead4','#0f766e'], stats:['#a5b4fc','#4338ca'], backup:['#d6d3d1','#44403c'],
     notifications:['#fca5a5','#b91c1c'], settings:['#e7e5e4','#57534e'], logout:['#fca5a5','#991b1b'], lock:['#f7df9f','#92400e']
   };
@@ -694,7 +697,7 @@ function clickableCard({icon='',title,value,sub='',action,label='',cls=''}){
 }
 function openNotificationSection(sectionName){
   const allowed=isAdmin()
-    ? ['dashboard','approvals','customers','products','orders','new-order','production','lots','ingredients','warehouse','deliveries','invoices','haccp','fidelity','chat','stats','backup']
+    ? ['dashboard','approvals','customers','products','orders','new-order','production','lots','ingredients','suppliers','warehouse','deliveries','invoices','haccp','fidelity','chat','stats','backup']
     : ['dashboard','new-order','orders','deliveries','invoices','fidelity','chat'];
   closeModal(); go(allowed.includes(sectionName)?sectionName:'dashboard');
 }
@@ -1163,12 +1166,12 @@ function viewIngredients(){
   const q=filters.ingredients.trim().toLowerCase();
   const all=state.ingredients.map(ingredientCardData)
     .sort((a,b)=>a.status.rank-b.status.rank||String(a.nearest?.expiry_date||'9999').localeCompare(String(b.nearest?.expiry_date||'9999'))||a.i.name.localeCompare(b.i.name,'it'));
-  const rows=all.filter(({i,lots})=>!q||[i.name,i.supplier,...lots.map(l=>l.supplier_lot_code)].join(' ').toLowerCase().includes(q));
+  const rows=all.filter(({i,lots})=>!q||[i.name,ingredientSupplierName(i),i.supplier,...lots.map(l=>l.supplier_lot_code)].join(' ').toLowerCase().includes(q));
   const attention=all.filter(x=>x.status.rank<3).length;
   const cards=rows.map(({i,lots,qty,nearest,status})=>`
     <article class="ingredient-card">
       <div class="ingredient-card-head">
-        <div><h3>${esc(i.name)}</h3>${i.supplier?`<p>${esc(i.supplier)}</p>`:''}</div>
+        <div><h3>${esc(i.name)}</h3>${ingredientSupplierName(i)?`<p>${esc(ingredientSupplierName(i))}</p>`:''}</div>
         <span class="pill ${status.cls}">${status.label}</span>
       </div>
       <div class="ingredient-metrics">
@@ -1194,7 +1197,7 @@ function viewIngredients(){
   return `<section class="ingredients-page">
     <div class="ingredients-hero">
       <div><h2>Ingredienti</h2><p>${all.length?`${all.length} ingredienti${attention?` · ${attention} da controllare`:''}`:'Registra quello che arriva in laboratorio.'}</p></div>
-      <button class="primary ingredients-add" onclick="arrivedIngredientForm()">+ Ingrediente arrivato</button>
+      <div class="ingredients-head-actions"><button onclick="go('suppliers')">Fornitori</button><button class="primary ingredients-add" onclick="arrivedIngredientForm()">+ Ingrediente arrivato</button></div>
     </div>
     <div class="ingredients-search"><input type="search" aria-label="Cerca ingrediente" placeholder="Cerca ingrediente, fornitore o lotto…" value="${esc(filters.ingredients)}" oninput="filters.ingredients=this.value;render();restoreFocus(this)"></div>
     ${cards?`<div class="ingredient-grid">${cards}</div>`:q?`<div class="card ingredient-empty"><h3>Nessun risultato</h3><p class="muted">Prova con un altro nome.</p><button onclick="filters.ingredients='';render()">Mostra tutti</button></div>`:`<div class="card ingredient-empty"><h3>Nessun ingrediente</h3><p class="muted">Quando arriva una consegna, registrala in pochi secondi.</p><button class="primary" onclick="arrivedIngredientForm()">+ Ingrediente arrivato</button></div>`}
@@ -1642,7 +1645,7 @@ function viewBackup(){
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
   <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity è visibile solo ai clienti privati e solo per i propri punti; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
 }
-function exportBackup(){ download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261227-push1',truncated_tables:dataTruncatedTables,state},null,2)); }
+function exportBackup(){ download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261227-fornitori1',truncated_tables:dataTruncatedTables,state},null,2)); }
 async function installApp(){
   if(deferredInstallPrompt){ deferredInstallPrompt.prompt(); await deferredInstallPrompt.userChoice.catch(()=>null); deferredInstallPrompt=null; return; }
   toast('Per installarla: menu del browser → Aggiungi a schermata Home / Installa app.');
@@ -1793,24 +1796,341 @@ function productionForm(id=null){
 }
 async function saveIngredient(id,v){
   const current=id?state.ingredients.find(x=>x.id===id):null;
+  const supplierId=v.supplier_id===undefined?(current?.supplier_id||null):v.supplier_id;
+  const linkedSupplier=supplierById(supplierId);
+  const row={...v,supplier_id:supplierId,supplier:linkedSupplier?.name||v.supplier||null};
   if(id&&HAS_SUPABASE){
-    try{ await rpcOrFallback('update_ingredient_admin',{p_id:id,p_name:v.name,p_supplier:v.supplier||null,p_unit:v.unit,p_unit_cost:v.unit_cost??0,p_min_stock:v.min_stock??0,p_notes:v.notes||null},async()=>{await dbUpdate('ingredients',id,v);}); await loadData(); return; }
-    catch(e){ if(!/notes|column/i.test(e.message||'')) throw e; const {notes,...rest}=v; await dbUpdate('ingredients',id,rest); toast('Ingrediente salvato. Esegui la migrazione ingredienti per salvare anche le note.'); return; }
+    try{
+      await rpcOrFallback('update_ingredient_admin',{p_id:id,p_name:row.name,p_supplier:row.supplier||null,p_unit:row.unit,p_unit_cost:row.unit_cost??0,p_min_stock:row.min_stock??0,p_notes:row.notes||null},async()=>{
+        const {supplier_id,...fallbackRow}=row;
+        await dbUpdate('ingredients',id,fallbackRow);
+      });
+      try{ await dbUpdate('ingredients',id,{supplier_id:supplierId,supplier:row.supplier}); }
+      catch(e){
+        if(!/supplier_id|column|schema cache/i.test(e.message||'')) throw e;
+        suppliersMigrationMissing=true;
+        toast('Ingrediente salvato. Esegui la migrazione fornitori per salvare il collegamento.');
+      }
+      await loadData(); return;
+    }catch(e){
+      if(!/notes|column/i.test(e.message||'')) throw e;
+      const {notes,...rest}=row;
+      try{ await dbUpdate('ingredients',id,rest); }
+      catch(e2){
+        if(!/supplier_id|column|schema cache/i.test(e2.message||'')) throw e2;
+        const {supplier_id,...withoutSupplierId}=rest;
+        await dbUpdate('ingredients',id,withoutSupplierId);
+        suppliersMigrationMissing=true;
+      }
+      toast('Ingrediente salvato. Esegui le migrazioni ingredienti/fornitori per salvare tutti i collegamenti.'); return;
+    }
   }
-  if(id) await dbUpdate('ingredients',id,v);
+  if(id) await dbUpdate('ingredients',id,row);
   else {
-    try{ await dbInsert('ingredients',{...v,active:true}); }
-    catch(e){ if(!/notes|column/i.test(e.message||'')) throw e; const {notes,...rest}=v; await dbInsert('ingredients',{...rest,active:true}); toast('Ingrediente salvato. Esegui la migrazione ingredienti per salvare anche le note.'); }
+    try{ await dbInsert('ingredients',{...row,active:true}); }
+    catch(e){
+      if(!/notes|supplier_id|column|schema cache/i.test(e.message||'')) throw e;
+      const {notes,supplier_id,...rest}=row;
+      await dbInsert('ingredients',{...rest,active:true});
+      if(/supplier_id/i.test(e.message||'')) suppliersMigrationMissing=true;
+      toast('Ingrediente salvato. Esegui le migrazioni ingredienti/fornitori per salvare tutti i collegamenti.');
+    }
   }
 }
-function supplierNames(){ return [...new Set(state.ingredients.map(i=>String(i.supplier||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'it')); }
-function supplierFieldHtml(value='',id='supplierNames'){ return `<label>Fornitore<input name="supplier" list="${id}" value="${esc(value||'')}" placeholder="Scegli un fornitore o scrivine uno nuovo" autocomplete="off"><datalist id="${id}">${supplierNames().map(n=>`<option value="${esc(n)}"></option>`).join('')}</datalist><small class="field-hint">Puoi scegliere tra i fornitori già usati oppure scriverne uno nuovo.</small></label>`; }
+function normalizeSupplierName(value){ return String(value||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('it'); }
+function supplierById(id){ return (state.suppliers||[]).find(s=>s.id===id)||null; }
+function supplierByName(name){ const n=normalizeSupplierName(name); return n?(state.suppliers||[]).find(s=>normalizeSupplierName(s.name)===n)||null:null; }
+function ingredientSupplier(ingredient){ return supplierById(ingredient?.supplier_id)||supplierByName(ingredient?.supplier); }
+function ingredientSupplierName(ingredient){ return ingredientSupplier(ingredient)?.name||String(ingredient?.supplier||'').trim()||''; }
+function sortedSuppliers(){ return [...(state.suppliers||[])].sort((a,b)=>(a.active===false)-(b.active===false)||String(a.name||'').localeCompare(String(b.name||''),'it',{sensitivity:'base'})); }
+function supplierIngredients(supplier){
+  if(!supplier) return [];
+  return state.ingredients.filter(i=>i.supplier_id===supplier.id||(!i.supplier_id&&normalizeSupplierName(i.supplier)===normalizeSupplierName(supplier.name)));
+}
+function supplierStats(supplier){
+  const ingredients=supplierIngredients(supplier);
+  const ingredientIds=new Set(ingredients.map(i=>i.id));
+  const lots=state.ingredient_lots.filter(l=>ingredientIds.has(l.ingredient_id))
+    .sort((a,b)=>String(b.received_date||b.created_at||'').localeCompare(String(a.received_date||a.created_at||'')));
+  const spend=lots.reduce((sum,l)=>{
+    const ingredient=ingredients.find(i=>i.id===l.ingredient_id);
+    const unitCost=l.unit_cost??ingredient?.unit_cost;
+    return unitCost==null?sum:sum+Number(l.quantity_initial||0)*Number(unitCost||0);
+  },0);
+  const quantities={};
+  lots.forEach(l=>{
+    const ingredient=ingredients.find(i=>i.id===l.ingredient_id);
+    const unit=ingredient?.unit||'unità';
+    quantities[unit]=(quantities[unit]||0)+Number(l.quantity_initial||0);
+  });
+  return {ingredients,lots,spend,quantities,lastLot:lots[0]||null};
+}
+function supplierAddress(supplier){
+  return [supplier?.address,[supplier?.postal_code,supplier?.city,supplier?.province?`(${supplier.province})`:''].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+}
+function phoneDigits(value){
+  let digits=String(value||'').replace(/\D/g,'');
+  if(digits.startsWith('00')) digits=digits.slice(2);
+  if(digits.length===10&&digits.startsWith('3')) digits='39'+digits;
+  return digits;
+}
+function supplierWebsiteUrl(value){
+  const raw=String(value||'').trim();
+  if(!raw) return '';
+  if(/^https?:\/\//i.test(raw)) return raw;
+  return 'https://'+raw.replace(/^\/+/,'');
+}
+function maskedIban(value){
+  const iban=String(value||'').replace(/\s+/g,'').toUpperCase();
+  if(!iban) return '';
+  return iban.length<=8?'••••':`${iban.slice(0,4)} •••• •••• •••• ${iban.slice(-4)}`;
+}
+function revealSupplierIban(id,button){
+  const supplier=supplierById(id); if(!supplier?.iban) return;
+  const showing=button.dataset.showing==='1';
+  button.previousElementSibling.textContent=showing?maskedIban(supplier.iban):String(supplier.iban).replace(/(.{4})/g,'$1 ').trim();
+  button.textContent=showing?'Mostra':'Nascondi';
+  button.dataset.showing=showing?'0':'1';
+}
+function supplierContactActions(supplier,compact=false){
+  if(!supplier) return '';
+  const phone=String(supplier.phone||'').trim();
+  const whatsapp=phoneDigits(supplier.whatsapp||supplier.phone);
+  const email=String(supplier.email||'').trim();
+  const address=supplierAddress(supplier);
+  const actions=[];
+  if(phone) actions.push(`<a href="tel:${esc(phone.replace(/[^+\d]/g,''))}">Chiama</a>`);
+  if(whatsapp) actions.push(`<a href="https://wa.me/${esc(whatsapp)}" target="_blank" rel="noopener noreferrer">WhatsApp</a>`);
+  if(email) actions.push(`<a href="mailto:${esc(email)}">Email</a>`);
+  if(address) actions.push(`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}" target="_blank" rel="noopener noreferrer">Mappa</a>`);
+  return actions.length?`<div class="supplier-contact-actions${compact?' compact':''}">${actions.join('')}</div>`:'';
+}
+function viewSuppliers(){
+  if(!isAdmin()) return '<div class="card">Sezione riservata all’amministratore.</div>';
+  const q=String(filters.suppliers||'').trim().toLocaleLowerCase('it');
+  const all=sortedSuppliers();
+  const rows=all.filter(s=>!q||[s.name,s.contact_name,s.phone,s.whatsapp,s.email,s.city,s.province,s.vat_number,s.fiscal_code,...supplierIngredients(s).map(i=>i.name)].join(' ').toLocaleLowerCase('it').includes(q));
+  const cards=rows.map(s=>{
+    const stats=supplierStats(s);
+    const place=[s.city,s.province].filter(Boolean).join(' · ');
+    return `<article class="supplier-card">
+      <div class="supplier-card-head"><div><h3>${esc(s.name)}</h3>${s.contact_name?`<p>${esc(s.contact_name)}</p>`:''}${place?`<p>${esc(place)}</p>`:''}</div><span class="pill ${s.active===false?'red':'green'}">${s.active===false?'Non attivo':'Attivo'}</span></div>
+      <div class="supplier-metrics">
+        <div><span>Ingredienti</span><strong>${stats.ingredients.length}</strong></div>
+        <div><span>Lotti ricevuti</span><strong>${stats.lots.length}</strong></div>
+        <div><span>Spesa registrata</span><strong>${stats.lots.length?euro(stats.spend):'—'}</strong></div>
+      </div>
+      ${stats.ingredients.length?`<p class="supplier-ingredient-names">${esc(stats.ingredients.map(i=>i.name).join(' · '))}</p>`:''}
+      ${supplierContactActions(s,true)}
+      <div class="supplier-actions">
+        <button class="primary" onclick="supplierDetail('${s.id}')">Scheda</button>
+        <button onclick="supplierForm('${s.id}')">Modifica</button>
+        <button class="danger" onclick="deleteSupplier('${s.id}')">Elimina</button>
+      </div>
+    </article>`;
+  }).join('');
+  return `<section class="suppliers-page">
+    <div class="ingredients-hero"><div><h2>Fornitori</h2><p>${all.length?`${all.length} fornitori · contatti, dati fiscali e ingredienti collegati`:'Registra chi ti fornisce ingredienti e materiali.'}</p></div>
+    <button class="primary ingredients-add" onclick="supplierForm()">+ Nuovo fornitore</button></div>
+    ${suppliersMigrationMissing?'<div class="notice error">Per salvare i fornitori esegui una volta la migrazione Supabase <strong>20261227_fornitori.sql</strong>. I nomi già presenti negli ingredienti non vengono persi.</div>':''}
+    <div class="ingredients-search"><input type="search" aria-label="Cerca fornitore" placeholder="Cerca fornitore, referente, città, P. IVA o ingrediente…" value="${esc(filters.suppliers||'')}" oninput="filters.suppliers=this.value;render();restoreFocus(this)"></div>
+    ${cards?`<div class="supplier-grid">${cards}</div>`:q?'<div class="card ingredient-empty"><h3>Nessun risultato</h3><p class="muted">Prova con un altro nome.</p><button onclick="filters.suppliers=\'\';render()">Mostra tutti</button></div>':'<div class="card ingredient-empty"><h3>Nessun fornitore</h3><p class="muted">Aggiungi il primo fornitore oppure crealo mentre registri un ingrediente arrivato.</p><button class="primary" onclick="supplierForm()">+ Nuovo fornitore</button></div>'}
+  </section>`;
+}
+function supplierDetail(id){
+  if(!isAdmin()) return toast('Solo amministratore.');
+  const s=supplierById(id); if(!s) return toast('Fornitore non trovato.');
+  const stats=supplierStats(s);
+  const address=supplierAddress(s);
+  const quantityText=Object.entries(stats.quantities).map(([unit,qty])=>`${fmtQty(qty)} ${unit}`).join(' · ');
+  const detailRows=[
+    ['Referente',s.contact_name],['Telefono',s.phone],['WhatsApp',s.whatsapp],['Email',s.email],
+    ['Sito web',s.website],['Indirizzo',address],['P. IVA',s.vat_number],['Codice fiscale',s.fiscal_code],
+    ['Codice SDI',s.sdi_code],['PEC',s.pec],['Tempi di consegna',s.delivery_times],
+    ['Ordine minimo',s.minimum_order==null?'':euro(s.minimum_order)],['Note pagamento',s.payment_notes],['Note',s.notes]
+  ].filter(([,value])=>String(value||'').trim());
+  openModal('Fornitore · '+s.name,`<div class="supplier-detail">
+    <div class="supplier-detail-head"><div><span class="pill ${s.active===false?'red':'green'}">${s.active===false?'Non attivo':'Attivo'}</span><h3>${esc(s.name)}</h3>${s.contact_name?`<p>${esc(s.contact_name)}</p>`:''}</div>
+    <div class="supplier-actions"><button class="primary" onclick="supplierForm('${s.id}')">Modifica</button><button class="danger" onclick="deleteSupplier('${s.id}')">Elimina</button></div></div>
+    ${supplierContactActions(s)}
+    <div class="supplier-metrics supplier-detail-metrics">
+      <div><span>Ingredienti collegati</span><strong>${stats.ingredients.length}</strong></div>
+      <div><span>Lotti ricevuti</span><strong>${stats.lots.length}</strong></div>
+      <div><span>Spesa registrata</span><strong>${stats.lots.length?euro(stats.spend):'—'}</strong></div>
+      <div><span>Quantità ricevute</span><strong>${esc(quantityText||'—')}</strong></div>
+    </div>
+    <h3>Dati fornitore</h3>
+    ${detailRows.length?`<dl class="supplier-data">${detailRows.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${label==='Sito web'?`<a href="${esc(supplierWebsiteUrl(value))}" target="_blank" rel="noopener noreferrer">${esc(value)}</a>`:esc(value)}</dd></div>`).join('')}
+      ${s.iban?`<div><dt>IBAN</dt><dd><span class="supplier-iban">${esc(maskedIban(s.iban))}</span> <button type="button" class="small" data-showing="0" onclick="revealSupplierIban('${s.id}',this)">Mostra</button></dd></div>`:''}
+    </dl>`:'<p class="muted">Nessun dato aggiuntivo inserito.</p>'}
+    <h3>Ingredienti collegati</h3>
+    ${stats.ingredients.length?`<div class="supplier-linked-list">${stats.ingredients.map(i=>{const lots=state.ingredient_lots.filter(l=>l.ingredient_id===i.id);const qty=lots.reduce((a,l)=>a+Number(l.quantity_available||0),0);return `<div><strong>${esc(i.name)}</strong><span>${fmtQty(qty)} ${esc(i.unit)} disponibili · ${lots.length} lotti</span></div>`;}).join('')}</div>`:'<p class="muted">Nessun ingrediente collegato.</p>'}
+    <h3>Lotti recenti</h3>
+    ${stats.lots.length?`<div class="supplier-linked-list">${stats.lots.slice(0,10).map(l=>{const i=state.ingredients.find(x=>x.id===l.ingredient_id);return `<div><strong>${esc(i?.name||'Ingrediente')} · lotto ${esc(l.supplier_lot_code)}</strong><span>Arrivato ${fmtDate(l.received_date)} · ${fmtQty(l.quantity_initial)} ${esc(i?.unit||'')} · scade ${fmtDate(l.expiry_date)}${l.unit_cost!=null?' · '+euro(l.unit_cost)+'/'+esc(i?.unit||'unità'):''}</span></div>`;}).join('')}</div>`:'<p class="muted">Nessun lotto ricevuto registrato.</p>'}
+  </div>`);
+}
+function supplierForm(id=null){
+  if(!isAdmin()) return toast('Solo amministratore.');
+  const s=id?supplierById(id):null;
+  const field=(name,label,value='',attrs='')=>`<label>${label}<input name="${name}" value="${esc(value||'')}" ${attrs}></label>`;
+  openModal(s?'Modifica fornitore':'Nuovo fornitore',`<form id="supplierForm" class="simple-form supplier-form">
+    <div class="form-grid">
+      <label class="full">Nome / ragione sociale<input name="name" required value="${esc(s?.name||'')}" placeholder="Es. Ditta Calaresu" autocomplete="organization"></label>
+      ${field('contact_name','Referente',s?.contact_name,'autocomplete="name"')}
+      ${field('phone','Telefono',s?.phone,'type="tel" autocomplete="tel"')}
+      ${field('whatsapp','WhatsApp',s?.whatsapp,'type="tel" placeholder="Se diverso dal telefono"')}
+      ${field('email','Email',s?.email,'type="email" autocomplete="email"')}
+      <label class="full">Sito web<input name="website" value="${esc(s?.website||'')}" placeholder="www.esempio.it" autocomplete="url"></label>
+      <label class="full">Indirizzo<input name="address" value="${esc(s?.address||'')}" autocomplete="street-address"></label>
+      ${field('city','Città',s?.city,'autocomplete="address-level2"')}
+      ${field('postal_code','CAP',s?.postal_code,'inputmode="numeric" autocomplete="postal-code"')}
+      ${field('province','Provincia',s?.province,'maxlength="2" placeholder="SS"')}
+      ${field('vat_number','P. IVA',s?.vat_number,'inputmode="numeric"')}
+      ${field('fiscal_code','Codice fiscale',s?.fiscal_code)}
+      ${field('sdi_code','Codice SDI',s?.sdi_code,'maxlength="7"')}
+      ${field('pec','PEC',s?.pec,'type="email"')}
+      <label class="full">IBAN<input name="iban" value="${esc(s?.iban||'')}" autocomplete="off" placeholder="IT00 X000 0000 0000 0000 0000 000"><small class="field-hint">Visibile solo a te e mostrato mascherato nella scheda.</small></label>
+      ${field('delivery_times','Tempi di consegna',s?.delivery_times,'placeholder="Es. 2–3 giorni"')}
+      <label>Ordine minimo €<input name="minimum_order" type="number" min="0" step="0.01" value="${esc(s?.minimum_order??'')}"></label>
+      <label>Stato<select name="active"><option value="true" ${s?.active!==false?'selected':''}>Attivo</option><option value="false" ${s?.active===false?'selected':''}>Non attivo</option></select></label>
+      <label class="full">Note pagamento<textarea name="payment_notes" rows="2" placeholder="Es. bonifico 30 giorni">${esc(s?.payment_notes||'')}</textarea></label>
+      <label class="full">Note<textarea name="notes" rows="3">${esc(s?.notes||'')}</textarea></label>
+    </div>
+    <div class="form-actions"><button class="primary">Salva fornitore</button><button type="button" onclick="closeModal()">Annulla</button></div>
+  </form>`);
+  $('#supplierForm').onsubmit=async e=>{
+    e.preventDefault();
+    const submit=e.target.querySelector('button.primary');
+    if(submit?.disabled) return;
+    submit.disabled=true;
+    try{
+      const f=Object.fromEntries(new FormData(e.target));
+      const clean=name=>String(f[name]||'').trim()||null;
+      const v={
+        name:String(f.name||'').trim(),contact_name:clean('contact_name'),phone:clean('phone'),whatsapp:clean('whatsapp'),
+        email:clean('email'),website:clean('website'),address:clean('address'),city:clean('city'),postal_code:clean('postal_code'),
+        province:clean('province')?.toUpperCase()||null,vat_number:clean('vat_number')?.replace(/\s+/g,'')||null,
+        fiscal_code:clean('fiscal_code')?.replace(/\s+/g,'').toUpperCase()||null,sdi_code:clean('sdi_code')?.toUpperCase()||null,
+        pec:clean('pec'),iban:clean('iban')?.replace(/\s+/g,'').toUpperCase()||null,payment_notes:clean('payment_notes'),
+        delivery_times:clean('delivery_times'),minimum_order:f.minimum_order===''?null:Number(f.minimum_order),
+        notes:clean('notes'),active:f.active!=='false'
+      };
+      if(!v.name) throw new Error('Inserisci il nome del fornitore.');
+      if(v.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) throw new Error('Email fornitore non valida.');
+      if(v.pec&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.pec)) throw new Error('PEC fornitore non valida.');
+      if(v.postal_code&&!/^\d{5}$/.test(v.postal_code)) throw new Error('Il CAP deve avere 5 cifre.');
+      if(v.minimum_order!=null&&(!(v.minimum_order>=0))) throw new Error('Ordine minimo non valido.');
+      const duplicate=sortedSuppliers().find(x=>x.id!==id&&normalizeSupplierName(x.name)===normalizeSupplierName(v.name));
+      if(duplicate) throw new Error('Esiste già un fornitore con questo nome.');
+      if(HAS_SUPABASE&&suppliersMigrationMissing) throw new Error('Esegui prima la migrazione Supabase 20261227_fornitori.sql.');
+      if(id){
+        await dbUpdate('suppliers',id,v);
+        for(const ingredient of state.ingredients.filter(i=>i.supplier_id===id&&i.supplier!==v.name)){
+          ingredient.supplier=v.name;
+        }
+        saveDemo();
+      }else await dbInsert('suppliers',v);
+      closeModal(); toast(id?'Fornitore aggiornato.':'Fornitore salvato.'); render();
+    }catch(err){ toast(friendlyError(err)); submit.disabled=false; }
+  };
+}
+async function deleteSupplier(id){
+  if(!isAdmin()) return;
+  const s=supplierById(id); if(!s) return;
+  const linked=supplierIngredients(s);
+  if(!confirm(`Eliminare definitivamente il fornitore “${s.name}”?\n\nIngredienti collegati: ${linked.length}. Gli ingredienti e i lotti non verranno eliminati: resterà il nome fornitore sullo storico, ma verrà tolto il collegamento.`)) return;
+  if(prompt('Per confermare, scrivi ELIMINA.')!=='ELIMINA') return toast('Eliminazione annullata.');
+  try{
+    for(const ingredient of linked){
+      if(ingredient.supplier_id===id){
+        await dbUpdate('ingredients',ingredient.id,{supplier_id:null,supplier:ingredient.supplier||s.name});
+      }
+    }
+    await dbDelete('suppliers',id);
+    closeModal(); toast('Fornitore eliminato. Ingredienti e lotti conservati.'); render();
+  }catch(e){ toast(friendlyError(e)); }
+}
+function toggleNewSupplierFields(select){
+  const box=select.closest('form')?.querySelector('.new-supplier-fields');
+  if(!box) return;
+  const show=select.value==='__new__';
+  box.hidden=!show;
+  const name=box.querySelector('[name=supplier_new_name]');
+  if(name) name.required=show;
+  if(show) setTimeout(()=>name?.focus(),0);
+}
+function supplierFieldHtml(ingredient=null){
+  const current=ingredientSupplier(ingredient);
+  const legacyName=!current?String(ingredient?.supplier||'').trim():'';
+  const selected=current?.id||(legacyName?'__legacy__':'');
+  return `<div class="supplier-picker">
+    <label>Fornitore<select name="supplier_id" class="supplier-select" onchange="toggleNewSupplierFields(this)">
+      <option value="" ${selected===''?'selected':''}>Nessun fornitore</option>
+      ${legacyName?`<option value="__legacy__" selected>${esc(legacyName)} (da collegare)</option>`:''}
+      ${sortedSuppliers().map(s=>`<option value="${esc(s.id)}" ${selected===s.id?'selected':''}>${esc(s.name)}${s.active===false?' (non attivo)':''}</option>`).join('')}
+      <option value="__new__">+ Nuovo fornitore…</option>
+    </select><small class="field-hint">Scegli dall’area Fornitori oppure creane uno nuovo qui.</small></label>
+    ${legacyName?`<input type="hidden" name="supplier_legacy_name" value="${esc(legacyName)}">`:''}
+    <div class="new-supplier-fields" hidden>
+      <label>Nome nuovo fornitore<input name="supplier_new_name" placeholder="Nome / ragione sociale" autocomplete="organization"></label>
+      <div class="form-grid">
+        <label>Telefono<input name="supplier_new_phone" type="tel" autocomplete="tel"></label>
+        <label>Email<input name="supplier_new_email" type="email" autocomplete="email"></label>
+      </div>
+      <small class="field-hint">Gli altri dati potrai completarli in Altro → Fornitori.</small>
+    </div>
+  </div>`;
+}
+function setSupplierFieldValue(form,ingredient){
+  const select=form?.querySelector('[name=supplier_id]');
+  if(!select) return;
+  const current=ingredientSupplier(ingredient);
+  const legacyName=!current?String(ingredient?.supplier||'').trim():'';
+  select.querySelector('option[value="__legacy__"]')?.remove();
+  form.querySelector('[name=supplier_legacy_name]')?.remove();
+  if(legacyName){
+    const option=document.createElement('option');
+    option.value='__legacy__'; option.textContent=legacyName+' (da collegare)';
+    select.insertBefore(option,select.querySelector('option[value="__new__"]'));
+    const hidden=document.createElement('input');
+    hidden.type='hidden'; hidden.name='supplier_legacy_name'; hidden.value=legacyName;
+    select.closest('.supplier-picker')?.appendChild(hidden);
+  }
+  select.value=current?.id||(legacyName?'__legacy__':'');
+  toggleNewSupplierFields(select);
+}
+async function ensureSupplierSelection(f){
+  const selected=String(f.supplier_id||'');
+  if(!selected) return {supplier_id:null,supplier:null};
+  if(selected!=='__new__'&&selected!=='__legacy__'){
+    const supplier=supplierById(selected);
+    if(!supplier) throw new Error('Fornitore selezionato non trovato: aggiorna la pagina.');
+    return {supplier_id:supplier.id,supplier:supplier.name};
+  }
+  const name=String(selected==='__new__'?f.supplier_new_name:f.supplier_legacy_name||'').trim();
+  if(!name) throw new Error('Inserisci il nome del nuovo fornitore.');
+  const email=String(f.supplier_new_email||'').trim()||null;
+  if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Email nuovo fornitore non valida.');
+  const existing=supplierByName(name);
+  if(existing){
+    const patch={};
+    if(!existing.phone&&f.supplier_new_phone) patch.phone=String(f.supplier_new_phone).trim();
+    if(!existing.email&&email) patch.email=email;
+    if(Object.keys(patch).length) await dbUpdate('suppliers',existing.id,patch);
+    return {supplier_id:existing.id,supplier:existing.name};
+  }
+  if(HAS_SUPABASE&&suppliersMigrationMissing) throw new Error('Esegui prima la migrazione Supabase 20261227_fornitori.sql per creare il fornitore.');
+  const supplier=await dbInsert('suppliers',{
+    name,phone:String(f.supplier_new_phone||'').trim()||null,email,active:true
+  });
+  return {supplier_id:supplier.id,supplier:supplier.name};
+}
 function ingredientForm(id=null){
   if(!isAdmin()) return toast('Solo amministratore.');
   const i=id?state.ingredients.find(x=>x.id===id):null;
   openModal(i?'Modifica ingrediente':'Nuovo ingrediente',`<form id="ingredientSimpleForm" class="simple-form">
     <label>Nome ingrediente<input name="name" required value="${esc(i?.name||'')}" placeholder="Es. Farina Caputo Pizzeria" autocomplete="off"></label>
-    ${supplierFieldHtml(i?.supplier||'','supplierNamesEdit')}
+    ${supplierFieldHtml(i)}
     <label>Unità<select name="unit">${['kg','g','l','ml','pz'].map(x=>`<option value="${x}" ${i?.unit===x?'selected':''}>${x}</option>`).join('')}</select></label>
     <details class="advanced-fields"><summary>Altri dati (facoltativi)</summary><div class="form-grid advanced-grid">
       <label>Costo €/${esc(i?.unit||'unità')}<input name="unit_cost" type="number" step="0.0001" min="0" value="${esc(i?.unit_cost??'')}"></label>
@@ -1822,7 +2142,8 @@ function ingredientForm(id=null){
   $('#ingredientSimpleForm').onsubmit=async e=>{
     e.preventDefault(); const f=Object.fromEntries(new FormData(e.target));
     try{
-      const v={name:f.name.trim(),supplier:f.supplier.trim()||null,unit:f.unit,unit_cost:f.unit_cost===''?0:Number(f.unit_cost),min_stock:f.min_stock===''?0:Number(f.min_stock),notes:f.notes.trim()||null};
+      const supplierSelection=await ensureSupplierSelection(f);
+      const v={name:f.name.trim(),...supplierSelection,unit:f.unit,unit_cost:f.unit_cost===''?0:Number(f.unit_cost),min_stock:f.min_stock===''?0:Number(f.min_stock),notes:f.notes.trim()||null};
       if(!v.name) throw new Error('Inserisci il nome ingrediente.');
       if(v.unit_cost<0||v.min_stock<0) throw new Error('Costo e soglia non possono essere negativi.');
       await saveIngredient(id,v); closeModal(); toast(i?'Ingrediente aggiornato.':'Ingrediente salvato.'); render();
@@ -1880,7 +2201,7 @@ function arrivedIngredientForm(presetIngredientId=null){
       <datalist id="ingredientNames">${state.ingredients.map(i=>`<option value="${esc(i.name)}"></option>`).join('')}</datalist>
       <small id="arrivalIngredientHint" class="field-hint">${preset?'Ingrediente già presente: aggiungiamo solo il nuovo lotto.':'Nuovo o già presente, va bene lo stesso.'}</small>
     </label>
-    ${supplierFieldHtml(preset?.supplier||'','supplierNamesArrival')}
+    ${supplierFieldHtml(preset)}
     <div class="arrival-quantity">
       <label>Quantità arrivata<input name="quantity" type="number" step="0.001" min="0.001" required inputmode="decimal" placeholder="Es. 25"></label>
       <label>Unità<select name="unit" id="arrivalUnit">${['kg','g','l','ml','pz'].map(x=>`<option value="${x}" ${preset?.unit===x?'selected':''}>${x}</option>`).join('')}</select></label>
@@ -1897,7 +2218,7 @@ function arrivedIngredientForm(presetIngredientId=null){
     </div></details>
     <div class="form-actions"><button class="primary">Salva arrivo</button><button type="button" onclick="closeModal()">Annulla</button></div>
   </form>`);
-  const nameInput=$('#arrivalIngredientName'), unitInput=$('#arrivalUnit'), hint=$('#arrivalIngredientHint'), supplierInput=document.querySelector('#arrivedIngredientForm [name=supplier]'); supplierInput?.addEventListener('input',()=>supplierInput.dataset.touched='1');
+  const nameInput=$('#arrivalIngredientName'), unitInput=$('#arrivalUnit'), hint=$('#arrivalIngredientHint'), supplierInput=document.querySelector('#arrivedIngredientForm [name=supplier_id]'); supplierInput?.addEventListener('change',()=>supplierInput.dataset.touched='1');
   const findExisting=()=>{
     const name=nameInput.value.trim().toLowerCase();
     if(preset&&name===preset.name.trim().toLowerCase()) return preset;
@@ -1905,7 +2226,7 @@ function arrivedIngredientForm(presetIngredientId=null){
   };
   const syncExisting=()=>{
     const existing=findExisting();
-    if(existing){ unitInput.value=existing.unit; if(supplierInput&&!supplierInput.dataset.touched) supplierInput.value=existing.supplier||''; hint.textContent='Ingrediente già presente: aggiungiamo solo il nuovo lotto.'; }
+    if(existing){ unitInput.value=existing.unit; if(supplierInput&&!supplierInput.dataset.touched) setSupplierFieldValue($('#arrivedIngredientForm'),existing); hint.textContent='Ingrediente già presente: aggiungiamo solo il nuovo lotto.'; }
     else hint.textContent=nameInput.value.trim()?'Nuovo ingrediente: lo creiamo insieme al lotto.':'Nuovo o già presente, va bene lo stesso.';
   };
   nameInput.addEventListener('input',syncExisting); syncExisting(); setTimeout(()=>(preset?document.querySelector('[name=quantity]'):nameInput)?.focus(),0);
@@ -1921,18 +2242,19 @@ function arrivedIngredientForm(presetIngredientId=null){
       if(unitCost!=null&&unitCost<0) throw new Error('Il costo non può essere negativo.');
       if(minStock!=null&&minStock<0) throw new Error('La soglia non può essere negativa.');
       const existing=findExisting();
+      const supplierSelection=await ensureSupplierSelection(f);
       const lot={supplier_lot_code:f.supplier_lot_code.trim(),quantity_initial:quantity,quantity_available:quantity,received_date:f.received_date||todayISO(),expiry_date:f.expiry_date||null,unit_cost:unitCost,notes:f.notes.trim()||null};
       if(existing){
         const patch={};
         if(f.unit!==existing.unit) patch.unit=f.unit;
-        if(f.supplier.trim()!==String(existing.supplier||'')) patch.supplier=f.supplier.trim()||null;
+        if(supplierSelection.supplier_id!==(existing.supplier_id||null)||supplierSelection.supplier!==String(existing.supplier||'')){ patch.supplier=supplierSelection.supplier; patch.supplier_id=supplierSelection.supplier_id; }
         if(unitCost!=null&&unitCost!==Number(existing.unit_cost||0)) patch.unit_cost=unitCost;
         if(minStock!=null&&minStock!==Number(existing.min_stock||0)) patch.min_stock=minStock;
-        if(Object.keys(patch).length) await saveIngredient(existing.id,{name:existing.name,supplier:existing.supplier||null,unit:existing.unit,unit_cost:Number(existing.unit_cost||0),min_stock:Number(existing.min_stock||0),notes:existing.notes||null,...patch});
+        if(Object.keys(patch).length) await saveIngredient(existing.id,{name:existing.name,supplier:existing.supplier||null,supplier_id:existing.supplier_id||null,unit:existing.unit,unit_cost:Number(existing.unit_cost||0),min_stock:Number(existing.min_stock||0),notes:existing.notes||null,...patch});
         await saveIngredientLot(null,{ingredient_id:existing.id,...lot});
         toast(`Lotto ${lot.supplier_lot_code} aggiunto a ${existing.name}.`);
       }else{
-        const ingredientData={name,supplier:f.supplier.trim()||null,unit:f.unit,unit_cost:unitCost??0,min_stock:minStock??0,notes:null};
+        const ingredientData={name,...supplierSelection,unit:f.unit,unit_cost:unitCost??0,min_stock:minStock??0,notes:null};
         let done=false;
         if(HAS_SUPABASE){
           try{
@@ -1943,7 +2265,7 @@ function arrivedIngredientForm(presetIngredientId=null){
             done=true;
           }catch(err){ if(err.message!=='__fallback_arrival__'&&!/function|schema cache|PGRST202/i.test(err.message||'')) throw err; }
         }
-        if(done){ await loadData(); }
+        if(done){ await loadData(); const created=[...state.ingredients].reverse().find(i=>i.name.trim().toLowerCase()===name.toLowerCase()); if(created&&(created.supplier_id||null)!==supplierSelection.supplier_id) await saveIngredient(created.id,{name:created.name,...supplierSelection,unit:created.unit,unit_cost:Number(created.unit_cost||0),min_stock:Number(created.min_stock||0),notes:created.notes||null}); }
         else{
           const beforeIds=new Set(state.ingredients.map(i=>i.id));
           await saveIngredient(null,ingredientData);
@@ -1989,7 +2311,7 @@ function ingredientLotForm(id=null,presetIngredientId=null){
   const ing=state.ingredients.find(i=>i.id===initial.ingredient_id);
   openModal(l?'Modifica lotto':'Aggiungi lotto',`<form id="ingredientLotSimpleForm" class="simple-form">
     ${l?'':`<label>Ingrediente<select name="ingredient_id" id="lotIngredientSelect">${state.ingredients.map(i=>`<option value="${esc(i.id)}" ${i.id===initial.ingredient_id?'selected':''}>${esc(i.name)}</option>`).join('')}</select></label>`}
-    ${supplierFieldHtml(ing?.supplier||'','supplierNamesLot')}
+    ${supplierFieldHtml(ing)}
     <label>Codice lotto<input name="supplier_lot_code" required value="${esc(initial.supplier_lot_code||'')}" autocomplete="off"></label>
     <div class="form-grid arrival-essential">
       <label>Quantità disponibile${ing?` (${esc(ing.unit)})`:''}<input name="quantity_available" type="number" step="0.001" min="0" required value="${esc(initial.quantity_available)}"></label>
@@ -2005,9 +2327,9 @@ function ingredientLotForm(id=null,presetIngredientId=null){
     </div></details>
     <div class="form-actions"><button class="primary">Salva lotto</button><button type="button" onclick="closeModal()">Annulla</button></div>
   </form>`);
-  const lotSupplierInput=document.querySelector('#ingredientLotSimpleForm [name=supplier]');
-  lotSupplierInput?.addEventListener('input',()=>lotSupplierInput.dataset.touched='1');
-  document.querySelector('#lotIngredientSelect')?.addEventListener('change',e=>{ const sel=state.ingredients.find(i=>i.id===e.target.value); if(lotSupplierInput&&!lotSupplierInput.dataset.touched) lotSupplierInput.value=sel?.supplier||''; });
+  const lotSupplierInput=document.querySelector('#ingredientLotSimpleForm [name=supplier_id]');
+  lotSupplierInput?.addEventListener('change',()=>lotSupplierInput.dataset.touched='1');
+  document.querySelector('#lotIngredientSelect')?.addEventListener('change',e=>{ const sel=state.ingredients.find(i=>i.id===e.target.value); if(lotSupplierInput&&!lotSupplierInput.dataset.touched) setSupplierFieldValue($('#ingredientLotSimpleForm'),sel); });
   $('#ingredientLotSimpleForm').onsubmit=async e=>{
     e.preventDefault(); const f=Object.fromEntries(new FormData(e.target));
     try{
@@ -2017,10 +2339,10 @@ function ingredientLotForm(id=null,presetIngredientId=null){
         expiry_date:f.expiry_date||null,unit_cost:f.unit_cost===''?null:Number(f.unit_cost),correction_reason:f.correction_reason.trim()||null,notes:f.notes.trim()||null};
       if(!v.ingredient_id) throw new Error('Seleziona un ingrediente.');
       if(!v.supplier_lot_code) throw new Error('Inserisci il codice lotto.');
-      const supplierName=(f.supplier||'').trim()||null;
+      const supplierSelection=await ensureSupplierSelection(f);
       const linkedIngredient=state.ingredients.find(i=>i.id===v.ingredient_id);
-      if(linkedIngredient&&(supplierName||'')!==String(linkedIngredient.supplier||'')){
-        await saveIngredient(linkedIngredient.id,{name:linkedIngredient.name,supplier:supplierName,unit:linkedIngredient.unit,unit_cost:Number(linkedIngredient.unit_cost||0),min_stock:Number(linkedIngredient.min_stock||0),notes:linkedIngredient.notes||null});
+      if(linkedIngredient&&(supplierSelection.supplier_id!==(linkedIngredient.supplier_id||null)||supplierSelection.supplier!==String(linkedIngredient.supplier||''))){
+        await saveIngredient(linkedIngredient.id,{name:linkedIngredient.name,...supplierSelection,unit:linkedIngredient.unit,unit_cost:Number(linkedIngredient.unit_cost||0),min_stock:Number(linkedIngredient.min_stock||0),notes:linkedIngredient.notes||null});
       }
       await saveIngredientLot(id,v); closeModal(); toast(l?'Lotto aggiornato.':'Lotto aggiunto.'); render();
     }catch(err){ toast(friendlyError(err)); }

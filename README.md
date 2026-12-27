@@ -539,3 +539,11 @@ La base **Classica** è sempre il prodotto principale: compare per prima in dash
 ### Fornitore ingredienti evidente (versione 20261227-fornitore1)
 
 Nei form **Ingrediente arrivato**, **Modifica ingrediente** e **Aggiungi/Modifica lotto** il campo **Fornitore** è ora nella schermata principale (non più nascosto in “Altri dati”). Suggerisce i fornitori già usati e accetta anche un nuovo fornitore scritto liberamente. Se l’ingrediente esiste già, il fornitore viene compilato automaticamente e può essere cambiato; il valore viene salvato sull’ingrediente collegato al lotto. Nessuna migrazione Supabase necessaria.
+
+### Area Fornitori (versione 20261227-fornitori1)
+
+In **Altro → Fornitori** (solo amministratore) Massimo gestisce l’anagrafica completa dei fornitori: nome/ragione sociale, referente, telefono, WhatsApp, email, sito, indirizzo/città/CAP/provincia, P. IVA, codice fiscale, SDI/PEC, IBAN (mostrato mascherato nella scheda), note pagamento, tempi di consegna, ordine minimo, note e stato attivo/non attivo. La lista è cercabile e ogni scheda mostra ingredienti collegati, lotti recenti, quantità ricevute e spesa registrata dai costi lotto/ingrediente, con pulsanti Chiama, WhatsApp, Email e Mappa. Modifica ed eliminazione sono sempre disponibili; l’eliminazione chiede conferma forte e conserva ingredienti, lotti e nome storico scollegando solo `supplier_id`.
+
+Nei form **Ingrediente arrivato**, **Modifica ingrediente** e **Aggiungi/Modifica lotto** il fornitore si sceglie dall’area Fornitori oppure si crea al volo con nome, telefono ed email. Vengono salvati sia `ingredients.supplier_id` sia il nome leggibile `ingredients.supplier`.
+
+Migrazione da eseguire una volta in Supabase SQL Editor: `supabase/migrations/20261227_fornitori.sql`. Crea `suppliers` con RLS solo admin, aggiunge `ingredients.supplier_id`, popola i fornitori dai nomi già presenti negli ingredienti e li collega senza perdere dati.
