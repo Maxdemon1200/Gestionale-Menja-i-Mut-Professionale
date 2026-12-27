@@ -277,16 +277,17 @@ supabase/migrations/20261227_fidelity_privati.sql
 Prima della migrazione il frontend mostra comunque l’area Fidelity ai privati e la gestione all’admin, con avviso di attivazione e regole predefinite; salvataggi e movimenti reali restano bloccati finché la migrazione non viene eseguita. In demo locale sono disponibili **Demo azienda** e **Demo privato** per verificare che solo il privato veda la Fidelity.
 
 
-## Ingredienti e lotti fornitore modificabili
+## Ingredienti semplici
 
-In **Ingredienti** l’admin trova:
+In **Ingredienti** l’admin trova una schermata pulita, pensata per l’uso quotidiano anche da telefono:
 
-- **+ Ingrediente arrivato**: modulo unico per inserire un nuovo ingrediente insieme al suo lotto fornitore, oppure selezionare un ingrediente esistente e aggiungere il nuovo lotto arrivato (codice, quantità, data carico, scadenza, costo e note).
-- **Modifica / Elimina** su ogni ingrediente: nome, fornitore, unità, soglia, costo e note.
-- **Dettaglio lotti fornitore** con **Modifica / Elimina** su ogni lotto: ingrediente, codice, quantità caricata/disponibile, data carico, scadenza, costo e note.
+- Ricerca per ingrediente, fornitore o codice lotto.
+- Una card semplice per ingrediente con giacenza, scadenza più vicina e stato **OK / Sotto soglia / Scade presto / Scaduto / Esaurito**.
+- Pulsante grande **+ Ingrediente arrivato**: servono solo ingrediente, quantità, codice lotto e scadenza. Se il nome esiste già viene riconosciuto automaticamente e viene aggiunto solo il nuovo lotto; fornitore, costo, soglia, data arrivo e note sono in **Altri dati (facoltativi)**, chiusi di default.
+- Su ogni card: **+ Aggiungi lotto** e **Modifica**. I lotti sono nascosti finché non si apre **Vedi lotti**; lì ogni lotto ha **Modifica / Elimina**, e in fondo è disponibile **Elimina ingrediente**.
 - Giacenze aggiornate automaticamente; ogni rettifica di quantità genera un movimento di magazzino (motivo facoltativo).
 - **Libertà completa admin:** ingredienti e lotti possono essere modificati ed eliminati in ogni momento, anche se già usati in produzione, inclusi unità, ingrediente del lotto, quantità, codice, scadenza e costi. Pulsanti sempre attivi.
-- Per eliminare un elemento già usato serve conferma forte (digitare `ELIMINA`) dopo avviso con quantità consumata, produzioni collegate e giacenza da azzerare. I consumi storici conservano snapshot di ingrediente/fornitore/unità/lotto/scadenze/costo e vengono scollegati (`ingredient_lot_id=NULL`), così tracciabilità e lotti finiti restano leggibili.
+- Per eliminare ingredienti o lotti serve sempre conferma forte (digitare `ELIMINA`) dopo avviso con quantità consumata, produzioni collegate e giacenza da azzerare. I consumi storici conservano snapshot di ingrediente/fornitore/unità/lotto/scadenze/costo e vengono scollegati (`ingredient_lot_id=NULL`), così tracciabilità e lotti finiti restano leggibili.
 - Ingredienti, lotti, consumi e movimenti sono leggibili/scrivibili solo dall’admin tramite RLS; i clienti non li vedono.
 
 ### Migrazione ingredienti da eseguire su Supabase già attivo
