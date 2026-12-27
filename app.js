@@ -72,9 +72,13 @@ function sortedProducts(activeOnly=false){
 function mainProduct(){ return sortedProducts(true)[0]||null; }
 function roundMoney(v){ return Math.round((Number(v)||0)*100)/100; }
 function parseDecimal(v){ if(v===null||v===undefined||String(v).trim()==='') return null; const n=Number(String(v).trim().replace(',','.')); return Number.isFinite(n)?n:NaN; }
+function isClassicProduct(product){ return Boolean(product)&&productOrderRank(product)<=3; }
 function standardUnitPrice(customerOrType,product){
   const type=typeof customerOrType==='string'?customerOrType:customerOrType?.type;
-  if(!product) return type==='azienda'?3:3.5;
+  // Prezzo standard fissato dal titolare per la Classica: anche se il record
+  // prodotto avesse price_private/price_business alterati, senza un prezzo
+  // personalizzato del cliente il privato paga 3,50 e l'azienda 3,00 + IVA.
+  if(!product||isClassicProduct(product)) return type==='azienda'?3:3.5;
   return Number(type==='azienda'?product.price_business:product.price_private)||0;
 }
 function customerPriceRecord(customerId,productId){ return (state.customer_product_prices||[]).find(r=>r.customer_id===customerId&&r.product_id===productId)||null; }
@@ -922,7 +926,7 @@ function customerPriceForm(customerId){
 function viewProducts(){
   return `<div class="notice">Listino standard: aziende <strong>3,00 € + IVA</strong>, minimo 50 basi e consegna; privati <strong>3,50 €</strong>, ritiro. In Approvazioni o Clienti puoi impostare un prezzo/sconto diverso per il singolo cliente.</div>
   <section class="section"><div class="section-head"><h2>Prodotti</h2>${isAdmin()?'<button class="primary" onclick="productForm()">+ Prodotto</button>':''}</div>
-  ${table(['Prodotto','Formato','Peso','Aziende','Privati','IVA','Shelf life','Azioni'],sortedProducts().map(p=>`<tr><td><strong>${esc(p.name)}</strong>${p.active===false?' <span class="pill">Non attivo</span>':''}<br><span class="muted">${esc(p.sku||'')}</span></td><td>${esc(p.format||'—')}</td><td>${esc(p.weight_g||'—')} g</td><td>${euro(p.price_business)} + IVA</td><td>${euro(p.price_private)}</td><td>${esc(p.vat_rate)}%</td><td>${esc(p.shelf_life_days)} giorni</td><td>${isAdmin()?`<button class="small" onclick="productForm('${p.id}')">Modifica</button>`:''}</td></tr>`))}</section>`;
+  ${table(['Prodotto','Formato','Peso','Aziende','Privati','IVA','Shelf life','Azioni'],sortedProducts().map(p=>`<tr><td><strong>${esc(p.name)}</strong>${p.active===false?' <span class="pill">Non attivo</span>':''}<br><span class="muted">${esc(p.sku||'')}</span></td><td>${esc(p.format||'—')}</td><td>${esc(p.weight_g||'—')} g</td><td>${euro(standardUnitPrice('azienda',p))} + IVA</td><td>${euro(standardUnitPrice('privato',p))}</td><td>${esc(p.vat_rate)}%</td><td>${esc(p.shelf_life_days)} giorni</td><td>${isAdmin()?`<button class="small" onclick="productForm('${p.id}')">Modifica</button>`:''}</td></tr>`))}</section>`;
 }
 function ordersTable(orders){
   return table(['Data','Cliente','Tipo','Consegna/ritiro','Totale','Stato','Lotti','Azioni'],orders.map(o=>{
@@ -992,7 +996,7 @@ function bindNewOrder(){
     const showcaseName=$('#showcaseProductName'); if(showcaseName) showcaseName.textContent=`${product.name} · ${product.format||''}`.trim();
     const showcase=$('#showcasePrice'); if(showcase) showcase.textContent=euro(unit)+(customer.type==='azienda'?' + IVA':'');
     const showcaseNote=$('#showcasePriceNote'); if(showcaseNote) showcaseNote.textContent=(price.hasCustom?'prezzo personalizzato · ':'')+(customer.type==='azienda'?'a base · minimo 50 · consegna':'a base · ritiro');
-    if(sim) sim.innerHTML=`<strong>Simulazione ordine</strong><span>${esc(customer.name)} · ${qty} × ${esc(product.name)} a ${euro(unit)}${customer.type==='azienda'?' + IVA':''}</span><span>Subtotale ${euro(subtotal)}${customer.type==='azienda'?' · IVA '+euro(vat):''} · <b>Totale ${euro(total)}</b></span><span>${form.fulfillment.value==='consegna'?'Consegna':'Ritiro'} · ${fmtDate(form.requested_date.value)}${isAdmin()?'':' · nessuna fascia oraria richiesta'}</span>`;
+    if(sim) sim.innerHTML=`<strong>Simulazione ordine</strong><span>${esc(customer.name)} · ${qty} × ${esc(product.name)} a ${euro(unit)}${customer.type==='azienda'?' + IVA':''}${price.hasCustom?' · prezzo personalizzato (listino '+euro(price.list)+(customer.type==='azienda'?' + IVA':'')+')':' · listino standard'}</span><span>Subtotale ${euro(subtotal)}${customer.type==='azienda'?' · IVA '+euro(vat):''} · <b>Totale ${euro(total)}</b></span><span>${form.fulfillment.value==='consegna'?'Consegna':'Ritiro'} · ${fmtDate(form.requested_date.value)}${isAdmin()?'':' · nessuna fascia oraria richiesta'}</span>`;
     return {customer,product,qty,price,unit,subtotal,vat,total};
   };
   form.oninput=update;

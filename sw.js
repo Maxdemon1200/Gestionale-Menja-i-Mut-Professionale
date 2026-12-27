@@ -1,5 +1,5 @@
-const CACHE = 'menja-i-mut-v20261227-ordini-simulazione1';
-const ASSETS = ['./','./index.html','./styles.css?v=20261227-ordini-simulazione1','./app.js?v=20261227-ordini-simulazione1','./config.js?v=20261227-ordini-simulazione1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
+const CACHE = 'menja-i-mut-v20261227-prezzo-classica1';
+const ASSETS = ['./','./index.html','./styles.css?v=20261227-prezzo-classica1','./app.js?v=20261227-prezzo-classica1','./config.js?v=20261227-prezzo-classica1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => Promise.allSettled(ASSETS.map(a => c.add(a)))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
