@@ -427,22 +427,61 @@ function viewDashboard(){
       ${fidelity?`<button onclick="go('fidelity')">${navIcon('fidelity')}<span><strong>Fidelity</strong><small>${fidelity.balance} punti · premio a ${fidelity.threshold}</small></span></button>`:''}
       <button onclick="go('chat')">${navIcon('chat')}<span><strong>Scrivici</strong><small>Risposta diretta</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button>
     </div>
-    ${fidelity?`<section class="fidelity-strip"><div><span class="eyebrow">Fidelity privati</span><h3>${fidelity.rewardAvailable?'Hai un premio disponibile':fidelity.missing+' punti al premio'}</h3><p>${esc(fidelity.settings.reward_description)}</p><div class="progress"><span style="width:${fidelity.pct}%"></span></div></div><div class="points-orb"><strong>${fidelity.balance}</strong><span>punti</span></div></section>`:''}
+    ${fidelity?`<button type="button" class="fidelity-strip clickable-strip" onclick="go('fidelity')" aria-label="Apri la tua Fidelity"><div><span class="eyebrow">Fidelity privati</span><h3>${fidelity.rewardAvailable?'Hai un premio disponibile':fidelity.missing+' punti al premio'}</h3><p>${esc(fidelity.settings.reward_description)}</p><div class="progress"><span style="width:${fidelity.pct}%"></span></div><span class="tap-hint">Apri Fidelity <span aria-hidden="true">›</span></span></div><div class="points-orb"><strong>${fidelity.balance}</strong><span>punti</span></div></button>`:''}
     ${customerAlerts()}
     <section class="section"><div class="section-head"><div><span class="eyebrow">Sempre sotto controllo</span><h2>${latest?'Il tuo ultimo ordine':'Inizia da qui'}</h2></div><button class="primary" onclick="go('${latest?'orders':'new-order'}')">${latest?'Tutti gli ordini':'Nuovo ordine'}</button></div>
     ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>`;
   }
-  return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>Buongiorno, Massimo</h2><p>${orders.filter(o=>o.status==='nuovo').length} nuovi ordini · ${unreadChat()} messaggi da leggere</p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button></div></section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
-    <div class="card kpi-card">${navIcon('orders')}<h3>Ordini</h3><div class="kpi">${orders.length}</div><p class="muted">${orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length} da gestire</p></div>
-    <div class="card kpi-card">${navIcon('invoices')}<h3>Fatturato ordini</h3><div class="kpi">${euro(revenue)}</div></div>
-    <div class="card kpi-card">${navIcon('warehouse')}<h3>Basi in magazzino</h3><div class="kpi">${bases}</div><p class="muted">${state.lots.filter(l=>l.status==='in_magazzino').length} lotti disponibili</p></div>
-    <div class="card kpi-card">${navIcon('notifications')}<h3>Avvisi</h3><div class="kpi">${low.length+state.profiles.filter(p=>!p.approved).length}</div><p class="muted">scorte basse / approvazioni</p></div>
-    <div class="card kpi-card">${navIcon('chat')}<h3>Messaggi non letti</h3><div class="kpi">${unreadChat()}</div><button class="primary" onclick="go('chat')">Apri chat</button></div>
+  return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>Buongiorno, Massimo</h2><p class="hero-summary"><button type="button" onclick="goOrdersFiltered('nuovo')">${orders.filter(o=>o.status==='nuovo').length} nuovi ordini <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="go('chat')">${unreadChat()} messaggi da leggere <span aria-hidden="true">›</span></button></p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button></div></section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
+    ${clickableCard({icon:'orders',title:'Ordini',value:orders.length,sub:orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length+' da gestire · tocca per aprire',action:orders.some(o=>o.status==='nuovo')?"goOrdersFiltered('nuovo')":"goOrdersFiltered('tutti')",label:'Apri ordini da gestire',cls:'kpi-card'})}
+    ${clickableCard({icon:'invoices',title:'Fatturato ordini',value:euro(revenue),sub:'statistiche e margini',action:"go('stats')",label:'Apri statistiche e fatturato',cls:'kpi-card'})}
+    ${clickableCard({icon:'warehouse',title:'Basi in magazzino',value:bases,sub:state.lots.filter(l=>l.status==='in_magazzino').length+' lotti disponibili',action:"go('warehouse')",label:'Apri magazzino basi',cls:'kpi-card'})}
+    ${clickableCard({icon:'notifications',title:'Avvisi',value:low.length+state.profiles.filter(p=>!p.approved).length+unreadNotifications(),sub:'scorte, approvazioni e notifiche',action:'openDashboardAlerts()',label:'Apri avvisi e cose da fare',cls:'kpi-card alert-kpi'})}
+    ${clickableCard({icon:'chat',title:'Messaggi non letti',value:unreadChat(),sub:'apri le chat clienti',action:"go('chat')",label:'Apri chat clienti',cls:'kpi-card'})}
   </div>
   ${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
   ${ordersTable(orders.slice(-8).reverse())}</section>`;
 }
 function go(s){ section=s; render(); }
+function goOrdersFiltered(status='tutti',query=''){ filters.orderStatus=status; filters.orders=query; go('orders'); }
+function goTodayOrders(){ goOrdersFiltered('tutti',todayISO()); }
+function clickableCard({icon='',title,value,sub='',action,label='',cls=''}){
+  const aria=label||`Apri ${title}`;
+  return `<button type="button" class="card clickable-card ${cls}" onclick="${action}" aria-label="${esc(aria)}">${icon?navIcon(icon):''}<span class="clickable-card-body"><span class="clickable-card-title">${title}</span><span class="kpi">${value}</span>${sub?`<span class="muted clickable-card-sub">${sub}</span>`:''}</span><span class="card-chevron" aria-hidden="true">›</span></button>`;
+}
+function openNotificationSection(sectionName){
+  const allowed=isAdmin()
+    ? ['dashboard','approvals','customers','products','orders','new-order','production','lots','ingredients','warehouse','deliveries','invoices','haccp','fidelity','chat','stats','backup']
+    : ['dashboard','new-order','orders','deliveries','invoices','fidelity','chat'];
+  closeModal(); go(allowed.includes(sectionName)?sectionName:'dashboard');
+}
+function dashboardAlertItems(){
+  const today=todayISO(), soon=addDaysISO(today,7);
+  const pending=state.profiles.filter(p=>!p.approved).length;
+  const newOrders=state.orders.filter(o=>o.status==='nuovo').length;
+  const todayOrders=state.orders.filter(o=>o.requested_date===today&&!['consegnato','ritirato','annullato'].includes(o.status)).length;
+  const expiring=state.lots.filter(l=>Number(l.quantity_available)>0&&l.expiry_date<=soon).length;
+  const lowIngredients=state.ingredients.filter(i=>state.ingredient_lots.filter(l=>l.ingredient_id===i.id).reduce((a,l)=>a+Number(l.quantity_available||0),0)<=Number(i.min_stock||0)).length;
+  const unpaid=state.invoices.filter(i=>Number(i.amount)>Number(i.paid_amount||0)&&i.status!=='annullata');
+  const haccp=state.haccp_days.find(d=>d.day===today); const checks=haccp?state.haccp_checks.filter(c=>c.day_id===haccp.id):[];
+  const haccpPct=checks.length?Math.round(checks.filter(c=>c.done).length/checks.length*100):0;
+  return [
+    {icon:'approvals',title:'Approvazioni',value:pending,sub:'clienti in attesa',action:"go('approvals')"},
+    {icon:'orders',title:'Ordini nuovi',value:newOrders,sub:'da confermare',action:"goOrdersFiltered('nuovo')"},
+    {icon:'deliveries',title:'Ordini oggi',value:todayOrders,sub:'da preparare o consegnare',action:'goTodayOrders()'},
+    {icon:'chat',title:'Messaggi',value:unreadChat(),sub:'non letti',action:"go('chat')"},
+    {icon:'haccp',title:'HACCP oggi',value:haccp?haccpPct+'%':'Da aprire',sub:haccp?(haccp.closed?'giornata chiusa':'checklist in corso'):'apri la checklist',action:"go('haccp')"},
+    {icon:'lots',title:'Lotti in scadenza',value:expiring,sub:'entro 7 giorni o scaduti',action:"go('lots')"},
+    {icon:'ingredients',title:'Ingredienti sotto soglia',value:lowIngredients,sub:'da controllare o riordinare',action:"go('ingredients')"},
+    {icon:'invoices',title:'Da incassare',value:euro(unpaid.reduce((a,i)=>a+Number(i.amount)-Number(i.paid_amount||0),0)),sub:unpaid.length+' fatture aperte',action:"go('invoices')"}
+  ];
+}
+function openDashboardAlerts(){
+  if(!isAdmin()){ showNotifications(); return; }
+  const items=dashboardAlertItems();
+  openModal('Avvisi e cose da fare',`<p class="muted modal-intro">Tocca un avviso per andare subito alla sezione collegata.</p><div class="alert-list">${items.map(item=>`<button type="button" class="alert-row" onclick="closeModal();${item.action}" aria-label="Apri ${esc(item.title)}">${navIcon(item.icon)}<span class="alert-row-body"><strong>${item.title}</strong><small>${item.sub}</small></span><span class="alert-row-value">${item.value}</span><span class="card-chevron" aria-hidden="true">›</span></button>`).join('')}
+  <button type="button" class="alert-row" onclick="closeModal();showNotifications()" aria-label="Apri centro notifiche">${navIcon('notifications')}<span class="alert-row-body"><strong>Centro notifiche</strong><small>messaggi e aggiornamenti ricevuti</small></span><span class="alert-row-value">${unreadNotifications()}</span><span class="card-chevron" aria-hidden="true">›</span></button></div>`);
+}
 function viewApprovals(){
   const pending=state.profiles.filter(p=>!p.approved);
   return `<div class="notice">Approva solo clienti conosciuti. All’approvazione viene creata/collegata la scheda cliente e il cliente vedrà solo i propri dati grazie a RLS.</div>
@@ -801,9 +840,11 @@ function viewWarehouse(){
     : `<section class="section"><div class="card warehouse-lock"><div class="warehouse-lock-icon" aria-hidden="true">${navIcon('lock')}</div><div><h2>Movimenti protetti</h2><p class="muted">Inserisci la password amministratore per vedere i movimenti di magazzino. Lo sblocco resta attivo solo per questa sessione del browser.</p>
       ${warehouseMovementsError?`<div class="notice error" role="alert">${esc(warehouseMovementsError)}</div>`:''}
       <form class="warehouse-unlock-form" onsubmit="unlockWarehouseMovements(event)"><label>Password movimenti<input name="warehouse_password" type="password" inputmode="numeric" autocomplete="current-password" required autofocus></label><button class="primary" type="submit">Sblocca movimenti</button></form></div></div></section>`;
-  return `<div class="grid"><div class="card"><h3>Basi disponibili</h3><div class="kpi">${bases}</div></div>
-  <div class="card"><h3>Lotti in scadenza ≤7 giorni</h3><div class="kpi">${state.lots.filter(l=>new Date(l.expiry_date)-new Date(todayISO())<=7*864e5&&Number(l.quantity_available)>0).length}</div></div>
-  <div class="card"><h3>Ingredienti sotto soglia</h3><div class="kpi">${state.ingredients.filter(i=>state.ingredient_lots.filter(l=>l.ingredient_id===i.id).reduce((a,l)=>a+Number(l.quantity_available||0),0)<=Number(i.min_stock||0)).length}</div></div></div>
+  return `<div class="grid">
+  ${clickableCard({icon:'warehouse',title:'Basi disponibili',value:bases,sub:'vedi i lotti in magazzino',action:"go('lots')",label:'Apri lotti basi disponibili'})}
+  ${clickableCard({icon:'lots',title:'Lotti in scadenza ≤7 giorni',value:state.lots.filter(l=>new Date(l.expiry_date)-new Date(todayISO())<=7*864e5&&Number(l.quantity_available)>0).length,sub:'controlla scadenze e FIFO',action:"go('lots')",label:'Apri lotti in scadenza'})}
+  ${clickableCard({icon:'ingredients',title:'Ingredienti sotto soglia',value:state.ingredients.filter(i=>state.ingredient_lots.filter(l=>l.ingredient_id===i.id).reduce((a,l)=>a+Number(l.quantity_available||0),0)<=Number(i.min_stock||0)).length,sub:'controlla giacenze ingredienti',action:"go('ingredients')",label:'Apri ingredienti sotto soglia'})}
+  </div>
   ${movements}`;
 }
 function viewDeliveries(){
@@ -1172,10 +1213,12 @@ function viewStats(){
   const orders=state.orders.filter(o=>o.status!=='annullato');
   const byCustomer={}; orders.forEach(o=>byCustomer[o.customer_id]=(byCustomer[o.customer_id]||0)+Number(o.total||0));
   const basesSold=state.order_items.reduce((a,i)=>a+Number(i.quantity||0),0);
-  return `<div class="grid"><div class="card"><h3>Ordini totali</h3><div class="kpi">${orders.length}</div></div>
-  <div class="card"><h3>Basi ordinate</h3><div class="kpi">${basesSold}</div></div>
-  <div class="card"><h3>Valore ordini</h3><div class="kpi">${euro(orders.reduce((a,o)=>a+Number(o.total||0),0))}</div></div>
-  <div class="card"><h3>Clienti</h3><div class="kpi">${state.customers.length}</div></div></div>
+  return `<div class="grid">
+  ${clickableCard({icon:'orders',title:'Ordini totali',value:orders.length,sub:'apri tutti gli ordini',action:"goOrdersFiltered('tutti')",label:'Apri tutti gli ordini'})}
+  ${clickableCard({icon:'production',title:'Basi ordinate',value:basesSold,sub:'vai alla produzione',action:"go('production')",label:'Apri produzione'})}
+  ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(orders.reduce((a,o)=>a+Number(o.total||0),0)),sub:'fatture e incassi',action:"go('invoices')",label:'Apri fatture e incassi'})}
+  ${clickableCard({icon:'customers',title:'Clienti',value:state.customers.length,sub:'apri anagrafica clienti',action:"go('customers')",label:'Apri clienti'})}
+  </div>
   ${costMarginCards(orders,basesSold)}<section class="section"><h2>Clienti per valore ordini</h2>${table(['Cliente','Tipo','Valore'],Object.entries(byCustomer).sort((a,b)=>b[1]-a[1]).map(([id,v])=>`<tr><td>${esc(customerName(id))}</td><td>${esc(state.customers.find(c=>c.id===id)?.type||'')}</td><td>${euro(v)}</td></tr>`))}</section>`;
 }
 function viewBackup(){
@@ -1625,29 +1668,30 @@ function restoreFocus(el){ const pos=el.selectionStart; const n=document.querySe
 async function rejectProfile(id){ if(!confirm('Rifiutare questa registrazione? L’account resterà non approvato.'))return; await dbUpdate('profiles',id,{approved:false,customer_id:null}); toast('Registrazione rifiutata / non approvata.'); render(); }
 async function toggleCustomer(id){ const c=state.customers.find(x=>x.id===id); await dbUpdate('customers',id,{active:c.active===false}); toast(c.active===false?'Cliente riattivato.':'Cliente disattivato.'); render(); }
 function dashboardAlerts(){
-  const today=todayISO(), soon=addDaysISO(today,7);
-  const pending=state.profiles.filter(p=>!p.approved).length;
-  const todayOrders=state.orders.filter(o=>o.requested_date===today&&!['consegnato','ritirato','annullato'].includes(o.status));
-  const expiring=state.lots.filter(l=>Number(l.quantity_available)>0&&l.expiry_date<=soon);
-  const unpaid=state.invoices.filter(i=>Number(i.amount)>Number(i.paid_amount||0)&&i.status!=='annullata');
-  const haccp=state.haccp_days.find(d=>d.day===today); const checks=haccp?state.haccp_checks.filter(c=>c.day_id===haccp.id):[];
-  const haccpPct=checks.length?Math.round(checks.filter(c=>c.done).length/checks.length*100):0;
-  const card=(title,value,sub,sectionName)=>`<button class="card alert-card" onclick="go('${sectionName}')"><h3>${title}</h3><div class="kpi">${value}</div><p class="muted">${sub}</p></button>`;
-  return `<section class="section"><div class="section-head"><h2>Da fare oggi</h2><span class="muted">${fmtDate(today)}</span></div><div class="grid">
-  ${card('Approvazioni',pending,'clienti in attesa','approvals')}${card('Ordini oggi',todayOrders.length,'da preparare/consegnare','orders')}
-  ${card('Lotti in scadenza',expiring.length,'entro 7 giorni o scaduti','lots')}${card('Da incassare',euro(unpaid.reduce((a,i)=>a+Number(i.amount)-Number(i.paid_amount||0),0)),unpaid.length+' fatture aperte','invoices')}
-  ${card('HACCP oggi',haccp?haccpPct+'%':'Da aprire',haccp?(haccp.closed?'giornata chiusa':'checklist in corso'):'apri la checklist','haccp')}
-  ${card('Messaggi',unreadChat(),'non letti','chat')}</div></section>`;
+  const today=todayISO();
+  return `<section class="section"><div class="section-head"><h2>Da fare oggi</h2><button type="button" class="text-action" onclick="openDashboardAlerts()">Tutti gli avvisi <span aria-hidden="true">›</span></button><span class="muted">${fmtDate(today)}</span></div><div class="grid">
+  ${dashboardAlertItems().map(item=>clickableCard({...item,cls:'alert-card',label:'Apri '+item.title})).join('')}</div></section>`;
 }
 function customerAlerts(){
   const open=state.orders.filter(o=>o.customer_id===profile.customer_id&&['nuovo','confermato','in_produzione','pronto'].includes(o.status));
   const unpaid=state.invoices.filter(i=>i.customer_id===profile.customer_id&&Number(i.amount)>Number(i.paid_amount||0));
-  return `<section class="section customer-alerts"><div class="grid"><button class="card alert-card" onclick="go('orders')"><h3>Ordini in corso</h3><div class="kpi">${open.length}</div><p class="muted">controlla stato e lotti</p></button>
-  <button class="card alert-card" onclick="go('invoices')"><h3>Da pagare</h3><div class="kpi">${euro(unpaid.reduce((a,i)=>a+Number(i.amount)-Number(i.paid_amount||0),0))}</div><p class="muted">${unpaid.length} fatture aperte</p></button></div></section>`;
+  const deliveries=state.deliveries.filter(d=>d.customer_id===profile.customer_id&&!['consegnato','ritirato','annullato'].includes(d.status));
+  const nextDelivery=[...deliveries].sort((a,b)=>String(a.scheduled_date||'9999').localeCompare(String(b.scheduled_date||'9999')))[0];
+  const cards=[
+    clickableCard({icon:'orders',title:'Ordini in corso',value:open.length,sub:'stato, lotti e dettagli',action:"goOrdersFiltered('tutti')",label:'Apri i tuoi ordini in corso',cls:'alert-card'}),
+    clickableCard({icon:'deliveries',title:myCustomer()?.type==='azienda'?'Consegne':'Ritiri',value:deliveries.length,sub:nextDelivery?'prossimo: '+fmtDate(nextDelivery.scheduled_date):'date e documenti',action:"go('deliveries')",label:'Apri consegne e ritiri',cls:'alert-card'}),
+    clickableCard({icon:'invoices',title:'Da pagare',value:euro(unpaid.reduce((a,i)=>a+Number(i.amount)-Number(i.paid_amount||0),0)),sub:unpaid.length+' fatture aperte',action:"go('invoices')",label:'Apri fatture e pagamenti',cls:'alert-card'}),
+    clickableCard({icon:'chat',title:'Messaggi',value:unreadChat(),sub:'chat con Menja i Mut',action:"go('chat')",label:'Apri chat con Menja i Mut',cls:'alert-card'})
+  ];
+  if(isPrivateCustomer()){
+    const fidelity=fidelityProgress(profile.customer_id);
+    cards.push(clickableCard({icon:'fidelity',title:'Fidelity',value:fidelity.balance+' punti',sub:fidelity.rewardAvailable?'premio disponibile':fidelity.missing+' punti al premio',action:"go('fidelity')",label:'Apri la tua Fidelity',cls:'alert-card'}));
+  }
+  return `<section class="section customer-alerts"><div class="section-head"><h2>Da controllare</h2><button type="button" class="text-action" onclick="showNotifications()">Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''} <span aria-hidden="true">›</span></button></div><div class="grid">${cards.join('')}</div></section>`;
 }
 async function showNotifications(){
   const rows=state.notifications.filter(n=>isAdmin()?n.recipient_role==='admin':n.recipient_customer_id===profile.customer_id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
-  openModal('Notifiche',rows.length?rows.map(n=>`<div class="notice" style="margin-bottom:9px"><strong>${esc(n.title)}</strong><br>${esc(n.body||'')}<br><span class="muted">${fmtDate(n.created_at)} ${fmtTime(n.created_at)} ${n.read_at?'· letta':'· nuova'}</span></div>`).join(''):'<div class="empty">Nessuna notifica.</div>');
+  openModal('Notifiche',rows.length?`<p class="muted modal-intro">Tocca una notifica per aprire subito la sezione collegata.</p><div class="alert-list">${rows.map(n=>`<button type="button" class="alert-row notification-row ${n.read_at?'':'unread'}" onclick="openNotificationSection('${/^[a-z-]+$/.test(n.link_section||'')?n.link_section:'dashboard'}')" aria-label="Apri notifica: ${esc(n.title)}">${navIcon('notifications')}<span class="alert-row-body"><strong>${esc(n.title)}</strong><small>${esc(n.body||'')}</small><small>${fmtDate(n.created_at)} ${fmtTime(n.created_at)} ${n.read_at?'· letta':'· nuova'}</small></span><span class="card-chevron" aria-hidden="true">›</span></button>`).join('')}</div>`:'<div class="empty">Nessuna notifica.</div>');
   for(const n of rows.filter(n=>!n.read_at)) { try{await dbUpdate('notifications',n.id,{read_at:new Date().toISOString()});}catch{} }
 }
 async function cancelOwnOrder(id){ if(!confirm('Annullare questo ordine?'))return; try{await dbUpdate('orders',id,{status:'annullato'}); toast('Ordine annullato.'); render();}catch(e){toast(friendlyError(e));} }
@@ -1671,10 +1715,10 @@ function costMarginCards(orders,basesSold){
   const product=state.products[0]||{}; const unitCost=Number(product.unit_cost||0)+Number(product.packaging_cost||0);
   const revenueNet=orders.reduce((a,o)=>a+Number(o.subtotal||o.total||0),0); const estCost=basesSold*unitCost; const margin=revenueNet-estCost;
   return `<section class="section"><div class="section-head"><h2>Costi e margini stimati</h2><button onclick="go('products')">Imposta costo base</button></div><div class="grid">
-  <div class="card"><h3>Costo per base</h3><div class="kpi">${euro(unitCost)}</div><p class="muted">produzione + packaging, da scheda prodotto</p></div>
-  <div class="card"><h3>Margine aziende</h3><div class="kpi">${euro(3-unitCost)}</div><p class="muted">su 3,00 € + IVA</p></div>
-  <div class="card"><h3>Margine privati</h3><div class="kpi">${euro(3.5-unitCost)}</div><p class="muted">su 3,50 €, prima di imposte/costi fissi</p></div>
-  <div class="card"><h3>Margine ordini stimato</h3><div class="kpi">${euro(margin)}</div><p class="muted">ricavi netti ordini − costo basi stimato</p></div></div>
+  ${clickableCard({icon:'products',title:'Costo per base',value:euro(unitCost),sub:'produzione + packaging, da scheda prodotto',action:"go('products')",label:'Apri scheda prodotto e costo base'})}
+  ${clickableCard({icon:'customers',title:'Margine aziende',value:euro(3-unitCost),sub:'su 3,00 € + IVA',action:"go('products')",label:'Apri prodotti e margine aziende'})}
+  ${clickableCard({icon:'fidelity',title:'Margine privati',value:euro(3.5-unitCost),sub:'su 3,50 €, prima di imposte/costi fissi',action:"go('products')",label:'Apri prodotti e margine privati'})}
+  ${clickableCard({icon:'stats',title:'Margine ordini stimato',value:euro(margin),sub:'ricavi netti ordini − costo basi stimato',action:"go('invoices')",label:'Apri fatture e margine ordini'})}</div>
   ${unitCost?'' : '<div class="notice" style="margin-top:12px">Inserisci costo produzione e packaging nella scheda prodotto per margini reali.</div>'}</section>`;
 }
 function exportCsv(kind){

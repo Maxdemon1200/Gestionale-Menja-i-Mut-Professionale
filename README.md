@@ -372,3 +372,17 @@ Il pulsante **Esci / Cambia account** è sempre ben visibile: nell'header su sma
 ## Icone telefono stile iOS premium
 
 Il sistema di icone mobile usa glifi SVG coerenti dentro contenitori squircle con gradienti raffinati, luce vetro e ombre morbide. La base resta nero/oro Menja i Mut, con accenti colore sobri per riconoscere subito home, ordini, produzione, chat, ingredienti, magazzino, HACCP, Fidelity, clienti, consegne, fatture, statistiche, notifiche, impostazioni ed Esci. Le icone sono applicate a bottom navigation, menu **Altro** in griglia tipo schermata app iPhone, azioni rapide admin/cliente, card informative e indicatori dashboard; la sidebar desktop resta coerente ma non stravolta. Nessuna emoji come icona principale e nessuna immagine esterna.
+
+
+## Dashboard cliccabile
+
+Dashboard amministratore e cliente sono navigabili toccando direttamente card e avvisi, con freccia di affordance, aree touch ampie e focus visibile da tastiera:
+
+- **Avvisi** apre un pannello con approvazioni, ordini nuovi, ordini di oggi, messaggi, HACCP, lotti in scadenza, ingredienti sotto soglia, incassi e centro notifiche; ogni riga porta alla sezione collegata.
+- KPI admin: **Ordini** apre gli ordini nuovi/da gestire, **Fatturato** le statistiche, **Basi in magazzino** il magazzino e **Messaggi** la chat.
+- **Da fare oggi** collega approvazioni, ordini filtrati per stato/data, chat, HACCP, lotti, ingredienti e fatture.
+- Cliente: card **Ordini in corso**, **Consegne/Ritiri**, **Da pagare**, **Messaggi** e, solo per i privati, **Fidelity**; anche la striscia Fidelity in dashboard è interamente cliccabile.
+- Le notifiche nel centro notifiche sono cliccabili e aprono la sezione indicata dalla notifica.
+- Card cliccabili coerenti anche in Magazzino, Statistiche e costi/margini.
+
+Prezzi, logo originale, funzioni e RLS restano invariati.

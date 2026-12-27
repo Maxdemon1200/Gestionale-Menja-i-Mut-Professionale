@@ -372,3 +372,42 @@ button{min-height:48px}button.small{min-height:44px;padding:9px 13px}
   .bottom-nav .app-icon{--icon-size:39px}.bottom-nav button{font-size:.66rem}
 }
 @media(prefers-reduced-motion:reduce){.app-icon,.more-item:active .app-icon,.bottom-nav button:active .app-icon{transition:none;transform:none}}
+
+/* Dashboard cliccabile: KPI, avvisi e scorciatoie touch/tastiera */
+.clickable-card{position:relative;display:flex;align-items:flex-start;gap:13px;width:100%;min-height:118px;text-align:left;color:inherit;cursor:pointer;transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease;-webkit-tap-highlight-color:transparent}
+.clickable-card:hover{transform:translateY(-2px);border-color:rgba(232,200,119,.55);box-shadow:0 20px 46px rgba(0,0,0,.34)}
+.clickable-card:active{transform:scale(.985)}
+.clickable-card:focus-visible,.alert-row:focus-visible,.clickable-strip:focus-visible,.hero-summary button:focus-visible,.text-action:focus-visible{outline:3px solid var(--gold2);outline-offset:3px}
+.clickable-card .app-icon{flex:0 0 auto}
+.clickable-card-body{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px;padding-right:18px}
+.clickable-card-title{font-weight:900;color:var(--cream2);line-height:1.2}
+.clickable-card .kpi{line-height:1.08;overflow-wrap:anywhere}
+.clickable-card-sub{display:block;line-height:1.35}
+.card-chevron{position:absolute;right:14px;top:50%;transform:translateY(-50%);font-size:1.9rem;line-height:1;font-weight:300;color:var(--gold2);opacity:.9}
+.clickable-card:hover .card-chevron,.alert-row:hover .card-chevron{transform:translate(2px,-50%)}
+.alert-kpi{border-color:rgba(248,113,113,.42)}
+.text-action{background:transparent;border:0;color:var(--gold2);font-weight:900;padding:10px 4px;min-height:44px}
+.modal-intro{margin-top:0}
+.alert-list{display:grid;gap:10px}
+.alert-row{position:relative;display:flex;align-items:center;gap:13px;width:100%;min-height:72px;padding:13px 42px 13px 14px;text-align:left;border-radius:20px;background:linear-gradient(150deg,rgba(40,33,20,.94),rgba(19,18,15,.97));border:1px solid rgba(232,200,119,.2);color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.alert-row:hover{border-color:rgba(232,200,119,.55)}
+.alert-row:active{transform:scale(.99)}
+.alert-row-body{display:flex;flex:1;min-width:0;flex-direction:column;gap:2px}
+.alert-row-body strong{color:var(--cream2)}
+.alert-row-body small{color:var(--muted2);line-height:1.35;overflow-wrap:anywhere}
+.alert-row-value{font-size:1.25rem;font-weight:950;color:var(--gold2);white-space:nowrap}
+.notification-row.unread{border-color:rgba(232,200,119,.62);box-shadow:inset 4px 0 0 var(--gold2)}
+.clickable-strip{width:100%;text-align:left;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.clickable-strip:hover{border-color:rgba(232,200,119,.62)}
+.clickable-strip:active{transform:scale(.992)}
+.tap-hint{display:inline-flex;margin-top:12px;color:var(--gold2);font-weight:950}
+.hero-summary{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.hero-summary button{min-height:44px;padding:8px 11px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(232,200,119,.28);color:inherit;font-weight:850}
+@media(max-width:760px){
+  .clickable-card{min-height:126px;padding:15px 34px 15px 15px}
+  .clickable-card .app-icon{--icon-size:44px}
+  .card-chevron{right:11px}
+  .alert-row{min-height:76px}
+  .section-head{flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){.clickable-card,.alert-row,.clickable-strip{transition:none}.clickable-card:hover,.clickable-card:active,.alert-row:active,.clickable-strip:active{transform:none}}
