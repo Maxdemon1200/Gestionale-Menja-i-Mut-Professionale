@@ -367,3 +367,8 @@ Su smartphone admin e cliente vedono un’interfaccia da vera app Menja i Mut: h
 ## Esci / Cambia account
 
 Il pulsante **Esci / Cambia account** è sempre ben visibile: nell'header su smartphone, in alto nel menu **Altro** sotto nome, email e ruolo dell'account collegato, e nella sidebar desktop. L'uscita è immediata, senza passaggi macchinosi: chiude la sessione Supabase, blocca di nuovo i movimenti di magazzino, pulisce lo stato locale dell'account precedente e riporta alla schermata di accesso per entrare con un altro account. I dati del gestionale non vengono cancellati.
+
+
+## Icone telefono stile iOS premium
+
+Il sistema di icone mobile usa glifi SVG coerenti dentro contenitori squircle con gradienti raffinati, luce vetro e ombre morbide. La base resta nero/oro Menja i Mut, con accenti colore sobri per riconoscere subito home, ordini, produzione, chat, ingredienti, magazzino, HACCP, Fidelity, clienti, consegne, fatture, statistiche, notifiche, impostazioni ed Esci. Le icone sono applicate a bottom navigation, menu **Altro** in griglia tipo schermata app iPhone, azioni rapide admin/cliente, card informative e indicatori dashboard; la sidebar desktop resta coerente ma non stravolta. Nessuna emoji come icona principale e nessuna immagine esterna.

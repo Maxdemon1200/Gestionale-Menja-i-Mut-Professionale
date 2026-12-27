@@ -263,7 +263,7 @@ function openMoreMenu(){
   openModal(isAdmin()?'Menu Menja i Mut':'La mia area',`<div class="more-profile"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>
   ${logoutButton('logout-btn logout-btn-large')}
   <div class="more-grid">${items.map(([id,label])=>`<button class="more-item ${section===id?'active':''}" data-more-section="${id}">${navIcon(id)}<span>${esc(label)}</span>${navBadge(id)?`<span class="badge">${navBadge(id)}</span>`:''}</button>`).join('')}</div>
-  <div class="more-actions"><button onclick="closeModal();showNotifications()">Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</button><button onclick="enableNotifications()">Attiva notifiche</button></div>`);
+  <div class="more-actions"><button onclick="closeModal();showNotifications()">${navIcon('notifications')}<span>Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</span></button><button onclick="enableNotifications()">${navIcon('settings')}<span>Attiva notifiche</span></button></div>`);
   document.querySelectorAll('[data-more-section]').forEach(b=>b.onclick=()=>{closeModal();section=b.dataset.moreSection;render();window.scrollTo({top:0,behavior:'smooth'});});
 }
 function enhanceResponsiveTables(root=document){
@@ -288,12 +288,12 @@ function render(){
       <p>${isAdmin()?'Amministratore':esc(myCustomer()?.name||profile.full_name||'Cliente')}</p></div>
       <section class="account-card" aria-label="Account collegato"><div class="account-card-head"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>${logoutButton('logout-btn logout-btn-sidebar')}</section>
       <nav class="nav">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" aria-current="${section===id?'page':'false'}">${navIcon(id)}<span>${label}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}${id==='approvals'&&state.profiles.some(p=>!p.approved)?`<span class="badge">${state.profiles.filter(p=>!p.approved).length}</span>`:''}</button>`).join('')}</nav>
-      <div class="form"><button onclick="enableNotifications()">Attiva notifiche</button></div>
+      <div class="form"><button class="sidebar-settings" onclick="enableNotifications()">${navIcon('settings')}<span>Attiva notifiche</span></button></div>
       <p class="muted" style="font-size:.82rem">${HAS_SUPABASE?'Dati protetti da Supabase RLS':'Modalità demo locale'}</p>
     </aside>
     <main class="main">
       <header class="app-header"><button class="app-brand" onclick="go('dashboard')" aria-label="Vai alla home"><img src="assets/logo-originale.jpg" alt=""><span><strong>Menja i Mut</strong><small>${isAdmin()?'Pizza Lab · Admin':esc(myCustomer()?.type==='azienda'?'Area azienda':'Area privata')}</small></span></button>
-      <div class="app-header-actions"><span class="online-dot" title="Area sicura attiva" aria-label="Area sicura attiva"></span><button class="icon-btn" onclick="showNotifications()" aria-label="Apri notifiche">${navIcon('chat')}${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button>${logoutButton('logout-btn logout-btn-header','Esci')}<button class="avatar-btn" onclick="openMoreMenu()" aria-label="Apri profilo e menu Altro"><span class="avatar">${esc(initials())}</span></button></div></header>
+      <div class="app-header-actions"><span class="online-dot" title="Area sicura attiva" aria-label="Area sicura attiva"></span><button class="icon-btn" onclick="showNotifications()" aria-label="Apri notifiche">${navIcon('notifications')}${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button>${logoutButton('logout-btn logout-btn-header','Esci')}<button class="avatar-btn" onclick="openMoreMenu()" aria-label="Apri profilo e menu Altro"><span class="avatar">${esc(initials())}</span></button></div></header>
       <div class="topbar"><div><h1>${esc(items.find(i=>i[0]===section)?.[1]||'Gestionale')}</h1>
       <p>${isAdmin()?'Controllo completo di Menja i Mut':'Vedi solo ordini, consegne, fatture e chat della tua area'}</p></div>
       <div class="row desktop-actions"><button class="pill" onclick="showNotifications()" aria-label="Apri notifiche">${unreadNotifications()} notifiche</button><button onclick="refresh()">Aggiorna</button></div></div>
@@ -334,9 +334,41 @@ function table(headers,rows){
 function statusPill(s){ return `<span class="pill ${['consegnato','ritirato','pagata','completata','in_magazzino'].includes(s)?'green':['annullato','scaduta','bloccato'].includes(s)?'red':''}">${esc(String(s||'').replaceAll('_',' '))}</span>`; }
 
 function navIcon(id){
-  const paths={dashboard:'M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z','new-order':'M12 5v14M5 12h14',orders:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',deliveries:'M3 7h11v10H3zM14 10h4l3 3v4h-7zM7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm11 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',invoices:'M7 3h10v18l-2.5-1.5L12 21l-2.5-1.5L7 21zM10 8h4M10 12h4',fidelity:'M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.5 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z',chat:'M21 12a8 8 0 0 1-8 8H4l2.2-3.2A8 8 0 1 1 21 12zM8.5 11h.01M12 11h.01M15.5 11h.01',production:'M4 18h16M6 18v-5a6 6 0 0 1 12 0v5M12 7V4M9 4h6',more:'M5 12h.01M12 12h.01M19 12h.01',approvals:'M5 12l4 4L19 6',customers:'M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19 19a3 3 0 0 0-2-2.8M17.5 4.3a3.5 3.5 0 0 1 0 6.4',products:'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',lots:'M4 7h16M6 7v13h12V7M9 11h6M9 15h4',ingredients:'M12 3c3 4 6 6.5 6 10a6 6 0 1 1-12 0c0-3.5 3-6 6-10z',warehouse:'M3 21V9l9-5 9 5v12M7 21v-8h10v8M7 17h10',haccp:'M9 4h6l1 2h3v15H5V6h3zM9 13l2 2 4-4',stats:'M5 20V10M12 20V4M19 20v-7',backup:'M12 4v11M7 10l5 5 5-5M5 20h14',logout:'M10 17l5-5-5-5M15 12H3M21 19V5a2 2 0 0 0-2-2h-6'};
-  const d=paths[id]||'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z';
-  return `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+  const glyphs={
+    dashboard:'<path d="M4.5 10.8 12 4l7.5 6.8"/><path d="M6.5 9.5V20h11V9.5"/><path class="icon-fill" d="M10 20v-5.2a2 2 0 0 1 4 0V20z"/>',
+    'new-order':'<circle cx="12" cy="12" r="8.2"/><path d="M12 8v8M8 12h8"/>',
+    orders:'<path d="M6.5 3.8h11v16.4l-2.75-1.7L12 20.2l-2.75-1.7-2.75 1.7z"/><path d="M9.2 8h5.6M9.2 11.5h5.6"/><path class="icon-fill" d="m9.3 15.2 1.7 1.7 3.7-3.9 1.2 1.2-4.9 5.1-2.9-2.9z"/>',
+    deliveries:'<path d="M3.5 7h10.7v9.5H3.5z"/><path d="M14.2 10h3.4l2.9 3.2v3.3h-6.3"/><circle class="icon-fill" cx="7" cy="18" r="1.8"/><circle class="icon-fill" cx="17.2" cy="18" r="1.8"/><path d="M8.8 18h6.6"/>',
+    invoices:'<path d="M7 3.8h10v16.4l-2.5-1.5L12 20.2l-2.5-1.5L7 20.2z"/><path d="M12 7.2v8.6M14.8 9.1c-.55-.75-1.55-1.1-2.8-1.1-1.55 0-2.6.75-2.6 1.85 0 2.7 5.5 1.35 5.5 3.75 0 1.15-1.15 1.9-2.9 1.9-1.35 0-2.45-.45-3.05-1.25"/>',
+    fidelity:'<path d="M12 20.3S4.7 15.7 3.2 11.2C2 7.6 4.5 4.3 7.8 4.3c1.7 0 3.3.9 4.2 2.3.9-1.4 2.5-2.3 4.2-2.3 3.3 0 5.8 3.3 4.6 6.9C19.3 15.7 12 20.3 12 20.3z"/><path class="icon-fill" d="m12 8.1.95 1.95 2.15.3-1.55 1.5.37 2.13L12 13l-1.92 1.02.37-2.13-1.55-1.5 2.15-.3z"/>',
+    chat:'<path d="M20.5 11.8a7.8 7.8 0 0 1-7.8 7.8c-1.15 0-2.25-.22-3.25-.64L4 20l1.15-4.9A7.8 7.8 0 1 1 20.5 11.8z"/><circle class="icon-fill" cx="8.4" cy="11.8" r="1.05"/><circle class="icon-fill" cx="12" cy="11.8" r="1.05"/><circle class="icon-fill" cx="15.6" cy="11.8" r="1.05"/>',
+    production:'<path d="M4 19h16"/><path d="M6 19v-4.7a6 6 0 0 1 12 0V19"/><path d="M12 8.3V5.4M9.2 5.4h5.6"/><path class="icon-soft" d="M8.2 16.7c1.15-.85 2.4-1.28 3.8-1.28s2.65.43 3.8 1.28"/>',
+    more:'<rect x="4" y="4" width="6.4" height="6.4" rx="2"/><rect x="13.6" y="4" width="6.4" height="6.4" rx="2"/><rect x="4" y="13.6" width="6.4" height="6.4" rx="2"/><rect class="icon-fill" x="13.6" y="13.6" width="6.4" height="6.4" rx="2"/>',
+    approvals:'<circle cx="10.2" cy="8" r="3.6"/><path d="M4.2 20c.65-3.25 2.95-5 6-5 1.2 0 2.3.28 3.2.82"/><path class="icon-fill" d="m14.2 17.4 1.9 1.9 4.2-4.5 1.35 1.25-5.55 5.95-3.25-3.25z"/>',
+    customers:'<circle cx="9" cy="8" r="3.7"/><path d="M3.5 20c.55-3.5 2.65-5.3 5.5-5.3s4.95 1.8 5.5 5.3"/><path d="M15.7 5.1a3.7 3.7 0 0 1 0 5.8M17.8 15.1c1.65.75 2.55 2.35 2.85 4.9"/>',
+    products:'<path d="M12 3.5 20 7.6v8.8l-8 4.1-8-4.1V7.6z"/><path d="m4.3 7.8 7.7 3.9 7.7-3.9M12 11.7v8.5"/><path class="icon-fill" d="M9.2 5.9 12 4.5l2.8 1.4-2.8 1.45z"/>',
+    lots:'<path d="M5 4.5h11.5L20 8v11.5H5z"/><path d="M16.5 4.5V8H20"/><circle cx="9" cy="11" r="1.35"/><path d="M9 12.4 14.8 18M13.5 11.5h3M13.5 14.5h3"/>',
+    ingredients:'<path d="M12 3.2c2.9 3.8 5.8 6.25 5.8 9.7a5.8 5.8 0 1 1-11.6 0C6.2 9.45 9.1 7 12 3.2z"/><path class="icon-soft" d="M9.2 14.2a2.9 2.9 0 0 0 2.15 3.15"/>',
+    warehouse:'<path d="M3.5 20.5v-11L12 4l8.5 5.5v11"/><path d="M7 20.5v-8h10v8M7 16.5h10M7 12.5h10"/><path class="icon-fill" d="M10.2 20.5v-2.7h3.6v2.7z"/>',
+    haccp:'<path d="M9 4.2h6l.8 2.1h3v13.9H5.2V6.3h3z"/><rect x="9" y="3.2" width="6" height="3.4" rx="1.4"/><path class="icon-fill" d="m8.6 14.1 2.15 2.15 4.65-4.9 1.3 1.25-5.95 6.25-3.45-3.45z"/>',
+    stats:'<path d="M4 20.2h16.5"/><rect class="icon-soft" x="5.2" y="12" width="3.2" height="6.8" rx="1"/><rect x="10.4" y="7.2" width="3.2" height="11.6" rx="1"/><rect class="icon-fill" x="15.6" y="4.2" width="3.2" height="14.6" rx="1"/>',
+    backup:'<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 3.8v4.6h-4.6"/><path class="icon-fill" d="M12 8.2 8.9 11.3l1.25 1.25L11.2 11.5v5.3h1.6v-5.3l1.05 1.05 1.25-1.25z"/>',
+    notifications:'<path d="M18 16.2v-5.1a6 6 0 1 0-12 0v5.1L4.3 19h15.4z"/><path d="M10 20.2a2.25 2.25 0 0 0 4 0"/><circle class="icon-fill" cx="17.8" cy="5.2" r="2.15"/>',
+    settings:'<circle cx="12" cy="12" r="3.15"/><path d="M12 3.4v2.6M12 18v2.6M3.4 12H6M18 12h2.6M5.9 5.9l1.85 1.85M16.25 16.25l1.85 1.85M18.1 5.9l-1.85 1.85M7.75 16.25 5.9 18.1"/>',
+    logout:'<path d="M14.5 4.5h3.2a2.3 2.3 0 0 1 2.3 2.3v10.4a2.3 2.3 0 0 1-2.3 2.3h-3.2"/><path d="M10.8 16.8 15.6 12l-4.8-4.8M15.2 12H4"/>',
+    lock:'<rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8.2 10V7.8a3.8 3.8 0 0 1 7.6 0V10"/><circle class="icon-fill" cx="12" cy="14.3" r="1.35"/><path d="M12 15.4v1.7"/>'
+  };
+  const palette={
+    dashboard:['#f7df9f','#b9822e'], 'new-order':['#ffe29a','#d97706'], orders:['#f6c453','#b45309'],
+    deliveries:['#7dd3fc','#0369a1'], invoices:['#a7f3d0','#047857'], fidelity:['#fda4af','#be123c'],
+    chat:['#6ee7b7','#047857'], production:['#fdba74','#c2410c'], more:['#e7e5e4','#57534e'],
+    approvals:['#86efac','#15803d'], customers:['#93c5fd','#1d4ed8'], products:['#fcd34d','#92400e'],
+    lots:['#c4b5fd','#6d28d9'], ingredients:['#fde68a','#b45309'], warehouse:['#fbbf24','#78350f'],
+    haccp:['#5eead4','#0f766e'], stats:['#a5b4fc','#4338ca'], backup:['#d6d3d1','#44403c'],
+    notifications:['#fca5a5','#b91c1c'], settings:['#e7e5e4','#57534e'], logout:['#fca5a5','#991b1b'], lock:['#f7df9f','#92400e']
+  };
+  const [a,b]=palette[id]||palette.dashboard;
+  return `<span class="app-icon icon-${id}" style="--icon-a:${a};--icon-b:${b}" aria-hidden="true"><svg class="nav-icon" viewBox="0 0 24 24" focusable="false">${glyphs[id]||glyphs.dashboard}</svg></span>`;
 }
 function shortNavLabel(id,label){ return {dashboard:'Home','new-order':'Ordina',orders:'Ordini',production:'Produci',deliveries:'Ritiri',invoices:'Fatture',fidelity:'Fidelity',chat:'Chat',more:'Altro'}[id]||label; }
 function emptyState(title,text,action='',sectionName=''){
@@ -401,11 +433,11 @@ function viewDashboard(){
     ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>`;
   }
   return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>Buongiorno, Massimo</h2><p>${orders.filter(o=>o.status==='nuovo').length} nuovi ordini · ${unreadChat()} messaggi da leggere</p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button></div></section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
-    <div class="card kpi-card"><h3>Ordini</h3><div class="kpi">${orders.length}</div><p class="muted">${orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length} da gestire</p></div>
-    <div class="card kpi-card"><h3>Fatturato ordini</h3><div class="kpi">${euro(revenue)}</div></div>
-    <div class="card kpi-card"><h3>Basi in magazzino</h3><div class="kpi">${bases}</div><p class="muted">${state.lots.filter(l=>l.status==='in_magazzino').length} lotti disponibili</p></div>
-    <div class="card kpi-card"><h3>Avvisi</h3><div class="kpi">${low.length+state.profiles.filter(p=>!p.approved).length}</div><p class="muted">scorte basse / approvazioni</p></div>
-    <div class="card kpi-card"><h3>Messaggi non letti</h3><div class="kpi">${unreadChat()}</div><button class="primary" onclick="go('chat')">Apri chat</button></div>
+    <div class="card kpi-card">${navIcon('orders')}<h3>Ordini</h3><div class="kpi">${orders.length}</div><p class="muted">${orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length} da gestire</p></div>
+    <div class="card kpi-card">${navIcon('invoices')}<h3>Fatturato ordini</h3><div class="kpi">${euro(revenue)}</div></div>
+    <div class="card kpi-card">${navIcon('warehouse')}<h3>Basi in magazzino</h3><div class="kpi">${bases}</div><p class="muted">${state.lots.filter(l=>l.status==='in_magazzino').length} lotti disponibili</p></div>
+    <div class="card kpi-card">${navIcon('notifications')}<h3>Avvisi</h3><div class="kpi">${low.length+state.profiles.filter(p=>!p.approved).length}</div><p class="muted">scorte basse / approvazioni</p></div>
+    <div class="card kpi-card">${navIcon('chat')}<h3>Messaggi non letti</h3><div class="kpi">${unreadChat()}</div><button class="primary" onclick="go('chat')">Apri chat</button></div>
   </div>
   ${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
   ${ordersTable(orders.slice(-8).reverse())}</section>`;
@@ -766,7 +798,7 @@ function viewWarehouse(){
   const bases=state.lots.reduce((a,l)=>a+Number(l.quantity_available||0),0);
   const movements=warehouseMovementsUnlocked
     ? `<section class="section"><div class="section-head"><h2>Movimenti</h2><button onclick="lockWarehouseMovements()">Blocca movimenti</button></div>${table(['Data','Tipo','Descrizione','Quantità','Note'],[...state.stock_movements].reverse().map(m=>`<tr><td>${fmtDate(m.movement_date||m.created_at)}</td><td>${esc(m.item_type)}</td><td>${esc(m.description)}</td><td>${m.quantity}</td><td>${esc(m.notes||'')}</td></tr>`))}</section>`
-    : `<section class="section"><div class="card warehouse-lock"><div class="warehouse-lock-icon" aria-hidden="true">🔒</div><div><h2>Movimenti protetti</h2><p class="muted">Inserisci la password amministratore per vedere i movimenti di magazzino. Lo sblocco resta attivo solo per questa sessione del browser.</p>
+    : `<section class="section"><div class="card warehouse-lock"><div class="warehouse-lock-icon" aria-hidden="true">${navIcon('lock')}</div><div><h2>Movimenti protetti</h2><p class="muted">Inserisci la password amministratore per vedere i movimenti di magazzino. Lo sblocco resta attivo solo per questa sessione del browser.</p>
       ${warehouseMovementsError?`<div class="notice error" role="alert">${esc(warehouseMovementsError)}</div>`:''}
       <form class="warehouse-unlock-form" onsubmit="unlockWarehouseMovements(event)"><label>Password movimenti<input name="warehouse_password" type="password" inputmode="numeric" autocomplete="current-password" required autofocus></label><button class="primary" type="submit">Sblocca movimenti</button></form></div></div></section>`;
   return `<div class="grid"><div class="card"><h3>Basi disponibili</h3><div class="kpi">${bases}</div></div>
