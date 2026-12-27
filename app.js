@@ -22,7 +22,7 @@ const WAREHOUSE_MOVEMENTS_HASH = 'c18bc338f9f5f90e6311172d51515b7195767d1330bc11
 let warehouseMovementsUnlocked = sessionStorage.getItem('menja-warehouse-movements-unlocked') === '1';
 let warehouseMovementsError = '';
 let state = Object.fromEntries(TABLES.map(t => [t, []]));
-let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, selectedCustomerId = null, pendingOrderCustomerId = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:'',suppliers:'',customerHistory:'',customerHistoryStatus:'tutti',customerHistoryPeriod:'tutti'};
+let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, selectedCustomerId = null, pendingOrderCustomerId = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',orderPayment:'tutti',fidelity:'',ingredients:'',suppliers:'',customerHistory:'',customerHistoryStatus:'tutti',customerHistoryPeriod:'tutti',customerHistoryPayment:'tutti'};
 const app = document.getElementById('app');
 const $ = (s, r=document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -735,7 +735,7 @@ function customerOrderCards(orders){
     return `<article class="order-card">
       <div class="order-card-head"><div><span class="eyebrow">${esc(o.fulfillment||'Ordine')} · ${fmtDate(o.requested_date)}${isAdmin()&&o.time_slot?' · '+esc(o.time_slot):''}</span><h3>${qty?qty+' basi precotte':'Ordine Menja i Mut'}</h3><p>${esc(items.map(i=>i.product_name).join(', ')||'Base pizza precotta')}</p></div><div class="order-total"><strong>${euro(o.total)}</strong>${statusPill(o.status)}</div></div>
       ${orderTimeline(o.status)}
-      <div class="order-meta"><span>Ordinato il ${fmtDate(o.created_at)}</span>${lotText?`<span>Lotti: ${esc(lotText)}</span>`:'<span>Lotti in assegnazione</span>'}</div>
+      <div class="order-meta">${orderPaymentBadge(o)}<span>Ordinato il ${fmtDate(o.created_at)}</span>${lotText?`<span>Lotti: ${esc(lotText)}</span>`:'<span>Lotti in assegnazione</span>'}</div>
       <div class="order-actions"><button class="primary" onclick="orderDetails('${o.id}')">Dettagli</button><button onclick="printOrder('${o.id}')">Conferma</button>${o.status!=='annullato'?`<button onclick="repeatOrder('${o.id}')">Ripeti ordine</button>`:''}${o.status==='nuovo'?`<button class="danger" onclick="cancelOwnOrder('${o.id}')">Annulla</button>`:''}</div>
     </article>`;}).join('')}</div>`;
 }
@@ -779,6 +779,8 @@ function viewDashboard(){
   return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>${new Date().getHours()<12?'Buongiorno':new Date().getHours()<18?'Buon pomeriggio':'Buonasera'}, ${esc(String(accountName()).trim().split(/\s+/)[0]||'Massimo')}</h2><p class="hero-summary"><button type="button" onclick="goOrdersFiltered('nuovo')">${orders.filter(o=>o.status==='nuovo').length} nuovi ordini <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="go('chat')">${unreadChat()} messaggi da leggere <span aria-hidden="true">›</span></button></p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button></div></section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
     ${clickableCard({icon:'orders',title:'Ordini',value:orders.length,sub:orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length+' da gestire · tocca per aprire',action:orders.some(o=>o.status==='nuovo')?"goOrdersFiltered('nuovo')":"goOrdersFiltered('tutti')",label:'Apri ordini da gestire',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(revenue),sub:'totale storico · statistiche e margini',action:"go('stats')",label:'Apri statistiche e fatturato',cls:'kpi-card'})}
+    ${clickableCard({icon:'invoices',title:'Incassato',value:euro(paymentSummaryForOrders(orders).paid),sub:'pagamenti ordini registrati',action:"goOrdersPaymentFiltered('pagato')",label:'Apri ordini pagati',cls:'kpi-card'})}
+    ${clickableCard({icon:'invoices',title:'Da incassare',value:euro(paymentSummaryForOrders(orders).residual),sub:paymentSummaryForOrders(orders).openCount+' ordini/fatture da saldare',action:"goOrdersPaymentFiltered('da_pagare')",label:'Apri ordini da pagare',cls:'kpi-card alert-kpi'})}
     ${clickableCard({icon:'warehouse',title:'Basi in magazzino',value:bases,sub:state.lots.filter(l=>l.status==='in_magazzino').length+' lotti disponibili',action:"go('warehouse')",label:'Apri magazzino basi',cls:'kpi-card'})}
     ${clickableCard({icon:'notifications',title:'Avvisi',value:dashboardAlertItems().filter(i=>Number(i.value)>0).length+unreadNotifications(),sub:'scorte, approvazioni e notifiche',action:'openDashboardAlerts()',label:'Apri avvisi e cose da fare',cls:'kpi-card alert-kpi'})}
     ${clickableCard({icon:'chat',title:'Messaggi non letti',value:unreadChat(),sub:'apri le chat clienti',action:"go('chat')",label:'Apri chat clienti',cls:'kpi-card'})}
@@ -787,7 +789,8 @@ function viewDashboard(){
   ${ordersTable(orders.slice(0,8))}</section>`;
 }
 function go(s){ section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); }
-function goOrdersFiltered(status='tutti',query=''){ filters.orderStatus=status; filters.orders=query; go('orders'); }
+function goOrdersFiltered(status='tutti',query='',payment='tutti'){ filters.orderStatus=status; filters.orders=query; filters.orderPayment=payment; go('orders'); }
+function goOrdersPaymentFiltered(payment='da_pagare'){ goOrdersFiltered('tutti','',payment); }
 function goTodayOrders(){ goOrdersFiltered('tutti',todayISO()); }
 function clickableCard({icon='',title,value,sub='',action,label='',cls=''}){
   const aria=label||`Apri ${title}`;
@@ -806,7 +809,7 @@ function dashboardAlertItems(){
   const todayOrders=state.orders.filter(o=>o.requested_date===today&&!['consegnato','ritirato','annullato'].includes(o.status)).length;
   const expiring=state.lots.filter(l=>Number(l.quantity_available)>0&&l.expiry_date<=soon).length;
   const lowIngredients=state.ingredients.filter(i=>state.ingredient_lots.filter(l=>l.ingredient_id===i.id).reduce((a,l)=>a+Number(l.quantity_available||0),0)<=Number(i.min_stock||0)).length;
-  const unpaid=state.invoices.filter(i=>Number(i.amount)>Number(i.paid_amount||0)&&i.status!=='annullata');
+  const unpaidSummary=paymentSummaryForOrders(state.orders);
   const haccp=state.haccp_days.find(d=>d.day===today); const checks=haccp?state.haccp_checks.filter(c=>c.day_id===haccp.id):[];
   const haccpPct=checks.length?Math.round(checks.filter(c=>c.done).length/checks.length*100):0;
   return [
@@ -817,7 +820,7 @@ function dashboardAlertItems(){
     {icon:'haccp',title:'HACCP oggi',value:haccp?haccpPct+'%':'Da aprire',sub:haccp?(haccp.closed?'giornata chiusa':'checklist in corso'):'apri la checklist',action:"go('haccp')"},
     {icon:'lots',title:'Lotti in scadenza',value:expiring,sub:'entro 7 giorni o scaduti',action:"go('lots')"},
     {icon:'ingredients',title:'Ingredienti sotto soglia',value:lowIngredients,sub:'da controllare o riordinare',action:"go('ingredients')"},
-    {icon:'invoices',title:'Da incassare',value:euro(unpaid.reduce((a,i)=>a+Number(i.amount)-Number(i.paid_amount||0),0)),sub:unpaid.length+' fatture aperte',action:"go('invoices')"},
+    {icon:'invoices',title:'Da incassare',value:euro(unpaidSummary.residual),sub:unpaidSummary.openCount+' ordini/fatture da saldare',action:"goOrdersPaymentFiltered('da_pagare')"},
     {icon:'fidelity',title:'Menja Club',value:menjaClubRequests().length,sub:'richieste privati da attivare',action:"go('fidelity')"}
   ];
 }
@@ -954,29 +957,88 @@ function customerOrderRows(customerId){
 }
 function orderItemsOf(orderId){ return state.order_items.filter(i=>i.order_id===orderId); }
 function orderBases(orderId){ return orderItemsOf(orderId).reduce((a,i)=>a+Number(i.quantity||0),0); }
-function orderInvoice(orderId){ return state.invoices.find(i=>i.order_id===orderId)||null; }
+function orderInvoices(orderId){
+  return state.invoices.filter(i=>i.order_id===orderId)
+    .sort((a,b)=>(a.status==='annullata')-(b.status==='annullata')||new Date(a.created_at||a.issue_date||0)-new Date(b.created_at||b.issue_date||0));
+}
+function orderInvoice(orderId){ return orderInvoices(orderId).find(i=>i.status!=='annullata')||orderInvoices(orderId)[0]||null; }
+function activePayments(rows){ return (rows||[]).filter(p=>!p.voided_at); }
 function orderPayments(order){
-  const invoice=orderInvoice(order.id);
-  return invoice?state.payments.filter(p=>p.invoice_id===invoice.id).sort((a,b)=>new Date(b.paid_at||b.created_at||0)-new Date(a.paid_at||a.created_at||0)):[];
+  const invoiceIds=new Set(orderInvoices(order.id).map(i=>i.id));
+  return state.payments.filter(p=>p.order_id===order.id||invoiceIds.has(p.invoice_id))
+    .sort((a,b)=>new Date(b.paid_at||b.created_at||0)-new Date(a.paid_at||a.created_at||0));
+}
+function orderPaymentInfo(order){
+  const invoices=orderInvoices(order.id).filter(i=>i.status!=='annullata');
+  const payments=orderPayments(order);
+  const active=activePayments(payments);
+  if(order.status==='annullato'){
+    const paid=roundMoney(invoices.reduce((a,i)=>a+Number(i.paid_amount||0),0));
+    return {status:'cancelled',paid:false,partial:false,total:roundMoney(order.total||0),paidAmount:paid,residual:0,invoices,payments,activePayments:active,label:'Ordine annullato'};
+  }
+  const invoiceTotal=roundMoney(invoices.reduce((a,i)=>a+Number(i.amount||0),0));
+  const total=roundMoney(Math.max(Number(order.total||0),invoiceTotal));
+  const paidAmount=roundMoney(invoices.length
+    ? invoices.reduce((a,i)=>a+Number(i.paid_amount||0),0)
+    : active.reduce((a,p)=>a+Number(p.amount||0),0));
+  const residual=roundMoney(Math.max(0,total-paidAmount));
+  const status=residual<=0?'paid':paidAmount>0?'partial':'unpaid';
+  const label=status==='paid'?'Pagato':status==='partial'?'Pagato in parte · restano '+euro(residual):'Da pagare · '+euro(residual);
+  return {status,paid:status==='paid',partial:status==='partial',total,paidAmount,residual,invoices,payments,activePayments:active,label};
+}
+function paymentSummaryForOrders(orders,customerId=null){
+  const valid=(orders||[]).filter(o=>o.status!=='annullato'&&(!customerId||o.customer_id===customerId));
+  const linkedInvoiceIds=new Set();
+  let total=0,paid=0,residual=0,openCount=0;
+  valid.forEach(order=>{
+    const info=orderPaymentInfo(order);
+    info.invoices.forEach(i=>linkedInvoiceIds.add(i.id));
+    total+=info.total; paid+=info.paidAmount; residual+=info.residual;
+    if(info.residual>0) openCount++;
+  });
+  // Fatture non collegate a un ordine (es. Menja Club): conteggiate una sola volta.
+  state.invoices.filter(i=>i.status!=='annullata'&&!linkedInvoiceIds.has(i.id)&&(!customerId||i.customer_id===customerId)).forEach(i=>{
+    const amount=Number(i.amount||0), paidAmount=Number(i.paid_amount||0), due=Math.max(0,amount-paidAmount);
+    total+=amount; paid+=paidAmount; residual+=due;
+    if(due>0) openCount++;
+  });
+  total=roundMoney(total); paid=roundMoney(paid); residual=roundMoney(residual);
+  return {total,paid,residual,openCount,
+    label:total<=0?'Nessun importo da incassare':residual>0?euro(residual)+' da incassare':'Tutto pagato'};
 }
 function customerPaymentSummary(customerId){
-  const invoices=state.invoices.filter(i=>i.customer_id===customerId&&i.status!=='annullata');
-  const total=invoices.reduce((a,i)=>a+Number(i.amount||0),0);
-  const paid=invoices.reduce((a,i)=>a+Number(i.paid_amount||0),0);
-  const residual=Math.max(0,roundMoney(total-paid));
-  const open=invoices.filter(i=>Number(i.amount||0)>Number(i.paid_amount||0));
-  return {invoices,total:roundMoney(total),paid:roundMoney(paid),residual,openCount:open.length,
-    label:!invoices.length?'Nessuna fattura':residual>0?euro(residual)+' da incassare':'Tutto pagato'};
+  const summary=paymentSummaryForOrders(state.orders,customerId);
+  return {...summary,invoices:state.invoices.filter(i=>i.customer_id===customerId&&i.status!=='annullata')};
 }
-function orderPaymentLabel(order){
-  const invoice=orderInvoice(order.id);
-  if(order.status==='annullato') return 'Ordine annullato';
-  if(!invoice) return 'Fattura non creata';
-  const residual=Math.max(0,roundMoney(Number(invoice.amount||0)-Number(invoice.paid_amount||0)));
-  if(invoice.status==='annullata') return 'Fattura annullata';
-  if(residual<=0) return 'Pagato';
-  if(Number(invoice.paid_amount||0)>0) return 'Pagato in parte · restano '+euro(residual);
-  return 'Da pagare · '+euro(residual);
+function orderPaymentLabel(order){ return orderPaymentInfo(order).label; }
+function orderPaymentMatches(order,filter){
+  if(!filter||filter==='tutti') return true;
+  const info=orderPaymentInfo(order);
+  if(filter==='pagato') return info.status==='paid';
+  if(filter==='da_pagare') return ['unpaid','partial'].includes(info.status);
+  if(filter==='parziale') return info.status==='partial';
+  return true;
+}
+function orderPaymentBadge(order){
+  const info=orderPaymentInfo(order);
+  const cls=info.status==='paid'?'green':info.status==='partial'?'amber':info.status==='cancelled'?'red':'';
+  const icon=info.status==='paid'?'✓ ':info.status==='partial'?'◐ ':'';
+  return `<span class="pill ${cls} payment-pill">${icon}${esc(info.label)}</span>`;
+}
+function orderPaidToggle(order,context='list'){
+  const info=orderPaymentInfo(order);
+  if(!isAdmin()) return orderPaymentBadge(order);
+  const disabled=order.status==='annullato';
+  return `<label class="paid-toggle ${info.paid?'is-paid':info.partial?'is-partial':'is-unpaid'}" title="${disabled?'Ordine annullato':info.paid?'Togli la spunta per segnare non pagato':info.partial?'Completa o annulla i pagamenti registrati':'Segna ordine pagato'}">
+    <input type="checkbox" data-order-paid-toggle="${order.id}" ${info.paid?'checked':''} ${info.partial?'data-partial="1"':''} ${disabled?'disabled':''} aria-label="Pagato: ${esc(customerName(order.customer_id))}, ${esc(info.label)}" onchange="orderPaidToggleChanged(this,'${order.id}','${context}')">
+    <span class="paid-check" aria-hidden="true">${info.paid?'✓':info.partial?'–':''}</span>
+    <span class="paid-toggle-text"><strong>Pagato</strong><small>${esc(info.label)}</small></span>
+  </label>`;
+}
+function paymentHistoryHtml(order){
+  const payments=orderPayments(order);
+  if(!payments.length) return 'Nessun pagamento registrato';
+  return payments.map(p=>`<span class="${p.voided_at?'payment-voided':''}">${euro(p.amount)} · ${fmtDate(p.paid_at)}${p.method?' · '+esc(p.method):''}${p.source==='order_paid_checkbox'?' · spunta Pagato':''}${p.voided_at?' · <strong>annullato</strong>'+(p.void_reason?' ('+esc(p.void_reason)+')':''):''}</span>`).join('<br>');
 }
 function orderHistoryPeriodMatch(order,period){
   if(period==='tutti') return true;
@@ -1008,7 +1070,7 @@ function customerHistoryOrderCard(order){
   const delivery=state.deliveries.find(d=>d.order_id===order.id);
   const invoice=orderInvoice(order.id);
   const payments=orderPayments(order);
-  const paymentText=payments.length?payments.map(p=>`${euro(p.amount)} · ${fmtDate(p.paid_at)}${p.method?' · '+esc(p.method):''}`).join('<br>'):'Nessun pagamento registrato';
+  const paymentText=paymentHistoryHtml(order);
   return `<article class="customer-history-order">
     <div class="customer-history-order-head">
       <div><span class="eyebrow">${esc(order.fulfillment||'Ordine')} · ${fmtDate(order.requested_date)}</span>
@@ -1025,7 +1087,7 @@ function customerHistoryOrderCard(order){
       <div><dt>Consegna / ritiro</dt><dd>${esc(order.fulfillment||'—')} · ${fmtDate(delivery?.scheduled_date||order.requested_date)}${delivery?.status?' · '+esc(String(delivery.status).replaceAll('_',' ')):''}${delivery?.address||order.address?'<br>'+esc(delivery?.address||order.address):''}</dd></div>
       <div><dt>Lotti</dt><dd>${lotText?esc(lotText):'Da assegnare'}</dd></div>
       <div><dt>Fattura</dt><dd>${invoice?esc(invoice.number||'Da numerare')+' · '+esc(String(invoice.status||'').replaceAll('_',' '))+' · scadenza '+fmtDate(invoice.due_date):'Non creata'}</dd></div>
-      <div><dt>Pagamento</dt><dd><strong>${esc(orderPaymentLabel(order))}</strong><br>${paymentText}</dd></div>
+      <div><dt>Pagamento</dt><dd>${orderPaidToggle(order,'customer-history')}<br>${paymentText}</dd></div>
       ${order.notes?`<div class="full"><dt>Note</dt><dd>${esc(order.notes)}</dd></div>`:''}
     </dl>
     <div class="order-actions">
@@ -1046,7 +1108,7 @@ function viewCustomerDetail(customer){
   const q=filters.customerHistory.trim().toLowerCase();
   const filtered=orders.filter(o=>
     (filters.customerHistoryStatus==='tutti'||o.status===filters.customerHistoryStatus)&&
-    orderHistoryPeriodMatch(o,filters.customerHistoryPeriod)&&
+    orderHistoryPeriodMatch(o,filters.customerHistoryPeriod)&&orderPaymentMatches(o,filters.customerHistoryPayment)&&
     (!q||orderHistorySearchText(o).includes(q)));
   const statusOptions=['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'];
   return `<div class="section-head customer-detail-head"><div><span class="eyebrow">Scheda cliente · storico ordini</span><h2>${esc(customer.name)}</h2><p class="muted">${esc(customer.type)}${customer.active===false?' · non attivo':''}${customer.contact_name?' · '+esc(customer.contact_name):''}</p></div>
@@ -1063,7 +1125,7 @@ function viewCustomerDetail(customer){
     <div class="card"><span class="clickable-card-title">Basi ordinate</span><div class="kpi">${bases}</div><span class="muted">esclusi ordini annullati</span></div>
     <div class="card"><span class="clickable-card-title">Totale speso</span><div class="kpi">${euro(spent)}</div><span class="muted">valore ordini non annullati</span></div>
     <div class="card"><span class="clickable-card-title">Ultimo ordine</span><div class="kpi customer-history-date">${last?fmtDate(last.created_at):'—'}</div><span class="muted">${last?esc(String(last.status||'').replaceAll('_',' '))+' · '+euro(last.total):'nessun ordine'}</span></div>
-    <div class="card"><span class="clickable-card-title">Pagamenti</span><div class="kpi customer-history-money">${esc(payments.label)}</div><span class="muted">fatturato ${euro(payments.total)} · incassato ${euro(payments.paid)}${payments.openCount?' · '+payments.openCount+' fatture aperte':''}</span></div>
+    <div class="card"><span class="clickable-card-title">Pagamenti</span><div class="kpi customer-history-money">${esc(payments.label)}</div><span class="muted">da incassare in totale ${euro(payments.total)} · incassato ${euro(payments.paid)}${payments.openCount?' · '+payments.openCount+' da saldare':''}</span></div>
   </div>
   <section class="section customer-history-section">
     <div class="section-head"><div><span class="eyebrow">Cronologia completa</span><h2>Storico ordini</h2></div><span class="muted">${filtered.length} di ${orders.length} ordini</span></div>
@@ -1076,6 +1138,12 @@ function viewCustomerDetail(customer){
         <option value="90" ${filters.customerHistoryPeriod==='90'?'selected':''}>Ultimi 90 giorni</option>
         <option value="anno" ${filters.customerHistoryPeriod==='anno'?'selected':''}>Anno corrente</option>
         <option value="anno-scorso" ${filters.customerHistoryPeriod==='anno-scorso'?'selected':''}>Anno scorso</option>
+      </select>
+      <select aria-label="Filtro pagamento storico" onchange="filters.customerHistoryPayment=this.value;render()">
+        <option value="tutti" ${filters.customerHistoryPayment==='tutti'?'selected':''}>Pagati e da pagare</option>
+        <option value="pagato" ${filters.customerHistoryPayment==='pagato'?'selected':''}>Solo pagati</option>
+        <option value="da_pagare" ${filters.customerHistoryPayment==='da_pagare'?'selected':''}>Solo da pagare</option>
+        <option value="parziale" ${filters.customerHistoryPayment==='parziale'?'selected':''}>Pagati in parte</option>
       </select>
     </div>
     ${filtered.length?`<div class="customer-history-list">${filtered.map(customerHistoryOrderCard).join('')}</div>`:
@@ -1145,21 +1213,21 @@ function viewProducts(){
   ${table(['Prodotto','Formato','Peso','Aziende','Privati','IVA','Shelf life','Azioni'],sortedProducts().map(p=>`<tr><td><strong>${esc(p.name)}</strong>${p.active===false?' <span class="pill">Non attivo</span>':''}<br><span class="muted">${esc(p.sku||'')}</span></td><td>${esc(p.format||'—')}</td><td>${esc(p.weight_g||'—')} g</td><td>${euro(standardUnitPrice('azienda',p))} + IVA</td><td>${euro(standardUnitPrice('privato',p))}</td><td>${esc(p.vat_rate)}%</td><td>${esc(p.shelf_life_days)} giorni</td><td>${isAdmin()?`<button class="small" onclick="productForm('${p.id}')">Modifica</button>`:''}</td></tr>`))}</section>`;
 }
 function ordersTable(orders){
-  return table(['Data','Cliente','Tipo','Consegna/ritiro','Totale','Stato','Lotti','Azioni'],orders.map(o=>{
+  return table(['Data','Cliente','Tipo','Consegna/ritiro','Totale','Pagamento','Stato','Lotti','Azioni'],orders.map(o=>{
     const allocs=state.lot_allocations.filter(a=>a.order_id===o.id);
     const lotText=allocs.map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', ')||'—';
-    return `<tr><td>${fmtDate(o.created_at)}<br><span class="muted">richiesto ${fmtDate(o.requested_date)}</span></td><td>${esc(customerName(o.customer_id))}</td><td>${esc(state.customers.find(c=>c.id===o.customer_id)?.type||'')}</td><td>${esc(o.fulfillment)}</td><td><strong>${euro(o.total)}</strong></td><td>${statusPill(o.status)}</td><td>${esc(lotText)}</td>
+    return `<tr><td>${fmtDate(o.created_at)}<br><span class="muted">richiesto ${fmtDate(o.requested_date)}</span></td><td>${esc(customerName(o.customer_id))}</td><td>${esc(state.customers.find(c=>c.id===o.customer_id)?.type||'')}</td><td>${esc(o.fulfillment)}</td><td><strong>${euro(o.total)}</strong></td><td>${orderPaidToggle(o,'orders')}</td><td>${statusPill(o.status)}</td><td>${esc(lotText)}</td>
     <td>${isAdmin()?`<button class="small" onclick="orderAdmin('${o.id}')">Gestisci</button>`:`<button class="small" onclick="orderDetails('${o.id}')">Dettagli</button>`} <button class="small" onclick="printOrder('${o.id}')">Stampa</button>${!isAdmin()&&o.status==='nuovo'?` <button class="small danger" onclick="cancelOwnOrder('${o.id}')">Annulla</button>`:''}</td></tr>`;
   }));
 }
 function viewOrders(){
   let orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
-  const q=filters.orders.toLowerCase(); orders=orders.filter(o=>(filters.orderStatus==='tutti'||o.status===filters.orderStatus)&&(!q||(customerName(o.customer_id)+' '+o.status+' '+o.requested_date).toLowerCase().includes(q)));
+  const q=filters.orders.toLowerCase(); orders=orders.filter(o=>(filters.orderStatus==='tutti'||o.status===filters.orderStatus)&&orderPaymentMatches(o,filters.orderPayment)&&(!q||(customerName(o.customer_id)+' '+o.status+' '+o.requested_date+' '+orderPaymentLabel(o)).toLowerCase().includes(q)));
   const sorted=[...orders];
   if(!isAdmin()) return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>I miei ordini</h2><p>Segui preparazione, lotti e stato di ogni ordine.</p></div><button class="primary big-btn" onclick="go('new-order')">+ Nuovo ordine</button></section>
-  <div class="toolbar customer-toolbar"><input aria-label="Cerca ordini" placeholder="Cerca per data o stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select></div>
+  <div class="toolbar customer-toolbar"><input aria-label="Cerca ordini" placeholder="Cerca per data o stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>
   ${sorted.length?customerOrderCards(sorted):emptyState('Nessun ordine trovato','Prova a cambiare filtro oppure crea un nuovo ordine.','Nuovo ordine','new-order')}`;
-  return `<div class="section-head"><h2>Ordini</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select></div>${ordersTable(sorted)}`;
+  return `<div class="section-head"><h2>Ordini</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>${ordersTable(sorted)}`;
 }
 function viewNewOrder(){
   const customer=isAdmin()?(state.customers.find(c=>c.id===pendingOrderCustomerId&&c.active!==false)||state.customers.find(c=>c.active!==false)||null):myCustomer();
@@ -1287,7 +1355,7 @@ function orderDetails(id){
     <div><dt>Consegna / ritiro</dt><dd>${esc(o.fulfillment||'—')} · ${fmtDate(delivery?.scheduled_date||o.requested_date)}${delivery?.status?' · '+esc(String(delivery.status).replaceAll('_',' ')):''}${delivery?.address||o.address?'<br>'+esc(delivery?.address||o.address):''}</dd></div>
     <div><dt>Lotti assegnati</dt><dd>${allocs.length?esc(allocs.map(a=>allocationLotCode(a)+' ×'+a.quantity).join(', ')):'Da assegnare'}</dd></div>
     <div><dt>Fattura</dt><dd>${invoice?esc(invoice.number||'Da numerare')+' · '+esc(String(invoice.status||'').replaceAll('_',' '))+' · scadenza '+fmtDate(invoice.due_date):'Non creata'}</dd></div>
-    <div><dt>Pagamento</dt><dd><strong>${esc(orderPaymentLabel(o))}</strong>${payments.length?'<br>'+payments.map(p=>euro(p.amount)+' · '+fmtDate(p.paid_at)+(p.method?' · '+esc(p.method):'')).join('<br>'):''}</dd></div>
+    <div><dt>Pagamento</dt><dd>${orderPaidToggle(o,'details')}<br>${paymentHistoryHtml(o)}</dd></div>
     ${o.notes?`<div class="full"><dt>Note</dt><dd>${esc(o.notes)}</dd></div>`:''}
   </dl>
   <div class="row"><button onclick="printOrder('${o.id}')">Conferma ordine</button>${canRepeatCustomerOrder(o)?`<button class="primary" onclick="closeModal();repeatOrder('${o.id}')">Ripeti ordine</button>`:''}</div>`);
@@ -1299,11 +1367,15 @@ function orderAdmin(id){
   const assigned=state.lot_allocations.filter(a=>a.order_id===id).reduce((a,x)=>a+Number(x.quantity),0);
   openModal('Gestisci ordine',`
     <p><strong>${esc(customerName(o.customer_id))}</strong> · ${needed} basi · assegnate ${assigned} · totale ${euro(o.total)}</p>
+    <section class="order-payment-panel" aria-label="Pagamento ordine">
+      <div>${orderPaidToggle(o,'admin')}<p class="muted">${orderPaymentInfo(o).invoices.length?'Fattura collegata: '+esc(orderPaymentInfo(o).invoices.map(i=>i.number||'da numerare').join(', ')):'Nessuna fattura collegata: spuntando Pagato viene creata automaticamente.'}</p></div>
+      <div class="payment-history">${paymentHistoryHtml(o)}</div>
+    </section>
     <form id="orderStatusForm" class="form-grid">
       <label>Stato<select name="status">${['nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></label>
       ${datePickerField({name:'requested_date',label:'Data consegna / ritiro',value:o.requested_date||todayISO(),min:(o.requested_date&&o.requested_date<todayISO()?o.requested_date:todayISO()),required:true,hint:'sceglila dal calendario, senza scriverla'})}
       <label>Fascia<input name="time_slot" value="${esc(o.time_slot||'')}"></label>
-      <div class="full row"><button class="primary">Salva ordine</button><button type="button" onclick="createInvoiceFromOrder('${o.id}')">Crea fattura da ordine</button></div>
+      <div class="full row"><button class="primary">Salva ordine</button>${orderInvoice(o.id)?'':'<button type="button" onclick="createInvoiceFromOrder(\''+o.id+'\')">Crea fattura da ordine</button>'}</div>
     </form>
     <hr><h3>Scegli lotto</h3>
     <form id="allocForm" class="form-grid">
@@ -1565,14 +1637,14 @@ function viewInvoices(){
   const invoices=isAdmin()?state.invoices:state.invoices.filter(i=>i.customer_id===profile.customer_id);
   if(!isAdmin()){
     const payments=state.payments.filter(p=>p.customer_id===profile.customer_id);
-    const open=invoices.reduce((a,i)=>a+Math.max(0,Number(i.amount)-Number(i.paid_amount||0)),0);
+    const open=paymentSummaryForOrders(state.orders.filter(o=>o.customer_id===profile.customer_id),profile.customer_id).residual;
     return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>Fatture e pagamenti</h2><p>Documenti e saldo sempre disponibili nella tua area.</p></div><div class="balance-card"><span>Da pagare</span><strong>${euro(open)}</strong></div></section>
-    ${invoices.length?`<div class="info-cards">${[...invoices].map(i=>`<article class="info-card"><div class="info-icon">${navIcon('invoices')}</div><div><span class="eyebrow">Fattura ${esc(i.number||'—')} · ${fmtDate(i.issue_date)}</span><h3>${euro(i.amount)}</h3><p>Pagato ${euro(i.paid_amount)} · residuo ${euro(Math.max(0,Number(i.amount)-Number(i.paid_amount||0)))} · scadenza ${fmtDate(i.due_date)}</p></div><div class="info-side">${statusPill(i.status)}</div></article>`).join('')}</div>`:emptyState('Nessuna fattura presente','Le fatture dei tuoi ordini appariranno qui.','Vai agli ordini','orders')}
-    <section class="section"><h2>Pagamenti</h2>${payments.length?`<div class="info-cards">${[...payments].map(p=>`<article class="info-card compact"><div><span class="eyebrow">${fmtDate(p.paid_at)} · ${esc(p.method||'Pagamento')}</span><h3>${euro(p.amount)}</h3><p>${esc(p.notes||'Pagamento registrato')}</p></div></article>`).join('')}</div>`:emptyState('Nessun pagamento registrato','Quando registreremo un pagamento lo vedrai in questa sezione.','','')}</section>`;
+    ${invoices.length?`<div class="info-cards">${[...invoices].map(i=>`<article class="info-card"><div class="info-icon">${navIcon('invoices')}</div><div><span class="eyebrow">Fattura ${esc(i.number||'—')} · ${fmtDate(i.issue_date)}</span><h3>${euro(i.amount)}</h3><p>Pagato ${euro(i.paid_amount)} · residuo ${euro(i.status==='annullata'?0:Math.max(0,Number(i.amount)-Number(i.paid_amount||0)))} · scadenza ${fmtDate(i.due_date)}${i.order_id?' · ordine collegato':''}</p></div><div class="info-side">${statusPill(i.status)}</div></article>`).join('')}</div>`:emptyState('Nessuna fattura presente','Le fatture dei tuoi ordini appariranno qui.','Vai agli ordini','orders')}
+    <section class="section"><h2>Pagamenti</h2>${payments.length?`<div class="info-cards">${[...payments].map(p=>`<article class="info-card compact"><div><span class="eyebrow">${fmtDate(p.paid_at)} · ${esc(p.method||'Pagamento')}</span><h3>${euro(p.amount)}</h3><p>${esc(p.notes||'Pagamento registrato')}${p.voided_at?' · <strong>annullato</strong>'+(p.void_reason?' ('+esc(p.void_reason)+')':''):''}</p></div></article>`).join('')}</div>`:emptyState('Nessun pagamento registrato','Quando registreremo un pagamento lo vedrai in questa sezione.','','')}</section>`;
   }
-  return `<div class="section-head"><h2>Fatture e pagamenti</h2><div class="row"><button onclick="paymentForm()">+ Pagamento</button><button class="primary" onclick="invoiceForm()">+ Fattura</button></div></div>
-  ${table(['Numero','Cliente','Emissione','Scadenza','Importo','Pagato','Residuo','Stato'],[...invoices].map(i=>`<tr><td>${esc(i.number||'—')}</td><td>${esc(customerName(i.customer_id))}</td><td>${fmtDate(i.issue_date)}</td><td>${fmtDate(i.due_date)}</td><td>${euro(i.amount)}</td><td>${euro(i.paid_amount)}</td><td>${euro(Number(i.amount)-Number(i.paid_amount||0))}</td><td>${statusPill(i.status)}</td></tr>`))}
-  <section class="section"><h2>Pagamenti</h2>${table(['Data','Cliente','Importo','Metodo','Note'],[...state.payments].map(p=>`<tr><td>${fmtDate(p.paid_at)}</td><td>${esc(customerName(p.customer_id))}</td><td>${euro(p.amount)}</td><td>${esc(p.method||'—')}</td><td>${esc(p.notes||'')}</td></tr>`))}</section>`;
+  return `<div class="section-head"><div><h2>Fatture e pagamenti</h2><p class="muted">Incassato ${euro(paymentSummaryForOrders(state.orders).paid)} · da incassare ${euro(paymentSummaryForOrders(state.orders).residual)}</p></div><div class="row"><button onclick="paymentForm()">+ Pagamento</button><button class="primary" onclick="invoiceForm()">+ Fattura</button></div></div>
+  ${table(['Numero','Cliente','Emissione','Scadenza','Importo','Pagato','Residuo','Stato'],[...invoices].map(i=>`<tr><td>${esc(i.number||'—')}</td><td>${esc(customerName(i.customer_id))}</td><td>${fmtDate(i.issue_date)}</td><td>${fmtDate(i.due_date)}</td><td>${euro(i.amount)}</td><td>${euro(i.paid_amount)}</td><td>${euro(i.status==='annullata'?0:Math.max(0,Number(i.amount)-Number(i.paid_amount||0)))}</td><td>${statusPill(i.status)}${i.order_id?'<br><span class="muted">ordine collegato</span>':''}</td></tr>`))}
+  <section class="section"><h2>Pagamenti</h2>${table(['Data','Cliente','Importo','Metodo','Note'],[...state.payments].map(p=>`<tr class="${p.voided_at?'payment-row-voided':''}"><td>${fmtDate(p.paid_at)}</td><td>${esc(customerName(p.customer_id))}</td><td>${euro(p.amount)}${p.voided_at?'<br><span class="pill red">annullato</span>':''}</td><td>${esc(p.method||'—')}</td><td>${esc(p.notes||'')}${p.void_reason?'<br><span class="muted">Annullo: '+esc(p.void_reason)+'</span>':''}</td></tr>`))}</section>`;
 }
 function viewHaccp(){
   const day=state.haccp_days.find(d=>d.day===haccpDate);
@@ -2292,6 +2364,8 @@ function viewStats(){
   ${clickableCard({icon:'orders',title:'Ordini totali',value:orders.length,sub:'apri tutti gli ordini',action:"goOrdersFiltered('tutti')",label:'Apri tutti gli ordini'})}
   ${clickableCard({icon:'production',title:'Basi ordinate',value:basesSold,sub:'vai alla produzione',action:"go('production')",label:'Apri produzione'})}
   ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(orders.reduce((a,o)=>a+Number(o.total||0),0)),sub:'fatture e incassi',action:"go('invoices')",label:'Apri fatture e incassi'})}
+  ${clickableCard({icon:'invoices',title:'Incassato',value:euro(paymentSummaryForOrders(orders).paid),sub:'ordini pagati e pagamenti registrati',action:"goOrdersPaymentFiltered('pagato')",label:'Apri ordini pagati'})}
+  ${clickableCard({icon:'invoices',title:'Da incassare',value:euro(paymentSummaryForOrders(orders).residual),sub:paymentSummaryForOrders(orders).openCount+' da saldare',action:"goOrdersPaymentFiltered('da_pagare')",label:'Apri ordini da pagare'})}
   ${clickableCard({icon:'customers',title:'Clienti',value:state.customers.length,sub:'apri anagrafica clienti',action:"go('customers')",label:'Apri clienti'})}
   </div>
   ${costMarginCards(orders,basesSold)}<section class="section"><h2>Clienti per valore ordini</h2>${table(['Cliente','Tipo','Valore'],Object.entries(byCustomer).sort((a,b)=>b[1]-a[1]).map(([id,v])=>`<tr><td>${esc(customerName(id))}</td><td>${esc(state.customers.find(c=>c.id===id)?.type||'')}</td><td>${euro(v)}</td></tr>`))}</section>`;
@@ -3113,13 +3187,13 @@ function dashboardAlerts(){
 }
 function customerAlerts(){
   const open=state.orders.filter(o=>o.customer_id===profile.customer_id&&['nuovo','confermato','in_produzione','pronto'].includes(o.status));
-  const unpaid=state.invoices.filter(i=>i.customer_id===profile.customer_id&&Number(i.amount)>Number(i.paid_amount||0));
+  const unpaidSummary=paymentSummaryForOrders(state.orders.filter(o=>o.customer_id===profile.customer_id),profile.customer_id);
   const deliveries=state.deliveries.filter(d=>d.customer_id===profile.customer_id&&!['consegnata','ritirata','fallita'].includes(d.status));
   const nextDelivery=[...deliveries].sort((a,b)=>String(a.scheduled_date||'9999').localeCompare(String(b.scheduled_date||'9999')))[0];
   const cards=[
     clickableCard({icon:'orders',title:'Ordini in corso',value:open.length,sub:'stato, lotti e dettagli',action:"goOrdersFiltered('tutti')",label:'Apri i tuoi ordini in corso',cls:'alert-card'}),
     clickableCard({icon:'deliveries',title:myCustomer()?.type==='azienda'?'Consegne':'Ritiri',value:deliveries.length,sub:nextDelivery?'prossimo: '+fmtDate(nextDelivery.scheduled_date):'date e documenti',action:"go('deliveries')",label:'Apri consegne e ritiri',cls:'alert-card'}),
-    clickableCard({icon:'invoices',title:'Da pagare',value:euro(unpaid.reduce((a,i)=>a+Number(i.amount)-Number(i.paid_amount||0),0)),sub:unpaid.length+' fatture aperte',action:"go('invoices')",label:'Apri fatture e pagamenti',cls:'alert-card'}),
+    clickableCard({icon:'invoices',title:'Da pagare',value:euro(unpaidSummary.residual),sub:unpaidSummary.openCount+' ordini/fatture da saldare',action:"goOrdersPaymentFiltered('da_pagare')",label:'Apri ordini da pagare',cls:'alert-card'}),
     clickableCard({icon:'chat',title:'Messaggi',value:unreadChat(),sub:'chat con Menja i Mut',action:"go('chat')",label:'Apri chat con Menja i Mut',cls:'alert-card'})
   ];
   if(isPrivateCustomer()){
@@ -3153,10 +3227,140 @@ function repeatOrder(id){
     toast('Ordine precedente copiato: controlla data e quantità, poi invia.');
   },0);
 }
+
+let orderPaidBusyId=null;
+function orderPaidToggleChanged(input,orderId,context='list'){
+  const order=state.orders.find(o=>o.id===orderId);
+  if(!order||!isAdmin()){ render(); return; }
+  const info=orderPaymentInfo(order);
+  // La spunta non cambia finché l'admin non conferma nel pannello rapido.
+  input.checked=info.paid;
+  openOrderPaidModal(order,context);
+}
+function openOrderPaidModal(order,context='list'){
+  if(!isAdmin()) return;
+  const info=orderPaymentInfo(order);
+  const lastPayment=[...info.activePayments].sort((a,b)=>new Date(b.paid_at||b.created_at||0)-new Date(a.paid_at||a.created_at||0))[0];
+  const methods=['Contanti','Carta / POS','Bonifico','Satispay','Altro'];
+  const selectedMethod=methods.includes(lastPayment?.method)?lastPayment.method:'Contanti';
+  openModal(info.paid?'Segnare ordine non pagato?':info.partial?'Pagamento parziale':'Segnare ordine pagato?',`
+    <div class="order-paid-summary">
+      <div><span>Cliente</span><strong>${esc(customerName(order.customer_id))}</strong></div>
+      <div><span>Totale ordine</span><strong>${euro(info.total)}</strong></div>
+      <div><span>Già pagato</span><strong>${euro(info.paidAmount)}</strong></div>
+      <div><span>Residuo</span><strong>${euro(info.residual)}</strong></div>
+    </div>
+    ${info.paid?`<p class="notice">Togliendo la spunta, i pagamenti collegati verranno <strong>annullati ma conservati nello storico</strong>. ${info.invoices.some(i=>i.created_from_order_paid)?'La fattura creata dalla spunta verrà annullata.':'La fattura resterà aperta da pagare.'}</p>`:''}
+    ${info.partial?`<p class="notice">Questo ordine è pagato in parte. Puoi <strong>completare il pagamento</strong> del residuo oppure annullare i pagamenti già registrati.</p>`:''}
+    ${!info.paid?`<form id="orderPaidForm" class="form-grid">
+      <label>Metodo pagamento <small>(facoltativo)</small><select name="method">${methods.map(m=>`<option ${m===selectedMethod?'selected':''}>${m}</option>`).join('')}</select></label>
+      ${datePickerField({name:'paid_at',label:'Data pagamento',value:todayISO(),required:false,hint:'facoltativa, oggi se non la cambi'})}
+      <label class="full">Nota <small>(facoltativa)</small><input name="note" maxlength="180" placeholder="Es. pagato al ritiro"></label>
+      <div class="full row"><button class="primary big-btn" type="submit">✓ ${info.partial?'Completa pagamento':'Segna pagato'}</button>
+      ${info.partial?'<button class="danger big-btn" type="button" id="voidPartialPayments">Annulla pagamenti registrati</button>':''}
+      <button type="button" onclick="closeModal();render()">Annulla</button></div>
+    </form>`:`
+    <form id="orderUnpaidForm" class="form-grid">
+      <label class="full">Motivo annullo <small>(facoltativo)</small><input name="note" maxlength="180" placeholder="Es. spunta inserita per errore"></label>
+      <div class="full row"><button class="danger big-btn" type="submit">Togli spunta Pagato</button><button type="button" onclick="closeModal();render()">Mantieni pagato</button></div>
+    </form>`}
+    <section class="section"><h3>Storico pagamenti</h3><div class="payment-history">${paymentHistoryHtml(order)}</div></section>`);
+  const paidForm=$('#orderPaidForm');
+  if(paidForm){
+    paidForm.onsubmit=async e=>{
+      e.preventDefault();
+      const f=new FormData(paidForm);
+      await submitOrderPaid(order.id,true,{method:f.get('method')||'Contanti',paidAt:f.get('paid_at')||todayISO(),note:f.get('note')||'',context});
+    };
+    const voidBtn=$('#voidPartialPayments');
+    if(voidBtn) voidBtn.onclick=async()=>{
+      if(!confirm('Annullare tutti i pagamenti registrati per questo ordine? Resteranno visibili nello storico come annullati.')) return;
+      await submitOrderPaid(order.id,false,{note:'Pagamenti parziali annullati dall’amministratore',forceVoidAll:true,context});
+    };
+  }
+  const unpaidForm=$('#orderUnpaidForm');
+  if(unpaidForm) unpaidForm.onsubmit=async e=>{
+    e.preventDefault();
+    const f=new FormData(unpaidForm);
+    await submitOrderPaid(order.id,false,{note:f.get('note')||'',context});
+  };
+}
+async function submitOrderPaid(orderId,paid,{method='Contanti',paidAt=todayISO(),note='',forceVoidAll=false,context='list'}={}){
+  if(!isAdmin()||orderPaidBusyId) return;
+  orderPaidBusyId=orderId;
+  document.querySelectorAll(`[data-order-paid-toggle="${orderId}"]`).forEach(el=>{el.disabled=true;});
+  try{
+    if(HAS_SUPABASE){
+      await rpcOrFallback('set_order_paid',{
+        p_order_id:orderId,p_paid:paid,p_method:method||'Contanti',
+        p_paid_at:paidAt||todayISO(),p_note:note||null,p_force_void_all:Boolean(forceVoidAll)
+      },async()=>setOrderPaidFallback(orderId,paid,{method,paidAt,note,forceVoidAll}));
+      await loadData();
+    }else{
+      await setOrderPaidFallback(orderId,paid,{method,paidAt,note,forceVoidAll});
+    }
+    closeModal();
+    toast(paid?'Ordine segnato pagato.':'Spunta Pagato rimossa: pagamenti annullati nello storico.');
+    render();
+    if(context==='admin') orderAdmin(orderId);
+    else if(context==='details') orderDetails(orderId);
+  }catch(err){
+    toast(friendlyError(err));
+    render();
+  }finally{
+    orderPaidBusyId=null;
+  }
+}
+async function setOrderPaidFallback(orderId,paid,{method='Contanti',paidAt=todayISO(),note='',forceVoidAll=false}={}){
+  const order=state.orders.find(o=>o.id===orderId);
+  if(!order) throw new Error('Ordine inesistente.');
+  if(paid&&order.status==='annullato') throw new Error('Un ordine annullato non può essere segnato pagato.');
+  let invoices=orderInvoices(orderId);
+  let active=invoices.filter(i=>i.status!=='annullata');
+  if(paid){
+    if(!active.length){
+      const cancelled=invoices[0];
+      if(cancelled){
+        await dbUpdate('invoices',cancelled.id,{customer_id:order.customer_id,amount:Math.max(Number(cancelled.amount||0),Number(order.total||0)),paid_amount:0,status:'da_pagare',issue_date:cancelled.issue_date||paidAt,due_date:cancelled.due_date||paidAt});
+      }else{
+        await dbInsert('invoices',{customer_id:order.customer_id,order_id:order.id,number:'',issue_date:paidAt,due_date:paidAt,amount:Number(order.total||0),paid_amount:0,status:'da_pagare',notes:'Creata automaticamente dalla spunta Pagato ordine',created_from_order_paid:true});
+      }
+      invoices=orderInvoices(orderId); active=invoices.filter(i=>i.status!=='annullata');
+    }
+    let totalDue=active.reduce((a,i)=>a+Number(i.amount||0),0);
+    if(totalDue<Number(order.total||0)&&active[0]){
+      await dbUpdate('invoices',active[0].id,{amount:Number(active[0].amount||0)+(Number(order.total||0)-totalDue)});
+      active=orderInvoices(orderId).filter(i=>i.status!=='annullata');
+    }
+    for(const invoice of active){
+      const residual=roundMoney(Math.max(0,Number(invoice.amount||0)-Number(invoice.paid_amount||0)));
+      if(residual>0){
+        await dbInsert('payments',{invoice_id:invoice.id,customer_id:order.customer_id,order_id:order.id,amount:residual,method:method||'Contanti',paid_at:paidAt||todayISO(),notes:note||'Saldo ordine · spunta Pagato',source:'order_paid_checkbox',created_by:profile?.id||null});
+      }
+      await dbUpdate('invoices',invoice.id,{paid_amount:Number(invoice.amount||0),status:'pagata'});
+    }
+    return;
+  }
+  const payments=orderPayments(order).filter(p=>!p.voided_at);
+  const checkboxPayments=payments.filter(p=>p.source==='order_paid_checkbox');
+  const toVoid=forceVoidAll||!checkboxPayments.length?payments:checkboxPayments;
+  for(const payment of toVoid){
+    await dbUpdate('payments',payment.id,{voided_at:new Date().toISOString(),void_reason:note||'Spunta Pagato rimossa'});
+  }
+  for(const invoice of active){
+    const paidAmount=roundMoney(state.payments.filter(p=>p.invoice_id===invoice.id&&!p.voided_at).reduce((a,p)=>a+Number(p.amount||0),0));
+    await dbUpdate('invoices',invoice.id,{
+      paid_amount:paidAmount,
+      status:invoice.created_from_order_paid&&paidAmount<=0?'annullata':paidAmount>=Number(invoice.amount||0)?'pagata':paidAmount>0?'parzialmente_pagata':'da_pagare'
+    });
+  }
+}
+
 async function createInvoiceFromOrder(id){
   if(!isAdmin()) return;
   const order=state.orders.find(o=>o.id===id); if(!order) return;
-  if(state.invoices.some(i=>i.order_id===id)) return toast('Esiste già una fattura collegata a questo ordine.');
+  if(state.invoices.some(i=>i.order_id===id&&i.status!=='annullata')) return toast('Esiste già una fattura collegata a questo ordine.');
+  if(state.invoices.some(i=>i.order_id===id)) return toast('Esiste una fattura annullata collegata: usa la spunta Pagato per riattivarla e saldare l’ordine.');
   if(!confirm(`Creare una fattura da ${euro(order.total)} per ${customerName(order.customer_id)}?`)) return;
   try{
     await dbInsert('invoices',{customer_id:order.customer_id,order_id:order.id,number:'',issue_date:todayISO(),due_date:addDaysISO(todayISO(),30),amount:Number(order.total||0),paid_amount:0,status:'da_pagare',notes:'Generata da ordine del '+fmtDate(order.created_at)});
@@ -3196,7 +3400,7 @@ function costMarginCards(orders,basesSold){
 }
 function exportCsv(kind){
   let rows=[];
-  if(kind==='ordini') rows=[['creato_il','data_richiesta','cliente','tipo','stato','modalita','basi','prezzo_unitario','listino','sconto_percentuale','subtotale','iva','totale','lotti','note'],...state.orders.map(o=>{const items=state.order_items.filter(i=>i.order_id===o.id);const first=items[0]||{};return [o.created_at,o.requested_date,customerName(o.customer_id),state.customers.find(c=>c.id===o.customer_id)?.type||'',o.status,o.fulfillment,items.reduce((a,i)=>a+Number(i.quantity||0),0),first.unit_price??'',first.list_unit_price??'',first.discount_percent_snapshot??'',o.subtotal,o.vat_total,o.total,state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>allocationLotCode(a)+' x'+a.quantity).join(' | '),o.notes||''];})];
+  if(kind==='ordini') rows=[['creato_il','data_richiesta','cliente','tipo','stato','modalita','basi','prezzo_unitario','listino','sconto_percentuale','subtotale','iva','totale','stato_pagamento','pagato','residuo','lotti','note'],...state.orders.map(o=>{const items=state.order_items.filter(i=>i.order_id===o.id);const first=items[0]||{};return [o.created_at,o.requested_date,customerName(o.customer_id),state.customers.find(c=>c.id===o.customer_id)?.type||'',o.status,o.fulfillment,items.reduce((a,i)=>a+Number(i.quantity||0),0),first.unit_price??'',first.list_unit_price??'',first.discount_percent_snapshot??'',o.subtotal,o.vat_total,o.total,orderPaymentInfo(o).status,orderPaymentInfo(o).paidAmount,orderPaymentInfo(o).residual,state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>allocationLotCode(a)+' x'+a.quantity).join(' | '),o.notes||''];})];
   if(kind==='clienti') rows=[['nome','tipo','telefono','email','indirizzo','prezzo_base','listino_base','sconto_percentuale','nota_prezzo'],...state.customers.map(c=>{const e=effectivePrice(c,mainProduct());return [c.name,c.type,c.phone,c.email,c.delivery_address||c.address,e.unit,e.list,e.hasCustom?e.discountPercent:'',e.note];})];
   if(kind==='lotti') rows=[['codice','prodotto','produzione','scadenza','disponibili','stato'],...state.lots.map(l=>[l.code,productName(l.product_id),l.production_date,l.expiry_date,l.quantity_available,l.status])];
   if(kind==='fidelity') rows=[['data','cliente_privato','movimento','punti','saldo','ordine','motivo','premio'],...fidelityTransactions().filter(t=>state.customers.find(c=>c.id===t.customer_id)?.type==='privato').map(t=>[t.created_at,customerName(t.customer_id),fidelityTypeLabel(t.type),t.points,t.balance_after,t.order_id||'',t.reason||'',t.reward_description||''])];
