@@ -782,3 +782,6 @@ button:disabled{cursor:wait;opacity:.62}
   .club-badge{justify-self:start}
   .club-status-grid{grid-template-columns:minmax(0,1fr)}
 }
+.order-simulation{display:grid;gap:6px;padding:16px;border:1px solid rgba(232,200,119,.28);border-radius:18px;background:linear-gradient(145deg,rgba(212,164,55,.14),rgba(255,255,255,.04));color:var(--text)}
+.order-simulation strong{color:var(--gold3);font-size:1.05rem}.order-simulation span{color:var(--muted2);overflow-wrap:normal;word-break:normal}
+@media(max-width:640px){.order-submit .row{width:100%;display:grid;grid-template-columns:1fr}.order-submit .row .big-btn{width:100%}}

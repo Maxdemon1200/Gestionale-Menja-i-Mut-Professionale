@@ -575,3 +575,9 @@ Migrazione da eseguire una volta in Supabase SQL Editor: `supabase/migrations/20
 ### Menja Club (versione 20261227-menja-club1)
 
 Menja Club facoltativo a 5,00 € solo per clienti privati, mai aziende: richiesta dalla Fidelity con chat/notifica admin, attivazione admin dopo incasso al ritiro, buono benvenuto, punti doppi automatici per 30 giorni, buono compleanno, anteprime offerte/assaggi, buoni anti-doppio-uso e impostazioni modificabili. Migrazione: `supabase/migrations/20261227_menja_club.sql`.
+
+### Ordini senza fascia oraria cliente e simulazione (versione 20261227-ordini-simulazione1)
+
+I clienti privati e aziende non vedono né scelgono una fascia oraria nel nuovo ordine, nelle schede ordine, nei ritiri/consegne o nella conferma stampabile. La fascia resta solo campo interno facoltativo per l'amministratore. Il server accetta ordini senza fascia e, con la migrazione `20261227_ordini_senza_fascia_clienti.sql`, azzera eventuali fasce inviate da account cliente.
+
+Il nuovo ordine mostra sempre una simulazione aggiornata in tempo reale con cliente, prodotto, quantità, prezzo unitario, subtotale, IVA aziende, totale, data e modalità. Il pulsante **Simula senza salvare** conferma il riepilogo senza creare ordini o dati. Corretto anche il cambio cliente admin: quantità minima, passo quantità, modalità e note si aggiornano secondo privato/azienda; l'indirizzo è richiesto solo per consegna aziendale.

@@ -670,7 +670,7 @@ function customerOrderCards(orders){
     const allocs=state.lot_allocations.filter(a=>a.order_id===o.id);
     const lotText=allocs.map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', ');
     return `<article class="order-card">
-      <div class="order-card-head"><div><span class="eyebrow">${esc(o.fulfillment||'Ordine')} · ${fmtDate(o.requested_date)}${o.time_slot?' · '+esc(o.time_slot):''}</span><h3>${qty?qty+' basi precotte':'Ordine Menja i Mut'}</h3><p>${esc(items.map(i=>i.product_name).join(', ')||'Base pizza precotta')}</p></div><div class="order-total"><strong>${euro(o.total)}</strong>${statusPill(o.status)}</div></div>
+      <div class="order-card-head"><div><span class="eyebrow">${esc(o.fulfillment||'Ordine')} · ${fmtDate(o.requested_date)}${isAdmin()&&o.time_slot?' · '+esc(o.time_slot):''}</span><h3>${qty?qty+' basi precotte':'Ordine Menja i Mut'}</h3><p>${esc(items.map(i=>i.product_name).join(', ')||'Base pizza precotta')}</p></div><div class="order-total"><strong>${euro(o.total)}</strong>${statusPill(o.status)}</div></div>
       ${orderTimeline(o.status)}
       <div class="order-meta"><span>Ordinato il ${fmtDate(o.created_at)}</span>${lotText?`<span>Lotti: ${esc(lotText)}</span>`:'<span>Lotti in assegnazione</span>'}</div>
       <div class="order-actions"><button class="primary" onclick="orderDetails('${o.id}')">Dettagli</button><button onclick="printOrder('${o.id}')">Conferma</button>${o.status!=='annullato'?`<button onclick="repeatOrder('${o.id}')">Ripeti ordine</button>`:''}${o.status==='nuovo'?`<button class="danger" onclick="cancelOwnOrder('${o.id}')">Annulla</button>`:''}</div>
@@ -678,7 +678,7 @@ function customerOrderCards(orders){
 }
 function adjustQty(delta){
   const input=document.querySelector('#orderForm [name=quantity]'); if(!input) return;
-  const min=Number(input.min||1); input.value=Math.max(min,(Number(input.value)||min)+delta);
+  const min=Number(input.min||1); const step=min>=50?10:1; input.value=Math.max(min,(Number(input.value)||min)+delta*step);
   input.dispatchEvent(new Event('input',{bubbles:true})); input.focus();
 }
 
@@ -954,31 +954,57 @@ function viewNewOrder(){
   <form id="orderForm" class="form-grid">
     ${isAdmin()?`<label>Cliente<select name="customer_id" required>${state.customers.filter(c=>c.active!==false).map(c=>`<option value="${c.id}" ${customer?.id===c.id?'selected':''}>${esc(c.name)} (${esc(c.type)}) · ${euro(effectivePrice(c,product).unit)}${c.type==='azienda'?' + IVA':''}</option>`).join('')}</select></label>`:''}
     <label class="full">Prodotto<select name="product_id" required>${sortedProducts(true).map(p=>`<option value="${p.id}" ${product?.id===p.id?'selected':''}>${esc(p.name)} ${esc(p.format||'')}</option>`).join('')}</select></label>
-    <label>Quantità basi<span class="qty-stepper"><button type="button" aria-label="Diminuisci quantità" onclick="adjustQty(-${type==='azienda'?10:1})">−</button><input name="quantity" type="number" inputmode="numeric" step="1" min="${type==='azienda'?50:1}" value="${type==='azienda'?50:2}" required><button type="button" aria-label="Aumenta quantità" onclick="adjustQty(${type==='azienda'?10:1})">+</button></span><small>${type==='azienda'?'Ordine minimo 50 basi':'Consigliate almeno 2 basi'}</small></label>
+    <label>Quantità basi<span class="qty-stepper"><button type="button" aria-label="Diminuisci quantità" onclick="adjustQty(-1)">−</button><input name="quantity" type="number" inputmode="numeric" step="1" min="${type==='azienda'?50:1}" value="${type==='azienda'?50:2}" required><button type="button" aria-label="Aumenta quantità" onclick="adjustQty(1)">+</button></span><small id="quantityHint">${type==='azienda'?'Ordine minimo 50 basi':'Consigliate almeno 2 basi'}</small></label>
     <label>Data richiesta<input name="requested_date" type="date" min="${todayISO()}" value="${todayISO()}" required></label>
-    <label>Fascia oraria<input name="time_slot" placeholder="es. 10:00–12:00"></label>
+    ${isAdmin()?`<label>Fascia oraria interna <small>(facoltativa, non visibile al cliente)</small><input name="time_slot" placeholder="es. 10:00–12:00"></label>`:''}
     <label>Modalità<select name="fulfillment"><option value="${type==='azienda'?'consegna':'ritiro'}">${type==='azienda'?'Consegna':'Ritiro'}</option>${isAdmin()?'<option value="consegna">Consegna</option><option value="ritiro">Ritiro</option>':''}</select></label>
-    <label class="full">${type==='azienda'?'Indirizzo di consegna / note':'Note per il ritiro'}<textarea name="notes" rows="3" placeholder="${type==='azienda'?'Indirizzo, referente e note utili':'Eventuali note'}"></textarea></label>
-    <div class="full order-submit"><div><span>Totale indicativo</span><strong id="orderTotal">—</strong></div><button class="primary big-btn">Invia ordine</button></div>
+    <label class="full"><span id="orderNotesLabel">${type==='azienda'?'Indirizzo di consegna / note':'Note per il ritiro'}</span><textarea name="notes" rows="3" placeholder="${type==='azienda'?'Indirizzo, referente e note utili':'Eventuali note'}"></textarea></label>
+    <div class="full order-simulation" id="orderSimulation" aria-live="polite"></div>
+    <div class="full order-submit"><div><span>Totale simulazione</span><strong id="orderTotal">—</strong></div><div class="row"><button type="button" class="glass-btn big-btn" id="simulateOrderBtn">Simula senza salvare</button><button class="primary big-btn">Invia ordine</button></div></div>
   </form></div></section>`;
 }
 function bindNewOrder(){
   const form=$('#orderForm'); if(!form) return;
   const update=()=>{
-    const customer=isAdmin()?state.customers.find(c=>c.id===form.customer_id.value):myCustomer();
-    const product=state.products.find(p=>p.id===form.product_id.value);
+    const customer=isAdmin()?state.customers.find(c=>c.id===form.customer_id?.value):myCustomer();
+    const product=state.products.find(p=>p.id===form.product_id?.value);
+    const sim=$('#orderSimulation');
+    if(!customer||!product){
+      $('#orderTotal').textContent='—';
+      if(sim) sim.innerHTML=`<strong>Simulazione non disponibile</strong><span>${!customer?'Seleziona o approva prima un cliente.':'Nessun prodotto attivo: controlla Prodotti e listini.'}</span>`;
+      return null;
+    }
+    const minQty=customer.type==='azienda'?50:1;
+    form.quantity.min=minQty;
+    if(!Number.isFinite(Number(form.quantity.value))||Number(form.quantity.value)<minQty) form.quantity.value=minQty;
     const qty=Number(form.quantity.value||0);
-    if(!customer||!product) return;
-    const price=effectivePrice(customer,product); const unit=price.unit;
-    const total=customer.type==='azienda'?qty*unit*(1+Number(product.vat_rate||0)/100):qty*unit;
-    $('#orderTotal').textContent=`${euro(total)}${customer.type==='azienda'?' IVA inclusa':''}`;
-    const summary=$('#orderPriceSummary'); if(summary) summary.textContent=priceSummary(customer,product)+(customer.type==='azienda'?' · minimo 50 basi, consegna.':' · ritiro.');
-    const showcaseName=$('#showcaseProductName'); if(showcaseName) showcaseName.textContent=`${product.name} · ${product.format||''}`.trim(); const showcase=$('#showcasePrice'); if(showcase) showcase.textContent=euro(unit)+(customer.type==='azienda'?' + IVA':'');
-    const showcaseNote=$('#showcasePriceNote'); if(showcaseNote) showcaseNote.textContent=(price.hasCustom?'prezzo personalizzato · ':'')+(customer.type==='azienda'?'a base · minimo 50 · consegna':'a base · ritiro');
-    const minQty=customer.type==='azienda'?50:1; form.quantity.min=minQty; if(Number(form.quantity.value)<minQty) form.quantity.value=minQty;
+    const hint=$('#quantityHint'); if(hint) hint.textContent=customer.type==='azienda'?'Ordine minimo 50 basi':'Consigliate almeno 2 basi';
     if(!isAdmin()) form.fulfillment.value=customer.type==='azienda'?'consegna':'ritiro';
+    else if(!form.dataset.fulfillmentTouched) form.fulfillment.value=customer.type==='azienda'?'consegna':'ritiro';
+    const notesLabel=$('#orderNotesLabel'); if(notesLabel) notesLabel.textContent=form.fulfillment.value==='consegna'?'Indirizzo di consegna / note':'Note per il ritiro';
+    form.notes.placeholder=form.fulfillment.value==='consegna'?'Indirizzo, referente e note utili':'Eventuali note';
+    const price=effectivePrice(customer,product); const unit=price.unit;
+    const subtotal=roundMoney(qty*unit);
+    const vat=customer.type==='azienda'?roundMoney(subtotal*Number(product.vat_rate||0)/100):0;
+    const total=roundMoney(subtotal+vat);
+    $('#orderTotal').textContent=`${euro(total)}${customer.type==='azienda'?' IVA inclusa':''}`;
+    const summary=$('#orderPriceSummary'); if(summary) summary.textContent=priceSummary(customer,product)+(customer.type==='azienda'?' · minimo 50 basi, consegna.':' · ritiro, nessuna fascia oraria da scegliere.');
+    const showcaseName=$('#showcaseProductName'); if(showcaseName) showcaseName.textContent=`${product.name} · ${product.format||''}`.trim();
+    const showcase=$('#showcasePrice'); if(showcase) showcase.textContent=euro(unit)+(customer.type==='azienda'?' + IVA':'');
+    const showcaseNote=$('#showcasePriceNote'); if(showcaseNote) showcaseNote.textContent=(price.hasCustom?'prezzo personalizzato · ':'')+(customer.type==='azienda'?'a base · minimo 50 · consegna':'a base · ritiro');
+    if(sim) sim.innerHTML=`<strong>Simulazione ordine</strong><span>${esc(customer.name)} · ${qty} × ${esc(product.name)} a ${euro(unit)}${customer.type==='azienda'?' + IVA':''}</span><span>Subtotale ${euro(subtotal)}${customer.type==='azienda'?' · IVA '+euro(vat):''} · <b>Totale ${euro(total)}</b></span><span>${form.fulfillment.value==='consegna'?'Consegna':'Ritiro'} · ${fmtDate(form.requested_date.value)}${isAdmin()?'':' · nessuna fascia oraria richiesta'}</span>`;
+    return {customer,product,qty,price,unit,subtotal,vat,total};
   };
-  form.oninput=update; update();
+  form.oninput=update;
+  form.onchange=e=>{ if(e.target?.name==='fulfillment') form.dataset.fulfillmentTouched='1'; if(e.target?.name==='customer_id') delete form.dataset.fulfillmentTouched; update(); };
+  const simulateBtn=$('#simulateOrderBtn');
+  if(simulateBtn) simulateBtn.onclick=()=>{
+    const result=update();
+    if(!result){ toast('Simulazione non disponibile: controlla cliente e prodotto.'); return; }
+    toast(`Simulazione pronta: ${result.qty} basi, totale ${euro(result.total)}. Nessun ordine salvato.`);
+    $('#orderSimulation')?.scrollIntoView({behavior:'smooth',block:'center'});
+  };
+  update();
   form.onsubmit=async e=>{
     e.preventDefault();
     try{
@@ -986,7 +1012,7 @@ function bindNewOrder(){
       const product=state.products.find(p=>p.id===form.product_id.value);
       const qty=Number(form.quantity.value);
       if(!customer||!product) throw new Error('Cliente o prodotto mancante.');
-      if(!Number.isInteger(qty)||qty<1) throw new Error('Inserisci una quantità intera valida.'); if(customer.type==='azienda'&&qty<50) throw new Error('Ordine minimo aziende: 50 basi.'); if(form.requested_date.value<todayISO()) throw new Error('La data richiesta non può essere passata.'); if(customer.type==='azienda'&&!(customer.delivery_address||customer.address||form.notes.value.trim())) throw new Error('Inserisci indirizzo di consegna nelle note o nella scheda cliente.'); const submitBtn=form.querySelector('button.primary'); submitBtn.disabled=true; submitBtn.textContent='Invio in corso…';
+      if(!Number.isInteger(qty)||qty<1) throw new Error('Inserisci una quantità intera valida.'); if(customer.type==='azienda'&&qty<50) throw new Error('Ordine minimo aziende: 50 basi.'); if(form.requested_date.value<todayISO()) throw new Error('La data richiesta non può essere passata.'); if(form.fulfillment.value==='consegna'&&customer.type==='azienda'&&!(customer.delivery_address||customer.address||form.notes.value.trim())) throw new Error('Inserisci indirizzo di consegna nelle note o nella scheda cliente.'); const submitBtn=form.querySelector('button.primary'); submitBtn.disabled=true; submitBtn.textContent='Invio in corso…';
       const fulfillment=customer.type==='privato'&&!isAdmin()?'ritiro':form.fulfillment.value;
       const price=effectivePrice(customer,product); const unit=price.unit;
       const subtotal=roundMoney(qty*unit), vat=customer.type==='azienda'?roundMoney(subtotal*Number(product.vat_rate||0)/100):0;
@@ -994,7 +1020,7 @@ function bindNewOrder(){
       if(HAS_SUPABASE && !auditMigrationMissing){
         const {data,error}=await sb.rpc('create_order_atomic',{
           p_customer_id:customer.id,p_product_id:product.id,p_quantity:qty,
-          p_requested_date:form.requested_date.value,p_time_slot:form.time_slot.value||null,
+          p_requested_date:form.requested_date.value,p_time_slot:isAdmin()?(form.time_slot?.value||null):null,
           p_fulfillment:fulfillment,p_address:customer.delivery_address||customer.address||form.notes.value||'',
           p_notes:form.notes.value||null
         });
@@ -1003,7 +1029,7 @@ function bindNewOrder(){
         else order=data;
       }
       if(!order){
-        order=await dbInsert('orders',{customer_id:customer.id,status:'nuovo',fulfillment,requested_date:form.requested_date.value,time_slot:form.time_slot.value,address:customer.delivery_address||customer.address||'',notes:form.notes.value,subtotal,vat_total:vat,total:subtotal+vat,created_by:profile.id});
+        order=await dbInsert('orders',{customer_id:customer.id,status:'nuovo',fulfillment,requested_date:form.requested_date.value,time_slot:isAdmin()?(form.time_slot?.value||null):null,address:customer.delivery_address||customer.address||'',notes:form.notes.value,subtotal,vat_total:vat,total:subtotal+vat,created_by:profile.id});
         const itemRow={order_id:order.id,product_id:product.id,product_name:product.name,quantity:qty,unit_price:unit,vat_rate:customer.type==='azienda'?product.vat_rate:0,list_unit_price:price.list,discount_percent_snapshot:price.hasCustom?price.discountPercent:null,custom_price_applied:price.hasCustom,price_note_snapshot:price.note||null};
         try{ await dbInsert('order_items',itemRow); }
         catch(itemError){
@@ -1017,7 +1043,7 @@ function bindNewOrder(){
           }
         }
         // Con Supabase la consegna/ritiro è creata dal trigger database: non duplicarla.
-        if(!HAS_SUPABASE) await dbInsert('deliveries',{order_id:order.id,customer_id:customer.id,scheduled_date:form.requested_date.value,time_slot:form.time_slot.value,address:customer.delivery_address||customer.address||form.notes.value||'',status:'da_preparare'});
+        if(!HAS_SUPABASE) await dbInsert('deliveries',{order_id:order.id,customer_id:customer.id,scheduled_date:form.requested_date.value,time_slot:isAdmin()?(form.time_slot?.value||null):null,address:customer.delivery_address||customer.address||form.notes.value||'',status:'da_preparare'});
         if(!isAdmin() && auditMigrationMissing) await dbInsert('notifications',{recipient_role:'admin',recipient_customer_id:customer.id,title:'Nuovo ordine',body:`${customer.name}: ${qty} basi`,link_section:'orders'});
       }
       if(HAS_SUPABASE) await loadData();
@@ -1295,8 +1321,8 @@ function viewDeliveries(){
   const rows=isAdmin()?state.deliveries:state.deliveries.filter(d=>d.customer_id===profile.customer_id);
   if(!isAdmin()){
     const sorted=[...rows].sort((a,b)=>String(b.scheduled_date||'').localeCompare(String(a.scheduled_date||''))||new Date(b.created_at)-new Date(a.created_at));
-    return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>Consegne / ritiri</h2><p>Date, fasce orarie e documenti dei tuoi ordini.</p></div><button class="primary big-btn" onclick="go('new-order')">Nuovo ordine</button></section>
-    ${sorted.length?`<div class="info-cards">${sorted.map(d=>`<article class="info-card"><div class="info-icon">${navIcon('deliveries')}</div><div><span class="eyebrow">${fmtDate(d.scheduled_date)}${d.time_slot?' · '+esc(d.time_slot):''}</span><h3>${esc(d.address||'Ritiro in sede')}</h3><p>${d.ddt_number?'DDT '+esc(d.ddt_number):'Documento in preparazione'}</p></div><div class="info-side">${statusPill(d.status)}<button onclick="printDelivery('${d.id}')">Documento</button></div></article>`).join('')}</div>`:emptyState('Nessuna consegna o ritiro','I prossimi appuntamenti dei tuoi ordini appariranno qui.','Ordina ora','new-order')}`;
+    return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>Consegne / ritiri</h2><p>Date e documenti dei tuoi ordini.</p></div><button class="primary big-btn" onclick="go('new-order')">Nuovo ordine</button></section>
+    ${sorted.length?`<div class="info-cards">${sorted.map(d=>`<article class="info-card"><div class="info-icon">${navIcon('deliveries')}</div><div><span class="eyebrow">${fmtDate(d.scheduled_date)}</span><h3>${esc(d.address||'Ritiro in sede')}</h3><p>${d.ddt_number?'DDT '+esc(d.ddt_number):'Documento in preparazione'}</p></div><div class="info-side">${statusPill(d.status)}<button onclick="printDelivery('${d.id}')">Documento</button></div></article>`).join('')}</div>`:emptyState('Nessuna consegna o ritiro','I prossimi appuntamenti dei tuoi ordini appariranno qui.','Ordina ora','new-order')}`;
   }
   return `<div class="section-head"><h2>Consegne / ritiri</h2></div>
   ${table(['Data','Cliente','Fascia','Indirizzo','DDT','Stato','Azioni'],[...rows].map(d=>`<tr><td>${fmtDate(d.scheduled_date)}</td><td>${esc(customerName(d.customer_id))}</td><td>${esc(d.time_slot||'—')}</td><td>${esc(d.address||'—')}</td><td>${esc(d.ddt_number||'—')}</td><td>${statusPill(d.status)}</td>
@@ -2904,7 +2930,7 @@ function printDocument(title,body){
   w.document.close();
 }
 function printOrder(id){ const o=state.orders.find(x=>x.id===id); if(!o)return; const items=state.order_items.filter(i=>i.order_id===id); const lots=state.lot_allocations.filter(a=>a.order_id===id).map(a=>allocationLotCode(a)).join(', ');
- printDocument('Conferma ordine',`<h2>Conferma ordine</h2><p><strong>Cliente:</strong> ${esc(customerName(o.customer_id))}<br><strong>Data richiesta:</strong> ${fmtDate(o.requested_date)} ${esc(o.time_slot||'')}<br><strong>Modalità:</strong> ${esc(o.fulfillment)}<br><strong>Stato:</strong> ${esc(o.status)}<br><strong>Lotti:</strong> ${esc(lots||'da assegnare')}</p><table><tr><th>Prodotto</th><th>Quantità</th><th>Prezzo</th><th>Totale</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}${i.custom_price_applied?`<br><span class="muted">Prezzo personalizzato${i.discount_percent_snapshot?' · sconto '+String(i.discount_percent_snapshot).replace('.',',')+'%':''}${i.list_unit_price?' · listino '+euro(i.list_unit_price):''}${i.price_note_snapshot?' · '+esc(i.price_note_snapshot):''}</span>`:''}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`).join('')}</table><p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <span class="big">Totale ${euro(o.total)}</span></p><p>${esc(o.notes||'')}</p>`); }
+ printDocument('Conferma ordine',`<h2>Conferma ordine</h2><p><strong>Cliente:</strong> ${esc(customerName(o.customer_id))}<br><strong>Data richiesta:</strong> ${fmtDate(o.requested_date)}${isAdmin()&&o.time_slot?' · '+esc(o.time_slot):''}<br><strong>Modalità:</strong> ${esc(o.fulfillment)}<br><strong>Stato:</strong> ${esc(o.status)}<br><strong>Lotti:</strong> ${esc(lots||'da assegnare')}</p><table><tr><th>Prodotto</th><th>Quantità</th><th>Prezzo</th><th>Totale</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}${i.custom_price_applied?`<br><span class="muted">Prezzo personalizzato${i.discount_percent_snapshot?' · sconto '+String(i.discount_percent_snapshot).replace('.',',')+'%':''}${i.list_unit_price?' · listino '+euro(i.list_unit_price):''}${i.price_note_snapshot?' · '+esc(i.price_note_snapshot):''}</span>`:''}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`).join('')}</table><p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <span class="big">Totale ${euro(o.total)}</span></p><p>${esc(o.notes||'')}</p>`); }
 function printDelivery(id){ const d=state.deliveries.find(x=>x.id===id); if(!d)return; const o=state.orders.find(x=>x.id===d.order_id); const items=o?state.order_items.filter(i=>i.order_id===o.id):[]; const lots=o?state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', '):'';
  printDocument('DDT Menja i Mut',`<h2>Documento di trasporto</h2><p><strong>DDT:</strong> ${esc(d.ddt_number||'da numerare')}<br><strong>Data:</strong> ${fmtDate(d.scheduled_date)} ${esc(d.time_slot||'')}<br><strong>Destinatario:</strong> ${esc(customerName(d.customer_id))}<br><strong>Indirizzo:</strong> ${esc(d.address||'ritiro in sede')}<br><strong>Lotti:</strong> ${esc(lots||'—')}</p><table><tr><th>Prodotto</th><th>Quantità</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td></tr>`).join('')}</table><p>Firma mittente __________________ &nbsp;&nbsp; Firma destinatario __________________</p>`); }
 function printLotLabel(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const p=state.products.find(x=>x.id===l.product_id);
