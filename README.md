@@ -26,7 +26,7 @@ Obiettivo di sicurezza: **l’amministratore vede tutto; ogni cliente approvato 
 - Fatture e pagamenti base con residuo.
 - HACCP: attrezzature precaricate/modificabili, checklist giornaliera fatto/non fatto, salvataggio automatico, storico per giorno e export CSV.
 - Chat stile WhatsApp per ogni cliente, badge non letti, messaggi rapidi admin, realtime Supabase e notifiche in-app/browser ad app aperta.
-- **Fidelity esclusivamente per clienti privati**: punti, premio, storico e ordini che hanno generato punti; le aziende non vedono la sezione e non accumulano punti.
+- **Fidelity e Menja Club esclusivamente per clienti privati**: punti, premio, storico, richieste Club e buoni; le aziende non vedono la sezione, non accumulano punti e non possono entrare nel Menja Club.
 - **Web Push reali ad app chiusa**: pulsante Attiva/Disattiva per admin e clienti, subscription per dispositivo collegata a profilo/cliente con RLS, Edge Function Supabase `send-push`, trigger `pg_net` sulle notifiche in-app, deep-link alla sezione e pulizia subscription scadute (404/410).
 - Statistiche base e backup JSON scaricabile.
 - Logo originale copiato senza modifiche in `assets/logo-originale.jpg` (il file sorgente aveva estensione `.png` ma contenuto JPEG; i byte sono identici).
@@ -281,6 +281,29 @@ supabase/migrations/20261227_fidelity_privati.sql
 È idempotente e non cancella dati. Crea `fidelity_settings`, `fidelity_accounts`, `fidelity_transactions`, `fidelity_point_lots`, RLS privata/admin, trigger di accredito al ritiro e funzioni atomiche per rettifiche, riscatto e scadenza.
 
 Prima della migrazione il frontend mostra comunque l’area Fidelity ai privati e la gestione all’admin, con avviso di attivazione e regole predefinite; salvataggi e movimenti reali restano bloccati finché la migrazione non viene eseguita. In demo locale sono disponibili **Demo azienda** e **Demo privato** per verificare che solo il privato veda la Fidelity.
+
+### Menja Club solo privati (versione 20261227-menja-club1)
+
+La Fidelity normale resta **gratis per tutti i clienti privati**. In più, solo i privati possono richiedere il **Menja Club**; le aziende non lo vedono e sono bloccate in interfaccia, RLS, RPC e trigger database. Se un cliente viene riclassificato da privato ad azienda, richiesta/iscrizione Club e buoni aperti vengono chiusi automaticamente.
+
+Impostazioni predefinite, modificabili dall’admin in **Fidelity privati → Modifica regole / Impostazioni Club**:
+
+- prezzo **5,00 €**, pagato al ritiro senza pagamenti online;
+- **1 base gratis subito** con buono benvenuto;
+- **punti doppi per 30 giorni**, accreditati automaticamente dal database al ritiro e una sola volta per ordine;
+- **1 base gratis al compleanno**, con data di nascita facoltativa: l’attivazione non viene bloccata se manca e il buono viene preparato quando la data viene inserita;
+- accesso anticipato a offerte e assaggi;
+- durata iscrizione predefinita 365 giorni, validità buono benvenuto 90 giorni e buono compleanno 30 giorni dal compleanno.
+
+Il cliente privato preme **Voglio il Menja Club** nella sezione Fidelity: la richiesta crea anche un messaggio automatico in chat e una sola notifica/push dedicata all’admin. L’admin vede richieste, soci attivi, buoni disponibili e incassi in **Fidelity privati → Menja Club**; premendo **Attiva dopo pagamento** registra fattura pagata e pagamento/incasso, crea i buoni e attiva punti doppi e anteprime. Il cliente vede stato, scadenza punti doppi e buoni disponibili/in arrivo/usati/scaduti. **Usa buono** richiede conferma admin e il database impedisce il doppio utilizzo.
+
+Migrazione da eseguire una volta in Supabase SQL Editor dopo Fidelity/audit/push:
+
+```text
+supabase/migrations/20261227_menja_club.sql
+```
+
+È idempotente e non cancella dati. Aggiunge data di nascita cliente, impostazioni Club, `menja_club_memberships`, `menja_club_vouchers`, RLS solo admin/proprietario privato, RPC atomiche per richiesta/attivazione/rifiuto/annullamento/uso buono, notifica chat dedicata e moltiplicatore punti server-side nell’accredito al ritiro. Prima della migrazione il frontend mostra l’avviso di attivazione e blocca richieste reali; la demo locale simula richiesta, attivazione, buoni e punti doppi.
 
 
 ## Ingredienti semplici
@@ -547,3 +570,8 @@ In **Altro → Fornitori** (solo amministratore) Massimo gestisce l’anagrafica
 Nei form **Ingrediente arrivato**, **Modifica ingrediente** e **Aggiungi/Modifica lotto** il fornitore si sceglie dall’area Fornitori oppure si crea al volo con nome, telefono ed email. Vengono salvati sia `ingredients.supplier_id` sia il nome leggibile `ingredients.supplier`.
 
 Migrazione da eseguire una volta in Supabase SQL Editor: `supabase/migrations/20261227_fornitori.sql`. Crea `suppliers` con RLS solo admin, aggiunge `ingredients.supplier_id`, popola i fornitori dai nomi già presenti negli ingredienti e li collega senza perdere dati.
+
+
+### Menja Club (versione 20261227-menja-club1)
+
+Menja Club facoltativo a 5,00 € solo per clienti privati, mai aziende: richiesta dalla Fidelity con chat/notifica admin, attivazione admin dopo incasso al ritiro, buono benvenuto, punti doppi automatici per 30 giorni, buono compleanno, anteprime offerte/assaggi, buoni anti-doppio-uso e impostazioni modificabili. Migrazione: `supabase/migrations/20261227_menja_club.sql`.

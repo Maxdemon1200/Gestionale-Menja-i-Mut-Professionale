@@ -3,9 +3,10 @@ const CFG = window.MENJA_CONFIG || {};
 const CONFIGURED = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
 const HAS_SUPABASE = Boolean(CONFIGURED && window.supabase);
 const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
-const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots'];
-const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots']);
+const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers'];
+const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers']);
 let fidelityMigrationMissing = false;
+let menjaClubMigrationMissing = false;
 let pricingMigrationMissing = false;
 let suppliersMigrationMissing = false;
 let auditMigrationMissing = false;
@@ -117,7 +118,37 @@ function pricePreviewHtml(type,product,customRaw,discountRaw){
     return `<strong>${euro(sel.unit)}${suffix}</strong> a base · listino ${euro(list)}${suffix} · sconto ${String(sel.discount_percent).replace('.',',')}% · risparmio ${euro(list-sel.unit)} a base`;
   }catch(e){ return esc(e.message); }
 }
-function fidelitySettings(){ return state.fidelity_settings?.[0] || {id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato'}; }
+const MENJA_CLUB_DEFAULTS = {menja_club_enabled:true,menja_club_price:5,menja_club_double_points_days:30,menja_club_points_multiplier:2,menja_club_membership_days:365,menja_club_welcome_voucher_days:90,menja_club_birthday_voucher_days:30};
+function fidelitySettings(){ return {...MENJA_CLUB_DEFAULTS,id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato',...(state.fidelity_settings?.[0]||{})}; }
+function menjaClubSettings(){ const s=fidelitySettings(); return {enabled:s.enabled!==false&&s.menja_club_enabled!==false,price:Number(s.menja_club_price??5),doubleDays:Math.max(1,Number(s.menja_club_double_points_days||30)),multiplier:Math.max(1,Number(s.menja_club_points_multiplier||2)),membershipDays:Math.max(1,Number(s.menja_club_membership_days||365)),welcomeDays:Math.max(1,Number(s.menja_club_welcome_voucher_days||90)),birthdayDays:Math.max(1,Number(s.menja_club_birthday_voucher_days||30))}; }
+function menjaClubMemberships(customerId=null){ return [...(state.menja_club_memberships||[])].filter(m=>!customerId||m.customer_id===customerId).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)); }
+function menjaClubEffectiveStatus(m){
+  if(!m) return 'none';
+  if(m.status==='active'&&m.expires_at&&new Date(m.expires_at)<=new Date()) return 'expired';
+  return m.status||'none';
+}
+function menjaClubCurrent(customerId){
+  const customer=state.customers.find(c=>c.id===customerId);
+  if(customer?.type!=='privato') return null;
+  const rows=menjaClubMemberships(customerId);
+  return rows.find(m=>['requested','active'].includes(menjaClubEffectiveStatus(m)))||rows[0]||null;
+}
+function menjaClubVouchers(customerId=null){ return [...(state.menja_club_vouchers||[])].filter(v=>!customerId||v.customer_id===customerId).sort((a,b)=>String(a.valid_from||'').localeCompare(String(b.valid_from||''))||new Date(a.created_at)-new Date(b.created_at)); }
+function menjaClubVoucherStatus(v){
+  if(!v) return 'none';
+  if(['used','cancelled'].includes(v.status)) return v.status;
+  const today=todayISO();
+  if(v.expires_at&&v.expires_at<today) return 'expired';
+  const membership=(state.menja_club_memberships||[]).find(m=>m.id===v.membership_id);
+  if(membership&&menjaClubEffectiveStatus(membership)!=='active') return 'expired';
+  if(v.valid_from&&v.valid_from>today) return 'scheduled';
+  return 'available';
+}
+function menjaClubStatusLabel(status){ return {requested:'Richiesta in attesa',active:'Attivo',expired:'Scaduto',rejected:'Non attivato',cancelled:'Annullato',none:'Non attivo'}[status]||status; }
+function menjaClubVoucherLabel(v){ return v?.type==='birthday'?'Buono compleanno':'Buono benvenuto'; }
+function menjaClubVoucherStatusLabel(status){ return {scheduled:'In arrivo',available:'Disponibile',used:'Usato',expired:'Scaduto',cancelled:'Annullato'}[status]||status; }
+function menjaClubDoubleActive(m){ return menjaClubEffectiveStatus(m)==='active'&&m.double_points_until&&new Date(m.double_points_until)>=new Date(); }
+function menjaClubRequests(){ return menjaClubMemberships().filter(m=>m.status==='requested'&&state.customers.find(c=>c.id===m.customer_id)?.type==='privato'); }
 function fidelityAccount(customerId){ return state.fidelity_accounts?.find(a=>a.customer_id===customerId) || {customer_id:customerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}; }
 function fidelityTransactions(customerId=null){ return [...(state.fidelity_transactions||[])].filter(t=>!customerId||t.customer_id===customerId).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)); }
 function fidelityNextExpiry(customerId){ return [...(state.fidelity_point_lots||[])].filter(l=>l.customer_id===customerId&&Number(l.points_remaining)>0&&l.expires_at).sort((a,b)=>new Date(a.expires_at)-new Date(b.expires_at))[0]||null; }
@@ -162,15 +193,15 @@ function demoSeed(){
       {id:clientProfileId,email:'cliente@demo.local',full_name:'Cliente Demo',role:'cliente',customer_type:'azienda',approved:true,customer_id:customerId},
       {id:privateProfileId,email:'privato@demo.local',full_name:'Privato Demo',role:'cliente',customer_type:'privato',approved:true,customer_id:privateCustomerId}
     ],
-    customers:[{id:customerId,name:'Hotel Demo',type:'azienda',contact_name:'Referente Demo',phone:'',email:'cliente@demo.local',delivery_address:'Alghero',active:true},{id:privateCustomerId,name:'Privato Demo',type:'privato',contact_name:'Privato Demo',phone:'',email:'privato@demo.local',delivery_address:'Alghero',active:true}],
+    customers:[{id:customerId,name:'Hotel Demo',type:'azienda',contact_name:'Referente Demo',phone:'',email:'cliente@demo.local',delivery_address:'Alghero',active:true},{id:privateCustomerId,name:'Privato Demo',type:'privato',contact_name:'Privato Demo',phone:'',email:'privato@demo.local',delivery_address:'Alghero',birth_date:null,active:true}],
     products:[{id:productId,sku:'BASE-30-CLASSICA',name:'Base pizza precotta classica',format:'Ø 30 cm',weight_g:280,price_business:3,price_private:3.5,vat_rate:10,shelf_life_days:40,allergens:'Glutine',active:true}],
     customer_product_prices:[{id:'demo-price-hotel',customer_id:customerId,product_id:productId,custom_unit_price:2.7,discount_percent:10,note:'Prezzo demo riservato'}],
     orders:[],order_items:[],productions:[],lots:[],lot_allocations:[],ingredients:[],suppliers:[{id:'demo-supplier',name:'Ditta Calaresu (demo)',contact_name:'Referente demo',phone:'',whatsapp:'',email:'',city:'Alghero',active:true}],ingredient_lots:[],production_ingredient_usages:[],stock_movements:[],deliveries:[],invoices:[],payments:[],
     haccp_items:['Impastatrice','Impallinatrice','Banco di lavoro','Ferma-lievita / frigo','Forno','Sigillatrice','Lavapentole','Area confezionamento','Pavimenti','Servizi igienici'].map((equipment,i)=>({id:'haccp-'+i,equipment,check_type:equipment.includes('frigo')?'temperatura':'pulizia',frequency:'giornaliera',expected_value:equipment.includes('frigo')?'0–4 °C':'Pulito',active:true,sort_order:i})),
     haccp_days:[],haccp_checks:[],chat_messages:[],notifications:[],
-    fidelity_settings:[{id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato'}],
+    fidelity_settings:[{id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato',...MENJA_CLUB_DEFAULTS}],
     fidelity_accounts:[{customer_id:privateCustomerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}],
-    fidelity_transactions:[],fidelity_point_lots:[]
+    fidelity_transactions:[],fidelity_point_lots:[],menja_club_memberships:[],menja_club_vouchers:[]
   };
 }
 function loadDemo(){
@@ -192,6 +223,7 @@ async function loadData(){
 async function loadDataInner(){
   if(!HAS_SUPABASE){ saveDemo(); return; }
   fidelityMigrationMissing = false;
+  menjaClubMigrationMissing = false;
   pricingMigrationMissing = false;
   suppliersMigrationMissing = false;
   dataTruncatedTables = [];
@@ -204,7 +236,8 @@ async function loadDataInner(){
     haccp_items:['sort_order',true],haccp_days:['day',false],haccp_checks:['checked_at',false],
     chat_messages:['created_at',false],notifications:['created_at',false],
     customer_product_prices:['updated_at',false],fidelity_transactions:['created_at',false],
-    fidelity_point_lots:['expires_at',true]
+    fidelity_point_lots:['expires_at',true],menja_club_memberships:['created_at',false],
+    menja_club_vouchers:['valid_from',true]
   };
   const results = await Promise.all(TABLES.map(async t=>{
     if(t==='stock_movements' && !warehouseMovementsUnlocked) return [t,[]];
@@ -214,7 +247,7 @@ async function loadDataInner(){
     const {data,error} = await query.limit(2001);
     if(error){
       console.warn(t,error.message);
-      if(OPTIONAL_TABLES.has(t)){ if(t==='suppliers') suppliersMigrationMissing=true; else if(t==='customer_product_prices') pricingMigrationMissing=true; else fidelityMigrationMissing=true; }
+      if(OPTIONAL_TABLES.has(t)){ if(t==='suppliers') suppliersMigrationMissing=true; else if(t==='customer_product_prices') pricingMigrationMissing=true; else if(t.startsWith('menja_club_')) menjaClubMigrationMissing=true; else fidelityMigrationMissing=true; }
       return [t,null,error];
     }
     if((data||[]).length>2000) dataTruncatedTables.push(t);
@@ -561,6 +594,8 @@ function setupRealtime(){
     .on('postgres_changes',{event:'*',schema:'public',table:'orders'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_transactions'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_accounts'},async()=>{await loadData(); if(!isInteracting()) render();})
+    .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_memberships'},async()=>{await loadData(); if(!isInteracting()) render();})
+    .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_vouchers'},async()=>{await loadData(); if(!isInteracting()) render();})
     .subscribe();
 }
 function renderSection(){
@@ -673,7 +708,7 @@ function viewDashboard(){
       ${fidelity?`<button onclick="go('fidelity')">${navIcon('fidelity')}<span><strong>Fidelity</strong><small>${fidelity.balance} punti · premio a ${fidelity.threshold}</small></span></button>`:''}
       <button onclick="go('chat')">${navIcon('chat')}<span><strong>Scrivici</strong><small>Risposta diretta</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button>
     </div>
-    ${fidelity?`<button type="button" class="fidelity-strip clickable-strip" onclick="go('fidelity')" aria-label="Apri la tua Fidelity"><div><span class="eyebrow">Fidelity privati</span><h3>${fidelity.rewardAvailable?'Hai un premio disponibile':fidelity.missing+' punti al premio'}</h3><p>${esc(fidelity.settings.reward_description)}</p><div class="progress"><span style="width:${fidelity.pct}%"></span></div><span class="tap-hint">Apri Fidelity <span aria-hidden="true">›</span></span></div><div class="points-orb"><strong>${fidelity.balance}</strong><span>punti</span></div></button>`:''}
+    ${fidelity?`<button type="button" class="fidelity-strip clickable-strip" onclick="go('fidelity')" aria-label="Apri la tua Fidelity e Menja Club"><div><span class="eyebrow">Fidelity privati${menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='active'?' · Menja Club attivo':menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='requested'?' · Menja Club richiesto':''}</span><h3>${fidelity.rewardAvailable?'Hai un premio disponibile':fidelity.missing+' punti al premio'}</h3><p>${esc(fidelity.settings.reward_description)}${menjaClubDoubleActive(menjaClubCurrent(profile.customer_id))?' · punti doppi fino al '+fmtDate(menjaClubCurrent(profile.customer_id).double_points_until):''}</p><div class="progress"><span style="width:${fidelity.pct}%"></span></div><span class="tap-hint">Apri Fidelity <span aria-hidden="true">›</span></span></div><div class="points-orb"><strong>${fidelity.balance}</strong><span>punti</span></div></button>`:''}
     ${customerAlerts()}
     <section class="section"><div class="section-head"><div><span class="eyebrow">Sempre sotto controllo</span><h2>${latest?'Il tuo ultimo ordine':'Inizia da qui'}</h2></div><button class="primary" onclick="go('${latest?'orders':'new-order'}')">${latest?'Tutti gli ordini':'Nuovo ordine'}</button></div>
     ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>`;
@@ -719,7 +754,8 @@ function dashboardAlertItems(){
     {icon:'haccp',title:'HACCP oggi',value:haccp?haccpPct+'%':'Da aprire',sub:haccp?(haccp.closed?'giornata chiusa':'checklist in corso'):'apri la checklist',action:"go('haccp')"},
     {icon:'lots',title:'Lotti in scadenza',value:expiring,sub:'entro 7 giorni o scaduti',action:"go('lots')"},
     {icon:'ingredients',title:'Ingredienti sotto soglia',value:lowIngredients,sub:'da controllare o riordinare',action:"go('ingredients')"},
-    {icon:'invoices',title:'Da incassare',value:euro(unpaid.reduce((a,i)=>a+Number(i.amount)-Number(i.paid_amount||0),0)),sub:unpaid.length+' fatture aperte',action:"go('invoices')"}
+    {icon:'invoices',title:'Da incassare',value:euro(unpaid.reduce((a,i)=>a+Number(i.amount)-Number(i.paid_amount||0),0)),sub:unpaid.length+' fatture aperte',action:"go('invoices')"},
+    {icon:'fidelity',title:'Menja Club',value:menjaClubRequests().length,sub:'richieste privati da attivare',action:"go('fidelity')"}
   ];
 }
 function openDashboardAlerts(){
@@ -1410,6 +1446,119 @@ function fidelityHistoryTable(customerId=null,showCustomer=false){
 function fidelityMigrationNotice(){
   return fidelityMigrationMissing?`<div class="notice error" style="margin-bottom:14px"><strong>Fidelity da attivare su Supabase:</strong> esegui la migrazione <code>supabase/migrations/20261227_fidelity_privati.sql</code>. Fino ad allora vedi l’area e le regole predefinite, ma punti e movimenti reali non sono ancora salvati nel database.</div>`:'';
 }
+
+function menjaClubMigrationNotice(){
+  return menjaClubMigrationMissing?`<div class="notice error" style="margin-bottom:14px"><strong>Menja Club da attivare su Supabase:</strong> esegui la migrazione <code>supabase/migrations/20261227_menja_club.sql</code>. Fino ad allora richieste, buoni e punti doppi reali non possono essere salvati.</div>`:'';
+}
+function menjaClubBenefitsHtml(price,doubleDays,multiplier){
+  const pointsText=Number(multiplier)===2?'punti doppi':`punti x${String(multiplier).replace('.',',')}`;
+  return `<ul class="club-benefits">
+    <li><strong>1 base gratis subito</strong><span>buono benvenuto appena attivo</span></li>
+    <li><strong>${pointsText} per ${doubleDays} giorni</strong><span>accredito automatico a ogni ritiro</span></li>
+    <li><strong>1 base gratis al compleanno</strong><span>buono dedicato nel tuo profilo</span></li>
+    <li><strong>Offerte e assaggi in anteprima</strong><span>novità riservate ai soci privati</span></li>
+  </ul><p class="club-price"><strong>${euro(price)}</strong><span>una tantum · paghi al ritiro</span></p>`;
+}
+function menjaClubVoucherCards(customerId,admin=false){
+  const vouchers=menjaClubVouchers(customerId);
+  if(!vouchers.length) return emptyState('Nessun buono Menja Club','I buoni benvenuto e compleanno appariranno qui dopo l’attivazione.','','');
+  return `<div class="club-vouchers">${vouchers.map(v=>{
+    const status=menjaClubVoucherStatus(v);
+    return `<article class="club-voucher ${status}">
+      <div class="club-voucher-main"><span class="eyebrow">${esc(menjaClubVoucherLabel(v))}</span>
+      <h3>${esc(v.title||'1 base gratis')}</h3>
+      <p>Codice <strong>${esc(v.code)}</strong></p>
+      <p class="muted">${status==='scheduled'?'Valido dal '+fmtDate(v.valid_from)+' al '+fmtDate(v.expires_at):status==='used'?'Usato il '+fmtDate(v.used_at)+' '+fmtTime(v.used_at):status==='expired'?'Scaduto il '+fmtDate(v.expires_at):'Usabile entro il '+fmtDate(v.expires_at)}</p></div>
+      <div class="club-voucher-side"><span class="pill ${status==='available'?'green':status==='expired'||status==='cancelled'?'red':''}">${esc(menjaClubVoucherStatusLabel(status))}</span>
+      ${admin&&status==='available'?`<button class="primary" onclick="useMenjaClubVoucherForm('${v.id}')">Usa buono</button>`:''}</div>
+    </article>`;
+  }).join('')}</div>`;
+}
+function menjaClubCustomerSection(customerId){
+  const customer=state.customers.find(c=>c.id===customerId);
+  if(customer?.type!=='privato') return '';
+  const settings=menjaClubSettings();
+  const membership=menjaClubCurrent(customerId);
+  const status=menjaClubEffectiveStatus(membership);
+  const price=Number(membership?.price_snapshot??settings.price);
+  const doubleDays=Number(membership?.double_points_days_snapshot||settings.doubleDays);
+  const multiplier=Number(membership?.points_multiplier_snapshot||settings.multiplier);
+  let action='';
+  let intro='';
+  if(menjaClubMigrationMissing){
+    intro='<p>Il Menja Club è quasi pronto: l’amministratore deve completare l’attivazione tecnica.</p>';
+    action='<button class="primary big-btn" disabled>Attivazione in corso</button>';
+  } else if(status==='active'){
+    intro=`<p><strong>Sei socio Menja Club.</strong> ${menjaClubDoubleActive(membership)?`Punti doppi attivi fino al <strong>${fmtDate(membership.double_points_until)}</strong>.`:'Il periodo punti doppi è terminato, ma restano buoni e anteprime.'}</p>
+      <div class="club-status-grid">
+        <span><small>Stato</small><strong>Attivo</strong></span>
+        <span><small>Scadenza Club</small><strong>${fmtDate(membership.expires_at)}</strong></span>
+        <span><small>Punti doppi</small><strong>${menjaClubDoubleActive(membership)?'Fino al '+fmtDate(membership.double_points_until):'Terminati'}</strong></span>
+        <span><small>Anteprime</small><strong>${membership.preview_access?'Attive':'Non attive'}</strong></span>
+      </div>`;
+    action=customer.birth_date?'':'<button class="primary big-btn" onclick="menjaClubBirthDateForm()">Aggiungi data di nascita</button>';
+  } else if(status==='requested'){
+    intro=`<p><strong>Richiesta inviata.</strong> Pagherai ${euro(price)} al ritiro: appena Massimo conferma il pagamento, il Club si attiva con base gratis e punti doppi.</p>`;
+    action=`<div class="row"><button class="primary big-btn" onclick="go('chat')">Scrivi in chat</button>${customer.birth_date?'':'<button class="glass-btn big-btn" onclick="menjaClubBirthDateForm()">Aggiungi compleanno</button>'}<button class="glass-btn big-btn" onclick="cancelMenjaClubRequest('${membership.id}')">Annulla richiesta</button></div>`;
+  } else if(!settings.enabled){
+    intro='<p>Il Menja Club è temporaneamente sospeso. La tua Fidelity gratuita resta attiva.</p>';
+    action='<button class="primary big-btn" disabled>Menja Club sospeso</button>';
+  } else {
+    intro=`<p>La Fidelity resta <strong>gratis per tutti i privati</strong>. Il Menja Club è il vantaggio in più, solo per privati e mai per aziende.</p>`;
+    action=`<button class="primary big-btn" onclick="requestMenjaClubForm()">Voglio il Menja Club</button>`;
+  }
+  const birthdayNote=status==='active'&&!customer.birth_date
+    ? '<div class="notice club-birthday-note"><strong>Compleanno da inserire:</strong> aggiungi la data di nascita per ricevere il buono compleanno. L’attivazione resta valida anche senza.</div>'
+    : status==='active'&&customer.birth_date&&!menjaClubVouchers(customerId).some(v=>v.type==='birthday')
+      ? '<div class="notice club-birthday-note"><strong>Buono compleanno:</strong> verrà preparato in base alla tua data di nascita.</div>' : '';
+  return `<section class="section menja-club-card">
+    <div class="club-head"><div><span class="eyebrow">Menja Club · solo privati</span><h2>${status==='active'?'Il tuo Menja Club':status==='requested'?'Menja Club richiesto':'Vuoi vantaggi in più?'}</h2>${intro}</div>
+    <div class="club-badge" aria-hidden="true"><span>MC</span><small>CLUB</small></div></div>
+    ${menjaClubBenefitsHtml(price,doubleDays,multiplier)}
+    ${birthdayNote}
+    <div class="club-actions">${action}</div>
+    ${['active','expired'].includes(status)||menjaClubVouchers(customerId).length?`<div class="club-voucher-section"><h3>I tuoi buoni</h3>${menjaClubVoucherCards(customerId,false)}</div>`:''}
+  </section>`;
+}
+function menjaClubAdminSection(){
+  const settings=menjaClubSettings();
+  const memberships=menjaClubMemberships().filter(m=>state.customers.find(c=>c.id===m.customer_id)?.type==='privato');
+  const requests=memberships.filter(m=>m.status==='requested');
+  const active=memberships.filter(m=>menjaClubEffectiveStatus(m)==='active');
+  const availableVouchers=menjaClubVouchers().filter(v=>menjaClubVoucherStatus(v)==='available'&&state.customers.find(c=>c.id===v.customer_id)?.type==='privato');
+  const revenue=memberships.reduce((a,m)=>a+Number(m.price_paid||0),0);
+  return `<section class="section menja-club-admin">
+    <div class="section-head"><div><span class="eyebrow">Solo clienti privati · mai aziende</span><h2>Menja Club</h2></div>
+    <button class="primary" onclick="fidelitySettingsForm()">Impostazioni Club</button></div>
+    <div class="grid club-kpis">
+      <div class="card"><h3>Richieste da attivare</h3><div class="kpi">${requests.length}</div></div>
+      <div class="card"><h3>Soci attivi</h3><div class="kpi">${active.length}</div></div>
+      <div class="card"><h3>Buoni disponibili</h3><div class="kpi">${availableVouchers.length}</div></div>
+      <div class="card"><h3>Incassi Club</h3><div class="kpi">${euro(revenue)}</div><p class="muted">${euro(settings.price)} · punti x${String(settings.multiplier).replace('.',',')} per ${settings.doubleDays} giorni</p></div>
+    </div>
+    <h3 class="club-subtitle">Richieste Menja Club</h3>
+    ${requests.length?`<div class="club-requests">${requests.map(m=>{
+      const c=state.customers.find(x=>x.id===m.customer_id);
+      return `<article class="club-request-card"><div><strong>${esc(c?.name||'Cliente privato')}</strong>
+        <p class="muted">${esc(c?.email||c?.phone||'')} · richiesto il ${fmtDate(m.requested_at)} ${fmtTime(m.requested_at)}</p>
+        <p>${euro(m.price_snapshot)} da incassare al ritiro · compleanno ${c?.birth_date?fmtDate(c.birth_date):'non inserito'}${m.request_note?' · '+esc(m.request_note):''}</p></div>
+        <div class="row club-request-actions"><button class="primary" onclick="activateMenjaClubForm('${m.id}')">Attiva dopo pagamento</button>
+        <button onclick="openChat('${m.customer_id}')">Chat</button>
+        <button class="danger" onclick="rejectMenjaClubForm('${m.id}')">Rifiuta</button></div></article>`;
+    }).join('')}</div>`:emptyState('Nessuna richiesta Menja Club','Quando un cliente privato preme “Voglio il Menja Club”, la richiesta apparirà qui.','','')}
+    <h3 class="club-subtitle">Soci attivi e buoni</h3>
+    ${active.length?`<div class="club-members">${active.map(m=>{
+      const c=state.customers.find(x=>x.id===m.customer_id);
+      return `<article class="club-member-card"><div class="club-member-head"><div><strong>${esc(c?.name||'Cliente privato')}</strong>
+        <p class="muted">Attivo dal ${fmtDate(m.activated_at)} · scadenza ${fmtDate(m.expires_at)} · pagato ${euro(m.price_paid||0)}</p>
+        <p>${menjaClubDoubleActive(m)?'<span class="pill green">Punti doppi fino al '+fmtDate(m.double_points_until)+'</span>':'<span class="pill">Punti doppi terminati</span>'} <span class="pill">${m.preview_access?'Anteprime attive':'Anteprime non attive'}</span></p>
+        ${c?.birth_date?`<p class="muted">Compleanno: ${fmtDate(c.birth_date)}</p>`:`<p class="muted">Compleanno non inserito.</p>`}</div>
+        <div class="row"><button onclick="menjaClubBirthDateForm('${m.customer_id}')">${c?.birth_date?'Modifica compleanno':'Aggiungi compleanno'}</button><button onclick="openChat('${m.customer_id}')">Chat</button></div></div>
+        ${menjaClubVoucherCards(m.customer_id,true)}</article>`;
+    }).join('')}</div>`:emptyState('Nessun socio Menja Club attivo','Attiva una richiesta dopo aver incassato il pagamento al ritiro.','','')}
+  </section>`;
+}
+
 function viewFidelity(){
   if(isAdmin()) return viewFidelityAdmin();
   if(!isPrivateCustomer()) return '<div class="card"><h3>Fidelity non disponibile</h3><p class="muted">La Fidelity Menja i Mut è riservata esclusivamente ai clienti privati.</p></div>';
@@ -1419,7 +1568,7 @@ function viewFidelity(){
   const nextExpiry=fidelityNextExpiry(customerId);
   const earnOrders=fidelityTransactions(customerId).filter(t=>t.type==='earn'&&t.order_id);
   const history=fidelityTransactions(customerId);
-  return `${fidelityMigrationNotice()}
+  return `${fidelityMigrationNotice()}${menjaClubMigrationNotice()}
   <section class="fidelity-premium">
     <div class="fidelity-copy"><span class="eyebrow">Fidelity · solo privati</span><h2>Ogni base ti avvicina al premio.</h2>
     <p>${p.rewardAvailable?'Hai raggiunto la soglia: il tuo premio è disponibile.':`Ti mancano <strong>${p.missing} punti</strong> per ${esc(p.settings.reward_description)}.`}</p>
@@ -1428,10 +1577,11 @@ function viewFidelity(){
     <div class="points-ring" style="--pct:${p.pct}" role="img" aria-label="${p.balance} punti, ${p.pct}% verso il premio"><div><strong>${p.balance}</strong><span>punti</span><small>${p.pct}% del premio</small></div></div>
   </section>
   <div class="grid fidelity-grid">
-    <div class="card feature-card"><span class="eyebrow">Come funziona</span><h3>${esc(p.settings.points_per_base)} punto per base ritirata</h3><p class="muted">Accredito automatico, una sola volta per ordine, quando risulta ritirato.${Number(p.settings.points_per_euro)>0?` In più: ${esc(p.settings.points_per_euro)} punti per euro speso.`:''}</p></div>
+    <div class="card feature-card"><span class="eyebrow">Come funziona</span><h3>${esc(p.settings.points_per_base)} punto per base ritirata</h3><p class="muted">Accredito automatico, una sola volta per ordine, quando risulta ritirato.${menjaClubDoubleActive(menjaClubCurrent(customerId))?' Con Menja Club ora i punti sono doppi fino al '+fmtDate(menjaClubCurrent(customerId).double_points_until)+'.':''}${Number(p.settings.points_per_euro)>0?` In più: ${esc(p.settings.points_per_euro)} punti per euro speso.`:''}</p></div>
     <div class="card feature-card"><span class="eyebrow">Il tuo percorso</span><h3>${account.lifetime_earned||0} punti guadagnati</h3><p class="muted">${account.lifetime_redeemed||0} punti riscattati · programma ${p.settings.enabled?'attivo':'temporaneamente sospeso'}</p></div>
     <div class="card feature-card"><span class="eyebrow">Scadenza</span><h3>${nextExpiry?fmtDate(nextExpiry.expires_at):'Nessuna imminente'}</h3><p class="muted">${nextExpiry?`${nextExpiry.points_remaining} punti scadono per primi`:(p.settings.points_expiry_days?`Validità ${p.settings.points_expiry_days} giorni dall’accredito`:'Nessuna scadenza impostata')}</p></div>
   </div>
+  ${menjaClubCustomerSection(customerId)}
   <section class="section"><div class="section-head"><div><span class="eyebrow">I tuoi progressi</span><h2>Ordini che hanno generato punti</h2></div><button class="primary" onclick="go('new-order')">Nuovo ordine</button></div>
     ${earnOrders.length?`<div class="info-cards">${earnOrders.map(t=>{const order=state.orders.find(o=>o.id===t.order_id);const bases=state.order_items.filter(i=>i.order_id===t.order_id).reduce((a,i)=>a+Number(i.quantity||0),0);return `<article class="info-card compact"><div class="info-icon">${navIcon('fidelity')}</div><div><span class="eyebrow">${fmtDate(order?.requested_date||t.created_at)}</span><h3>${bases||'—'} basi · ${euro(order?.total||0)}</h3><p>Saldo dopo l’ordine: ${t.balance_after} punti</p></div><div class="points-plus">+${t.points}</div></article>`;}).join('')}</div>`:emptyState('I tuoi punti partiranno dal primo ritiro','Ordina le basi, ritirale e vedrai qui i punti accreditati automaticamente.','Fai un ordine','new-order')}
   </section>
@@ -1444,25 +1594,26 @@ function viewFidelityAdmin(){
   const rows=privates.filter(c=>!q||(c.name+' '+(c.email||'')+' '+(c.phone||'')).toLowerCase().includes(q));
   const totalPoints=privates.reduce((a,c)=>a+Number(fidelityAccount(c.id).points_balance||0),0);
   const rewardsReady=privates.filter(c=>Number(fidelityAccount(c.id).points_balance||0)>=Number(settings.reward_threshold||20)).length;
-  return `${fidelityMigrationNotice()}
-  <div class="notice" style="margin-bottom:14px"><strong>Fidelity solo privati:</strong> le aziende non vedono questa sezione, non hanno account punti e non accumulano punti. Accredito automatico al ritiro completato, una sola volta per ordine.</div>
+  return `${fidelityMigrationNotice()}${menjaClubMigrationNotice()}
+  <div class="notice" style="margin-bottom:14px"><strong>Fidelity e Menja Club solo privati:</strong> le aziende non vedono questa sezione, non hanno account punti, non accumulano punti e non possono entrare nel Menja Club. Accredito automatico al ritiro completato, una sola volta per ordine.</div>
   <div class="grid">
     <div class="card"><h3>Clienti privati</h3><div class="kpi">${privates.length}</div></div>
     <div class="card"><h3>Punti in circolazione</h3><div class="kpi">${totalPoints}</div></div>
     <div class="card"><h3>Premi disponibili</h3><div class="kpi">${rewardsReady}</div><p class="muted">${esc(settings.reward_description)}</p></div>
-    <div class="card"><h3>Regola attuale</h3><p><strong>${settings.enabled?'Attiva':'Sospesa'}</strong><br>${esc(settings.points_per_base)} punti/base${Number(settings.points_per_euro)>0?` + ${esc(settings.points_per_euro)} punti/€`:''}<br>Premio a ${esc(settings.reward_threshold)} punti<br>Scadenza: ${settings.points_expiry_days?esc(settings.points_expiry_days)+' giorni':'nessuna'}</p>
+    <div class="card"><h3>Regola attuale</h3><p><strong>${settings.enabled?'Attiva':'Sospesa'}</strong><br>${esc(settings.points_per_base)} punti/base${Number(settings.points_per_euro)>0?` + ${esc(settings.points_per_euro)} punti/€`:''}<br>Premio a ${esc(settings.reward_threshold)} punti<br>Scadenza: ${settings.points_expiry_days?esc(settings.points_expiry_days)+' giorni':'nessuna'}<br><strong>Menja Club:</strong> ${settings.menja_club_enabled!==false?'attivo':'sospeso'} · ${euro(settings.menja_club_price)} · punti x${String(settings.menja_club_points_multiplier).replace('.',',')} per ${esc(settings.menja_club_double_points_days)} giorni</p>
       <div class="row"><button class="primary" onclick="fidelitySettingsForm()">Modifica regole</button><button onclick="expireFidelityNow()">Controlla scadenze</button><button onclick="exportCsv('fidelity')">CSV movimenti</button></div></div>
   </div>
+  ${menjaClubAdminSection()}
   <section class="section"><div class="section-head"><h2>Clienti privati e punti</h2><button class="primary" onclick="fidelityAdjustForm()">+ / − Punti manuali</button></div>
     <div class="toolbar"><input aria-label="Cerca clienti privati" placeholder="Cerca privato, email, telefono…" value="${esc(filters.fidelity)}" oninput="filters.fidelity=this.value;render();restoreFocus(this)"></div>
-    ${table(['Cliente privato','Punti','Mancano al premio','Guadagnati','Riscattati','Prossima scadenza','Azioni'],rows.map(c=>{
-      const account=fidelityAccount(c.id); const p=fidelityProgress(c.id); const expiry=fidelityNextExpiry(c.id);
+    ${table(['Cliente privato','Punti','Mancano al premio','Menja Club','Guadagnati','Riscattati','Prossima scadenza','Azioni'],rows.map(c=>{
+      const account=fidelityAccount(c.id); const p=fidelityProgress(c.id); const expiry=fidelityNextExpiry(c.id); const club=menjaClubCurrent(c.id); const clubStatus=menjaClubEffectiveStatus(club);
       return `<tr><td><strong>${esc(c.name)}</strong><br><span class="muted">${esc(c.email||c.phone||'')}</span></td><td><strong>${account.points_balance||0}</strong></td>
-      <td>${p.rewardAvailable?'<span class="pill green">Premio disponibile</span>':p.missing}</td><td>${account.lifetime_earned||0}</td><td>${account.lifetime_redeemed||0}</td>
+      <td>${p.rewardAvailable?'<span class="pill green">Premio disponibile</span>':p.missing}</td><td><span class="pill ${clubStatus==='active'?'green':clubStatus==='requested'?'':'red'}">${esc(menjaClubStatusLabel(clubStatus))}</span>${menjaClubDoubleActive(club)?'<br><span class="muted">punti doppi fino al '+fmtDate(club.double_points_until)+'</span>':''}</td><td>${account.lifetime_earned||0}</td><td>${account.lifetime_redeemed||0}</td>
       <td>${expiry?fmtDate(expiry.expires_at)+' · '+expiry.points_remaining+' punti':'—'}</td>
       <td><button class="small" onclick="fidelityAdjustForm('${c.id}')">Modifica punti</button>
       <button class="small primary" ${p.rewardAvailable?'':'disabled'} onclick="fidelityRedeemForm('${c.id}')">Riscatta premio</button>
-      <button class="small" onclick="fidelityCustomerHistory('${c.id}')">Storico</button></td></tr>`;
+      <button class="small" onclick="fidelityCustomerHistory('${c.id}')">Storico</button>${clubStatus==='requested'?`<button class="small primary" onclick="activateMenjaClubForm('${club.id}')">Attiva Club</button>`:clubStatus!=='active'?`<button class="small" onclick="activateMenjaClubForCustomerForm('${c.id}')">Attiva Club</button>`:''}</td></tr>`;
     }))}
   </section>
   <section class="section"><h2>Ultimi movimenti Fidelity</h2>${fidelityHistoryTable(null,true)}</section>`;
@@ -1470,7 +1621,7 @@ function viewFidelityAdmin(){
 function fidelityCustomerHistory(customerId){
   const c=state.customers.find(x=>x.id===customerId);
   if(!c||c.type!=='privato') return toast('Fidelity disponibile solo per clienti privati.');
-  openModal('Fidelity · '+c.name,`<p><strong>${fidelityAccount(customerId).points_balance||0} punti</strong> · premio: ${esc(fidelitySettings().reward_description)}</p>${fidelityHistoryTable(customerId,false)}`);
+  const club=menjaClubCurrent(customerId); openModal('Fidelity · '+c.name,`<p><strong>${fidelityAccount(customerId).points_balance||0} punti</strong> · premio: ${esc(fidelitySettings().reward_description)}</p><p><strong>Menja Club:</strong> ${esc(menjaClubStatusLabel(menjaClubEffectiveStatus(club)))}${menjaClubDoubleActive(club)?' · punti doppi fino al '+fmtDate(club.double_points_until):''}</p>${menjaClubVoucherCards(customerId,true)}<h3>Storico punti</h3>${fidelityHistoryTable(customerId,false)}`);
 }
 function fidelitySettingsForm(){
   if(!isAdmin()) return;
@@ -1481,11 +1632,18 @@ function fidelitySettingsForm(){
     {name:'points_per_euro',label:'Punti per euro speso',type:'number',step:'0.01',min:0,required:true},
     {name:'reward_threshold',label:'Punti necessari per premio',type:'number',step:'1',min:1,required:true},
     {name:'reward_description',label:'Premio',required:true,full:true},
-    {name:'points_expiry_days',label:'Scadenza punti (giorni, vuoto = mai)',type:'number',step:'1',min:1}
-  ],{...s,enabled:String(s.enabled!==false)},async v=>{
-    if(fidelityMigrationMissing) throw new Error('Esegui prima la migrazione Fidelity su Supabase.');
-    const row={id:1,enabled:v.enabled==='true',points_per_base:Number(v.points_per_base),points_per_euro:Number(v.points_per_euro),reward_threshold:Math.trunc(Number(v.reward_threshold)),reward_description:v.reward_description.trim(),points_expiry_days:v.points_expiry_days?Math.trunc(Number(v.points_expiry_days)):null,accrual_event:'ritirato',updated_at:new Date().toISOString(),updated_by:profile.id};
-    if(row.points_per_base<0||row.points_per_euro<0||row.reward_threshold<1) throw new Error('Controlla valori Fidelity.');
+    {name:'points_expiry_days',label:'Scadenza punti (giorni, vuoto = mai)',type:'number',step:'1',min:1},
+    {name:'menja_club_enabled',label:'Menja Club (solo privati)',type:'select',options:[{value:'true',label:'Attivo'},{value:'false',label:'Sospeso'}]},
+    {name:'menja_club_price',label:'Prezzo Menja Club €',type:'number',step:'0.01',min:0,required:true},
+    {name:'menja_club_double_points_days',label:'Giorni punti doppi Club',type:'number',step:'1',min:1,required:true},
+    {name:'menja_club_points_multiplier',label:'Moltiplicatore punti Club',type:'number',step:'0.01',min:1,required:true},
+    {name:'menja_club_membership_days',label:'Durata Menja Club (giorni)',type:'number',step:'1',min:1,required:true},
+    {name:'menja_club_welcome_voucher_days',label:'Validità buono benvenuto (giorni)',type:'number',step:'1',min:1,required:true},
+    {name:'menja_club_birthday_voucher_days',label:'Validità buono compleanno (giorni)',type:'number',step:'1',min:1,required:true}
+  ],{...s,enabled:String(s.enabled!==false),menja_club_enabled:String(s.menja_club_enabled!==false)},async v=>{
+    if(fidelityMigrationMissing||menjaClubMigrationMissing) throw new Error('Esegui prima le migrazioni Fidelity e Menja Club su Supabase.');
+    const row={id:1,enabled:v.enabled==='true',points_per_base:Number(v.points_per_base),points_per_euro:Number(v.points_per_euro),reward_threshold:Math.trunc(Number(v.reward_threshold)),reward_description:v.reward_description.trim(),points_expiry_days:v.points_expiry_days?Math.trunc(Number(v.points_expiry_days)):null,accrual_event:'ritirato',menja_club_enabled:v.menja_club_enabled==='true',menja_club_price:Number(v.menja_club_price),menja_club_double_points_days:Math.trunc(Number(v.menja_club_double_points_days)),menja_club_points_multiplier:Number(v.menja_club_points_multiplier),menja_club_membership_days:Math.trunc(Number(v.menja_club_membership_days)),menja_club_welcome_voucher_days:Math.trunc(Number(v.menja_club_welcome_voucher_days)),menja_club_birthday_voucher_days:Math.trunc(Number(v.menja_club_birthday_voucher_days)),updated_at:new Date().toISOString(),updated_by:profile.id};
+    if(row.points_per_base<0||row.points_per_euro<0||row.reward_threshold<1||row.menja_club_price<0||row.menja_club_double_points_days<1||row.menja_club_points_multiplier<1||row.menja_club_membership_days<1||row.menja_club_welcome_voucher_days<1||row.menja_club_birthday_voucher_days<1) throw new Error('Controlla valori Fidelity e Menja Club.');
     if(HAS_SUPABASE){
       const {data,error}=await sb.from('fidelity_settings').upsert(row).select().single();
       if(error) throw error;
@@ -1493,7 +1651,7 @@ function fidelitySettingsForm(){
     } else {
       state.fidelity_settings=[row]; saveDemo();
     }
-    toast('Regole Fidelity salvate.');
+    toast('Regole Fidelity e Menja Club salvate.');
   });
 }
 function fidelityAdjustForm(customerId=''){
@@ -1524,6 +1682,244 @@ function fidelityRedeemForm(customerId){
     toast('Premio riscattato e punti scalati.');
   });
 }
+
+function assertMenjaClubPrivate(customerId){
+  const customer=state.customers.find(c=>c.id===customerId);
+  if(customer?.type!=='privato') throw new Error('Menja Club disponibile esclusivamente per clienti privati, mai per aziende.');
+  return customer;
+}
+function requestMenjaClubForm(){
+  if(!isPrivateCustomer()) return toast('Menja Club disponibile esclusivamente per clienti privati, mai per aziende.');
+  if(menjaClubMigrationMissing) return toast('Menja Club da attivare su Supabase: esegui la migrazione dedicata.');
+  const customer=myCustomer();
+  const settings=menjaClubSettings();
+  genericForm(`Voglio il Menja Club · ${euro(settings.price)}`,[
+    {name:'birth_date',label:'Data di nascita per buono compleanno (facoltativa)',type:'date',full:true},
+    {name:'note',label:'Nota per Menja i Mut (facoltativa)',type:'textarea'}
+  ],{birth_date:customer?.birth_date||''},async v=>{
+    if(v.birth_date&&v.birth_date>todayISO()) throw new Error('Data di nascita non valida.');
+    if(HAS_SUPABASE){
+      const {error}=await sb.rpc('request_menja_club',{p_birth_date:v.birth_date||null,p_note:v.note||null});
+      if(error) throw error;
+      await loadData();
+    } else {
+      demoRequestMenjaClub(profile.customer_id,v.birth_date||null,v.note||null);
+    }
+    toast('Richiesta Menja Club inviata. Pagherai al ritiro.');
+  });
+}
+async function cancelMenjaClubRequest(membershipId){
+  if(!isPrivateCustomer()) return toast('Menja Club disponibile esclusivamente per clienti privati, mai per aziende.');
+  if(!confirm('Annullare la richiesta Menja Club?')) return;
+  try{
+    if(HAS_SUPABASE){
+      const {error}=await sb.rpc('cancel_own_menja_club_request',{p_membership_id:membershipId});
+      if(error) throw error;
+      await loadData();
+    } else {
+      const m=state.menja_club_memberships.find(x=>x.id===membershipId&&x.customer_id===profile.customer_id);
+      if(m&&m.status==='requested'){ m.status='cancelled'; m.preview_access=false; m.updated_at=new Date().toISOString(); saveDemo(); }
+    }
+    toast('Richiesta Menja Club annullata.'); render();
+  }catch(e){ toast(friendlyError(e)); }
+}
+function menjaClubBirthDateForm(customerId=''){
+  const targetId=isAdmin()?customerId:profile?.customer_id;
+  const customer=state.customers.find(c=>c.id===targetId);
+  if(customer?.type!=='privato') return toast('Menja Club disponibile esclusivamente per clienti privati, mai per aziende.');
+  if(!isAdmin()&&!isPrivateCustomer()) return toast('Menja Club disponibile esclusivamente per clienti privati, mai per aziende.');
+  genericForm('Data di nascita · buono compleanno',[
+    {name:'birth_date',label:'Data di nascita',type:'date',required:true,full:true}
+  ],{birth_date:customer.birth_date||''},async v=>{
+    if(!v.birth_date||v.birth_date>todayISO()) throw new Error('Data di nascita non valida.');
+    if(HAS_SUPABASE){
+      if(menjaClubMigrationMissing) throw new Error('Esegui prima la migrazione Menja Club su Supabase.');
+      const {error}=await sb.rpc('set_menja_club_birth_date',{p_customer_id:targetId,p_birth_date:v.birth_date});
+      if(error) throw error;
+      await loadData();
+    } else {
+      customer.birth_date=v.birth_date;
+      const membership=menjaClubCurrent(targetId);
+      if(menjaClubEffectiveStatus(membership)==='active'){
+        state.menja_club_vouchers=state.menja_club_vouchers.filter(x=>!(x.membership_id===membership.id&&x.type==='birthday'&&['scheduled','available','expired'].includes(menjaClubVoucherStatus(x))));
+        demoEnsureBirthdayVoucher(membership);
+      }
+      saveDemo();
+    }
+    toast('Data di nascita salvata e buono compleanno preparato.');
+  });
+}
+function activateMenjaClubForm(membershipId){
+  if(!isAdmin()) return;
+  const membership=state.menja_club_memberships.find(m=>m.id===membershipId);
+  if(!membership) return toast('Richiesta Menja Club non trovata.');
+  const customer=state.customers.find(c=>c.id===membership.customer_id);
+  if(customer?.type!=='privato') return toast('Menja Club disponibile esclusivamente per clienti privati, mai per aziende.');
+  genericForm(`Attiva Menja Club · ${customer.name}`,[
+    {name:'amount',label:'Importo incassato €',type:'number',step:'0.01',min:0,required:true},
+    {name:'payment_method',label:'Metodo pagamento',type:'select',options:[{value:'Contanti al ritiro',label:'Contanti al ritiro'},{value:'Carta / POS',label:'Carta / POS'},{value:'Bonifico',label:'Bonifico'},{value:'Altro',label:'Altro'}]},
+    {name:'paid_at',label:'Data incasso',type:'date',required:true},
+    {name:'birth_date',label:'Data di nascita per buono compleanno (facoltativa)',type:'date'},
+    {name:'note',label:'Nota admin (facoltativa)',type:'textarea'}
+  ],{amount:membership.price_snapshot,payment_method:'Contanti al ritiro',paid_at:todayISO(),birth_date:customer.birth_date||''},async v=>{
+    if(Number(v.amount)<0) throw new Error('Importo non valido.');
+    if(v.birth_date&&v.birth_date>todayISO()) throw new Error('Data di nascita non valida.');
+    if(HAS_SUPABASE){
+      if(menjaClubMigrationMissing) throw new Error('Esegui prima la migrazione Menja Club su Supabase.');
+      const {error}=await sb.rpc('admin_activate_menja_club',{p_membership_id:membershipId,p_amount:Number(v.amount),p_payment_method:v.payment_method,p_paid_at:v.paid_at,p_birth_date:v.birth_date||null,p_note:v.note||null});
+      if(error) throw error;
+      await loadData();
+    } else {
+      demoActivateMenjaClub(membershipId,v);
+    }
+    toast('Menja Club attivato: buono benvenuto e punti doppi pronti.');
+  });
+}
+function activateMenjaClubForCustomerForm(customerId){
+  if(!isAdmin()) return;
+  const customer=state.customers.find(c=>c.id===customerId);
+  if(customer?.type!=='privato') return toast('Menja Club disponibile esclusivamente per clienti privati, mai per aziende.');
+  const settings=menjaClubSettings();
+  genericForm(`Attiva Menja Club · ${customer.name}`,[
+    {name:'amount',label:'Importo incassato €',type:'number',step:'0.01',min:0,required:true},
+    {name:'payment_method',label:'Metodo pagamento',type:'select',options:[{value:'Contanti al ritiro',label:'Contanti al ritiro'},{value:'Carta / POS',label:'Carta / POS'},{value:'Bonifico',label:'Bonifico'},{value:'Altro',label:'Altro'}]},
+    {name:'paid_at',label:'Data incasso',type:'date',required:true},
+    {name:'birth_date',label:'Data di nascita per buono compleanno (facoltativa)',type:'date'},
+    {name:'note',label:'Nota admin (facoltativa)',type:'textarea'}
+  ],{amount:settings.price,payment_method:'Contanti al ritiro',paid_at:todayISO(),birth_date:customer.birth_date||''},async v=>{
+    if(Number(v.amount)<0) throw new Error('Importo non valido.');
+    if(v.birth_date&&v.birth_date>todayISO()) throw new Error('Data di nascita non valida.');
+    if(HAS_SUPABASE){
+      if(menjaClubMigrationMissing) throw new Error('Esegui prima la migrazione Menja Club su Supabase.');
+      const {error}=await sb.rpc('admin_activate_menja_club_for_customer',{p_customer_id:customerId,p_amount:Number(v.amount),p_payment_method:v.payment_method,p_paid_at:v.paid_at,p_birth_date:v.birth_date||null,p_note:v.note||null});
+      if(error) throw error;
+      await loadData();
+    } else {
+      const membership=demoRequestMenjaClub(customerId,v.birth_date||null,'Attivazione inserita dall’amministratore',false);
+      demoActivateMenjaClub(membership.id,v);
+    }
+    toast('Menja Club attivato: buono benvenuto e punti doppi pronti.');
+  });
+}
+function rejectMenjaClubForm(membershipId){
+  if(!isAdmin()) return;
+  genericForm('Rifiuta richiesta Menja Club',[
+    {name:'note',label:'Nota interna (facoltativa)',type:'textarea'}
+  ],null,async v=>{
+    if(HAS_SUPABASE){
+      const {error}=await sb.rpc('admin_reject_menja_club',{p_membership_id:membershipId,p_note:v.note||null});
+      if(error) throw error;
+      await loadData();
+    } else {
+      const m=state.menja_club_memberships.find(x=>x.id===membershipId);
+      if(m&&m.status==='requested'){ m.status='rejected'; m.preview_access=false; m.admin_note=v.note||m.admin_note; saveDemo(); }
+    }
+    toast('Richiesta Menja Club rifiutata.');
+  });
+}
+function useMenjaClubVoucherForm(voucherId){
+  if(!isAdmin()) return;
+  const voucher=state.menja_club_vouchers.find(v=>v.id===voucherId);
+  if(!voucher||menjaClubVoucherStatus(voucher)!=='available') return toast('Buono Menja Club non utilizzabile ora.');
+  const customer=state.customers.find(c=>c.id===voucher.customer_id);
+  if(customer?.type!=='privato') return toast('Menja Club disponibile esclusivamente per clienti privati, mai per aziende.');
+  genericForm(`Usa buono · ${customer.name}`,[
+    {name:'confirm',label:'Conferma utilizzo',type:'select',options:[{value:'',label:'Seleziona conferma'},{value:'USA',label:'Confermo: base gratis consegnata'}],required:true,full:true},
+    {name:'note',label:'Nota utilizzo (facoltativa)',type:'textarea'}
+  ],null,async v=>{
+    if(v.confirm!=='USA') throw new Error('Conferma l’utilizzo del buono.');
+    if(HAS_SUPABASE){
+      const {error}=await sb.rpc('admin_use_menja_club_voucher',{p_voucher_id:voucherId,p_note:v.note||null});
+      if(error) throw error;
+      await loadData();
+    } else {
+      const current=state.menja_club_vouchers.find(x=>x.id===voucherId);
+      if(!current||menjaClubVoucherStatus(current)!=='available') throw new Error('Buono già utilizzato o non più disponibile.');
+      current.status='used'; current.used_at=new Date().toISOString(); current.used_by=profile.id; current.use_note=v.note||null;
+      state.notifications.push({id:uid(),recipient_role:'cliente',recipient_customer_id:current.customer_id,title:'Buono Menja Club utilizzato',body:'Hai utilizzato: '+current.title+'.',link_section:'fidelity',created_at:new Date().toISOString()});
+      saveDemo();
+    }
+    toast('Buono Menja Club utilizzato.');
+  });
+}
+function demoMenjaClubCode(){ return 'MC-'+uid().replaceAll('-','').slice(0,10).toUpperCase(); }
+function demoBirthdayInYear(birthDate,year){
+  const [,month,day]=birthDate.split('-').map(Number);
+  const d=new Date(Date.UTC(year,month-1,day));
+  if(d.getUTCMonth()!==month-1) return `${year}-02-28`;
+  return d.toISOString().slice(0,10);
+}
+function demoEnsureBirthdayVoucher(membership){
+  const customer=assertMenjaClubPrivate(membership.customer_id);
+  if(!customer.birth_date||menjaClubEffectiveStatus(membership)!=='active') return null;
+  let voucher=state.menja_club_vouchers.find(v=>v.membership_id===membership.id&&v.type==='birthday');
+  if(voucher) return voucher;
+  const activation=(membership.activated_at||new Date().toISOString()).slice(0,10);
+  let candidate=demoBirthdayInYear(customer.birth_date,Number(activation.slice(0,4)));
+  if(addDaysISO(candidate,Number(membership.birthday_voucher_days_snapshot||30))<activation)
+    candidate=demoBirthdayInYear(customer.birth_date,Number(activation.slice(0,4))+1);
+  const validFrom=candidate>activation?candidate:activation;
+  let validUntil=addDaysISO(candidate,Number(membership.birthday_voucher_days_snapshot||30));
+  if(membership.expires_at&&membership.expires_at.slice(0,10)<validUntil) validUntil=membership.expires_at.slice(0,10);
+  if(validUntil<validFrom) return null;
+  voucher={id:uid(),membership_id:membership.id,customer_id:membership.customer_id,type:'birthday',title:'Buono compleanno · 1 base gratis',code:demoMenjaClubCode(),status:validFrom<=todayISO()?'available':'scheduled',valid_from:validFrom,expires_at:validUntil,created_at:new Date().toISOString()};
+  state.menja_club_vouchers.push(voucher);
+  return voucher;
+}
+function demoRequestMenjaClub(customerId,birthDate=null,note=null,notify=true){
+  const customer=assertMenjaClubPrivate(customerId);
+  const settings=menjaClubSettings();
+  if(!settings.enabled) throw new Error('Menja Club temporaneamente non disponibile.');
+  if(birthDate) customer.birth_date=birthDate;
+  let membership=menjaClubCurrent(customerId);
+  if(membership&&['requested','active'].includes(menjaClubEffectiveStatus(membership))){
+    if(menjaClubEffectiveStatus(membership)==='active') demoEnsureBirthdayVoucher(membership);
+    saveDemo(); return membership;
+  }
+  membership={id:uid(),customer_id:customerId,status:'requested',requested_at:new Date().toISOString(),price_snapshot:settings.price,double_points_days_snapshot:settings.doubleDays,points_multiplier_snapshot:settings.multiplier,membership_days_snapshot:settings.membershipDays,welcome_voucher_days_snapshot:settings.welcomeDays,birthday_voucher_days_snapshot:settings.birthdayDays,preview_access:false,request_note:note||null,created_at:new Date().toISOString(),updated_at:new Date().toISOString()};
+  state.menja_club_memberships.push(membership);
+  if(notify){
+    const body=`Ciao! Vorrei attivare il Menja Club a ${euro(settings.price)}. Pagherò al ritiro. Grazie!${note?' Nota: '+note:''}`;
+    const message={id:uid(),customer_id:customerId,sender_profile_id:profile?.id||null,sender_role:'cliente',body,menja_club_membership_id:membership.id,created_at:new Date().toISOString()};
+    state.chat_messages.push(message);
+    state.notifications.push({id:uid(),recipient_role:'admin',recipient_customer_id:customerId,title:'Richiesta Menja Club',body,link_section:'fidelity',source_message_id:message.id,created_at:new Date().toISOString()});
+  }
+  saveDemo();
+  return membership;
+}
+function demoActivateMenjaClub(membershipId,v){
+  const membership=state.menja_club_memberships.find(m=>m.id===membershipId);
+  if(!membership) throw new Error('Richiesta Menja Club inesistente.');
+  const customer=assertMenjaClubPrivate(membership.customer_id);
+  if(menjaClubEffectiveStatus(membership)==='active'){ demoEnsureBirthdayVoucher(membership); saveDemo(); return membership; }
+  if(membership.status!=='requested') throw new Error('Questa richiesta Menja Club non è attivabile.');
+  if(v.birth_date) customer.birth_date=v.birth_date;
+  const amount=Number(v.amount??membership.price_snapshot);
+  let invoice=null,payment=null;
+  if(amount>0){
+    invoice={id:uid(),customer_id:customer.id,order_id:null,number:'',issue_date:v.paid_at||todayISO(),due_date:v.paid_at||todayISO(),amount,paid_amount:amount,status:'pagata',notes:'Menja Club · attivazione privata',created_at:new Date().toISOString()};
+    payment={id:uid(),invoice_id:invoice.id,customer_id:customer.id,amount,method:v.payment_method||'Contanti al ritiro',paid_at:v.paid_at||todayISO(),notes:'Incasso Menja Club al ritiro',created_at:new Date().toISOString()};
+    state.invoices.push(invoice); state.payments.push(payment);
+  }
+  const now=new Date();
+  membership.status='active'; membership.activated_at=now.toISOString();
+  membership.expires_at=new Date(now.getTime()+Number(membership.membership_days_snapshot||365)*864e5).toISOString();
+  membership.double_points_until=new Date(now.getTime()+Number(membership.double_points_days_snapshot||30)*864e5).toISOString();
+  membership.price_paid=amount; membership.payment_method=v.payment_method||'Contanti al ritiro';
+  membership.invoice_id=invoice?.id||null; membership.payment_id=payment?.id||null;
+  membership.preview_access=true; membership.admin_note=v.note||membership.admin_note||null;
+  membership.activated_by=profile?.id||null; membership.updated_at=now.toISOString();
+  demoEnsureFidelityAccount(customer.id);
+  if(!state.menja_club_vouchers.some(x=>x.membership_id===membership.id&&x.type==='welcome')){
+    const welcomeUntil=[addDaysISO(todayISO(),Number(membership.welcome_voucher_days_snapshot||90)),membership.expires_at.slice(0,10)].sort()[0];
+    state.menja_club_vouchers.push({id:uid(),membership_id:membership.id,customer_id:customer.id,type:'welcome',title:'Buono benvenuto · 1 base gratis',code:demoMenjaClubCode(),status:'available',valid_from:todayISO(),expires_at:welcomeUntil,created_at:now.toISOString()});
+  }
+  demoEnsureBirthdayVoucher(membership);
+  state.notifications.push({id:uid(),recipient_role:'cliente',recipient_customer_id:customer.id,title:'Menja Club attivo',body:`Benvenuto nel Menja Club: hai 1 base gratis, punti doppi per ${membership.double_points_days_snapshot} giorni e accesso anticipato a offerte e assaggi.`,link_section:'fidelity',created_at:now.toISOString()});
+  saveDemo();
+  return membership;
+}
+
 async function fidelityManualAdjust(customerId,points,reason){
   if(fidelityMigrationMissing) throw new Error('Esegui prima la migrazione Fidelity su Supabase.');
   if(HAS_SUPABASE){
@@ -1622,8 +2018,10 @@ function demoAwardFidelityForOrder(order){
   if(customer?.type!=='privato'||!settings.enabled) return;
   demoExpireFidelity(customer.id);
   const bases=state.order_items.filter(i=>i.order_id===order.id).reduce((a,i)=>a+Number(i.quantity||0),0);
-  const earned=Math.floor(bases*Number(settings.points_per_base||0)+Number(order.total||0)*Number(settings.points_per_euro||0));
-  if(earned>0) demoFidelityAdd(customer.id,earned,'earn',`Punti ordine ritirato: ${bases} basi`,order.id,'order:'+order.id+':earn');
+  const club=menjaClubCurrent(customer.id);
+  const multiplier=menjaClubDoubleActive(club)?Number(club.points_multiplier_snapshot||2):1;
+  const earned=Math.floor((bases*Number(settings.points_per_base||0)+Number(order.total||0)*Number(settings.points_per_euro||0))*multiplier);
+  if(earned>0) demoFidelityAdd(customer.id,earned,'earn',`Punti ordine ritirato: ${bases} basi${multiplier>1?' · Menja Club punti x'+String(multiplier).replace('.',','):''}`,order.id,'order:'+order.id+':earn');
   saveDemo();
 }
 
@@ -1643,9 +2041,9 @@ function viewBackup(){
   return `<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
   ${dataTruncatedTables.length?`<div class="notice error">Attenzione: alcune tabelle superano 2.000 righe (${esc(dataTruncatedTables.join(', '))}); l’app mostra le più recenti e il backup JSON potrebbe non essere completo. Usa anche i backup Supabase.</div>`:''}<div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
-  <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity è visibile solo ai clienti privati e solo per i propri punti; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
+  <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity e il Menja Club sono visibili solo ai clienti privati e solo per i propri punti, richieste e buoni; le aziende sono bloccate in interfaccia, RLS e funzioni database; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
 }
-function exportBackup(){ download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261227-fornitori1',truncated_tables:dataTruncatedTables,state},null,2)); }
+function exportBackup(){ download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261227-menja-club1',truncated_tables:dataTruncatedTables,state},null,2)); }
 async function installApp(){
   if(deferredInstallPrompt){ deferredInstallPrompt.prompt(); await deferredInstallPrompt.userChoice.catch(()=>null); deferredInstallPrompt=null; return; }
   toast('Per installarla: menu del browser → Aggiungi a schermata Home / Installa app.');
@@ -1707,11 +2105,11 @@ function customerForm(id){
   const c=state.customers.find(x=>x.id===id);
   genericForm(c?'Modifica cliente':'Nuovo cliente',[
     {name:'name',label:'Nome / ragione sociale',required:true,full:true},{name:'type',label:'Tipo',type:'select',options:[{value:'azienda',label:'Azienda'},{value:'privato',label:'Privato'}]},
-    {name:'contact_name',label:'Referente'},{name:'phone',label:'Telefono'},{name:'email',label:'Email',type:'email'},
+    {name:'contact_name',label:'Referente'},{name:'phone',label:'Telefono'},{name:'email',label:'Email',type:'email'},{name:'birth_date',label:'Data di nascita (solo privati · Menja Club)',type:'date'},
     {name:'delivery_address',label:'Indirizzo consegna',full:true},{name:'vat_number',label:'P. IVA'},{name:'fiscal_code',label:'Codice fiscale'},
     {name:'sdi_code',label:'Codice SDI'},{name:'pec',label:'PEC'},{name:'payment_terms',label:'Condizioni pagamento'},{name:'delivery_days',label:'Giorni consegna'},
     {name:'notes',label:'Note',type:'textarea'}
-  ],c,async v=>{ if(c) await dbUpdate('customers',id,v); else await dbInsert('customers',{...v,active:true}); toast('Cliente salvato.'); });
+  ],c,async v=>{ if(v.type!=='privato') v.birth_date=null; if(v.birth_date&&v.birth_date>todayISO()) throw new Error('Data di nascita non valida.'); try{ if(c) await dbUpdate('customers',id,v); else await dbInsert('customers',{...v,active:true}); }catch(e){ if(!/birth_date|column/i.test(e.message||'')) throw e; const {birth_date,...rest}=v; if(c) await dbUpdate('customers',id,rest); else await dbInsert('customers',{...rest,active:true}); toast('Cliente salvato. Esegui la migrazione Menja Club per salvare la data di nascita.'); return; } toast('Cliente salvato.'); });
 }
 function productForm(id){
   const p=state.products.find(x=>x.id===id);
@@ -2465,7 +2863,7 @@ function customerAlerts(){
   ];
   if(isPrivateCustomer()){
     const fidelity=fidelityProgress(profile.customer_id);
-    cards.push(clickableCard({icon:'fidelity',title:'Fidelity',value:fidelity.balance+' punti',sub:fidelity.rewardAvailable?'premio disponibile':fidelity.missing+' punti al premio',action:"go('fidelity')",label:'Apri la tua Fidelity',cls:'alert-card'}));
+    const club=menjaClubCurrent(profile.customer_id); const clubStatus=menjaClubEffectiveStatus(club); cards.push(clickableCard({icon:'fidelity',title:'Fidelity',value:fidelity.balance+' punti',sub:clubStatus==='active'?(menjaClubDoubleActive(club)?'Menja Club · punti doppi attivi':'Menja Club attivo'):clubStatus==='requested'?'Menja Club richiesto':(fidelity.rewardAvailable?'premio disponibile':fidelity.missing+' punti al premio'),action:"go('fidelity')",label:'Apri la tua Fidelity e Menja Club',cls:'alert-card'}));
   }
   return `<section class="section customer-alerts"><div class="section-head"><h2>Da controllare</h2><button type="button" class="text-action" onclick="showNotifications()">Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''} <span aria-hidden="true">›</span></button></div><div class="grid">${cards.join('')}</div></section>`;
 }
