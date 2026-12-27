@@ -30,7 +30,10 @@ function fidelityNextExpiry(customerId){ return [...(state.fidelity_point_lots||
 function productName(id){ return state.products.find(p=>p.id===id)?.name || 'Prodotto'; }
 function fmtQty(v){ const n=Number(v||0); return Number.isInteger(n)?String(n):String(Math.round(n*1000)/1000).replace('.',','); }
 function ingredientLotUsed(lotId){ return state.production_ingredient_usages.filter(u=>u.ingredient_lot_id===lotId).reduce((a,u)=>a+Number(u.quantity_used||0),0); }
-function ingredientUsed(ingredientId){ const ids=new Set(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId).map(l=>l.id)); return state.production_ingredient_usages.filter(u=>ids.has(u.ingredient_lot_id)).reduce((a,u)=>a+Number(u.quantity_used||0),0); }
+function ingredientUsed(ingredientId){ const ids=new Set(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId).map(l=>l.id)); return state.production_ingredient_usages.filter(u=>ids.has(u.ingredient_lot_id)||u.ingredient_id_snapshot===ingredientId).reduce((a,u)=>a+Number(u.quantity_used||0),0); }
+function ingredientUsageStats(ingredientId){ const ids=new Set(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId).map(l=>l.id)); const usages=state.production_ingredient_usages.filter(u=>ids.has(u.ingredient_lot_id)); return {usages,used:usages.reduce((a,u)=>a+Number(u.quantity_used||0),0),productions:new Set(usages.map(u=>u.production_id)).size}; }
+function ingredientLotUsageStats(lotId){ const usages=state.production_ingredient_usages.filter(u=>u.ingredient_lot_id===lotId); return {usages,used:usages.reduce((a,u)=>a+Number(u.quantity_used||0),0),productions:new Set(usages.map(u=>u.production_id)).size}; }
+function snapshotUsage(u,lotId=null){ const l=state.ingredient_lots.find(x=>x.id===(lotId||u.ingredient_lot_id)); const i=state.ingredients.find(x=>x.id===l?.ingredient_id); return {...u,ingredient_lot_id:null,ingredient_id_snapshot:u.ingredient_id_snapshot||i?.id||null,ingredient_name_snapshot:u.ingredient_name_snapshot||i?.name||'Ingrediente eliminato',supplier_snapshot:u.supplier_snapshot||i?.supplier||null,unit_snapshot:u.unit_snapshot||i?.unit||'',supplier_lot_code_snapshot:u.supplier_lot_code_snapshot||l?.supplier_lot_code||'Lotto eliminato',lot_received_date_snapshot:u.lot_received_date_snapshot||l?.received_date||null,lot_expiry_date_snapshot:u.lot_expiry_date_snapshot||l?.expiry_date||null,lot_unit_cost_snapshot:u.lot_unit_cost_snapshot??l?.unit_cost??i?.unit_cost??null,source_deleted_at:u.source_deleted_at||new Date().toISOString()}; }
 function unreadChat(customerId=null){
   return state.chat_messages.filter(m=>!m.read_at && (isAdmin() ? m.sender_role==='cliente' : m.sender_role==='admin') && (!customerId || m.customer_id===customerId)).length;
 }
@@ -444,14 +447,14 @@ function viewIngredients(){
   if(!isAdmin()) return '<div class="card">Sezione riservata all’amministratore.</div>';
   const lotRows=[...state.ingredient_lots].sort((a,b)=>String(a.expiry_date||'9999').localeCompare(String(b.expiry_date||'9999'))||String(a.supplier_lot_code).localeCompare(String(b.supplier_lot_code))).map(l=>{
     const i=state.ingredients.find(x=>x.id===l.ingredient_id); const used=ingredientLotUsed(l.id);
-    return `<tr><td><strong>${esc(i?.name||'Ingrediente')}</strong><br><span class="muted">${esc(i?.supplier||'')}</span></td><td><strong>${esc(l.supplier_lot_code)}</strong>${used>0?'<br><span class="pill">usato in produzione</span>':''}</td><td>${fmtQty(l.quantity_initial)} ${esc(i?.unit||'')}</td><td>${fmtQty(used)} ${esc(i?.unit||'')}</td><td><strong>${fmtQty(l.quantity_available)} ${esc(i?.unit||'')}</strong></td><td>${fmtDate(l.received_date)}</td><td>${fmtDate(l.expiry_date)}${l.expiry_date&&l.expiry_date<todayISO()?' ⚠️':''}</td><td>${l.unit_cost!=null?euro(l.unit_cost)+'/'+esc(i?.unit||''):euro(i?.unit_cost)+'/'+esc(i?.unit||'')}</td><td>${esc(l.notes||'—')}</td><td><button class="small" onclick="ingredientLotForm('${l.id}')">Modifica</button> <button class="small danger" onclick="deleteIngredientLot('${l.id}')" ${used>0?'disabled title="Già usato in produzione: eliminazione bloccata per tracciabilità"':''}>Elimina</button></td></tr>`;
+    return `<tr><td><strong>${esc(i?.name||'Ingrediente')}</strong><br><span class="muted">${esc(i?.supplier||'')}</span></td><td><strong>${esc(l.supplier_lot_code)}</strong>${used>0?'<br><span class="pill">usato in produzione</span>':''}</td><td>${fmtQty(l.quantity_initial)} ${esc(i?.unit||'')}</td><td>${fmtQty(used)} ${esc(i?.unit||'')}</td><td><strong>${fmtQty(l.quantity_available)} ${esc(i?.unit||'')}</strong></td><td>${fmtDate(l.received_date)}</td><td>${fmtDate(l.expiry_date)}${l.expiry_date&&l.expiry_date<todayISO()?' ⚠️':''}</td><td>${l.unit_cost!=null?euro(l.unit_cost)+'/'+esc(i?.unit||''):euro(i?.unit_cost)+'/'+esc(i?.unit||'')}</td><td>${esc(l.notes||'—')}</td><td><button class="small" onclick="ingredientLotForm('${l.id}')">Modifica</button> <button class="small danger" onclick="deleteIngredientLot('${l.id}')">Elimina</button></td></tr>`;
   });
   return `<div class="section-head"><h2>Ingredienti e lotti fornitore</h2><div class="row"><button class="primary" onclick="arrivedIngredientForm()">+ Ingrediente arrivato</button><button onclick="ingredientForm()">+ Solo ingrediente</button><button onclick="ingredientLotForm()">+ Solo lotto</button></div></div>
-  <div class="notice">Se hai sbagliato un inserimento, usa <strong>Modifica</strong>. Se un lotto è già stato usato in produzione, non può essere eliminato: puoi correggere codice, scadenza e note e rettificare la giacenza indicando il motivo.</div>
+  <div class="notice">Come amministratore puoi <strong>modificare ed eliminare in ogni momento</strong> ingredienti e lotti, anche se già usati in produzione. L’eliminazione chiede una conferma forte e conserva nello storico uno snapshot di ingrediente, lotto, quantità usata e produzioni collegate.</div>
   ${table(['Ingrediente','Fornitore','Giacenza','Soglia','Costo','Lotti','Azioni'],state.ingredients.map(i=>{
     const lots=state.ingredient_lots.filter(l=>l.ingredient_id===i.id);
     const qty=lots.reduce((a,l)=>a+Number(l.quantity_available||0),0); const used=ingredientUsed(i.id);
-    return `<tr><td><strong>${esc(i.name)}</strong>${used>0?'<br><span class="pill">usato in produzione</span>':''}${i.notes?`<br><span class="muted">${esc(i.notes)}</span>`:''}</td><td>${esc(i.supplier||'—')}</td><td>${fmtQty(qty)} ${esc(i.unit)}</td><td>${fmtQty(i.min_stock)} ${esc(i.unit)}</td><td>${euro(i.unit_cost)}/${esc(i.unit)}</td><td>${lots.map(l=>`${esc(l.supplier_lot_code)} (${fmtQty(l.quantity_available)} ${esc(i.unit)}, scad. ${fmtDate(l.expiry_date)})`).join('<br>')||'—'}</td><td><button class="small" onclick="ingredientForm('${i.id}')">Modifica</button> <button class="small" onclick="ingredientLotForm(null,'${i.id}')">+ Lotto</button> <button class="small danger" onclick="deleteIngredient('${i.id}')" ${used>0?'disabled title="Già usato in produzione: eliminazione bloccata per tracciabilità"':''}>Elimina</button></td></tr>`;}))}
+    return `<tr><td><strong>${esc(i.name)}</strong>${used>0?'<br><span class="pill">usato in produzione</span>':''}${i.notes?`<br><span class="muted">${esc(i.notes)}</span>`:''}</td><td>${esc(i.supplier||'—')}</td><td>${fmtQty(qty)} ${esc(i.unit)}</td><td>${fmtQty(i.min_stock)} ${esc(i.unit)}</td><td>${euro(i.unit_cost)}/${esc(i.unit)}</td><td>${lots.map(l=>`${esc(l.supplier_lot_code)} (${fmtQty(l.quantity_available)} ${esc(i.unit)}, scad. ${fmtDate(l.expiry_date)})`).join('<br>')||'—'}</td><td><button class="small" onclick="ingredientForm('${i.id}')">Modifica</button> <button class="small" onclick="ingredientLotForm(null,'${i.id}')">+ Lotto</button> <button class="small danger" onclick="deleteIngredient('${i.id}')">Elimina</button></td></tr>`;}))}
   <section class="section"><div class="section-head"><h2>Dettaglio lotti fornitore</h2><span class="muted">Correggi quantità, scadenza o codice senza perdere la tracciabilità</span></div>
   ${table(['Ingrediente','Codice lotto','Caricata','Usata','Disponibile','Data carico','Scadenza','Costo','Note','Azioni'],lotRows)}</section>`;
 }
@@ -896,7 +899,6 @@ function productionForm(){
 }
 async function saveIngredient(id,v){
   const current=id?state.ingredients.find(x=>x.id===id):null;
-  if(current&&ingredientUsed(id)>0&&v.unit!==current.unit) throw new Error('Unità non modificabile: ingrediente già usato in produzione. Crea un nuovo ingrediente se serve un’altra unità.');
   if(id&&HAS_SUPABASE){
     try{ await rpcOrFallback('update_ingredient_admin',{p_id:id,p_name:v.name,p_supplier:v.supplier||null,p_unit:v.unit,p_unit_cost:v.unit_cost??0,p_min_stock:v.min_stock??0,p_notes:v.notes||null},async()=>{await dbUpdate('ingredients',id,v);}); await loadData(); return; }
     catch(e){ if(!/notes|column/i.test(e.message||'')) throw e; const {notes,...rest}=v; await dbUpdate('ingredients',id,rest); toast('Ingrediente salvato. Esegui la migrazione ingredienti per salvare anche le note.'); return; }
@@ -912,7 +914,7 @@ function ingredientForm(id=null){
   const i=id?state.ingredients.find(x=>x.id===id):null; const used=i?ingredientUsed(i.id):0;
   genericForm(i?'Modifica ingrediente':'Nuovo ingrediente',[
     {name:'name',label:'Ingrediente',required:true},{name:'supplier',label:'Fornitore'},
-    {name:'unit',label:'Unità'+(used>0?' (bloccata: già usato)':''),type:'select',options:['kg','g','l','ml','pz'].map(x=>({value:x,label:x}))},
+    {name:'unit',label:'Unità'+(used>0?' (già usato: modificabile)':''),type:'select',options:['kg','g','l','ml','pz'].map(x=>({value:x,label:x}))},
     {name:'unit_cost',label:'Costo unitario €',type:'number',step:'0.0001',min:0},{name:'min_stock',label:'Soglia minima',type:'number',step:'0.001',min:0},
     {name:'notes',label:'Note',type:'textarea'}
   ],i,async v=>{
@@ -925,23 +927,42 @@ function ingredientForm(id=null){
 async function deleteIngredient(id){
   if(!isAdmin()) return;
   const i=state.ingredients.find(x=>x.id===id); if(!i) return;
-  if(ingredientUsed(id)>0) return toast('Eliminazione bloccata: ingrediente già usato in produzione. Puoi modificarne nome, fornitore, costo, soglia e note.');
   const lots=state.ingredient_lots.filter(l=>l.ingredient_id===id);
-  if(!confirm(`Eliminare definitivamente “${i.name}”${lots.length?` e i suoi ${lots.length} lotti fornitore non usati`:''}? La giacenza verrà azzerata e resterà un movimento di magazzino.`)) return;
+  const stats=ingredientUsageStats(id);
+  const qty=lots.reduce((a,l)=>a+Number(l.quantity_available||0),0);
+  const warning=stats.used>0?`
+
+ATTENZIONE: già usato in produzione.
+• Consumati: ${fmtQty(stats.used)} ${i.unit}
+• Produzioni collegate: ${stats.productions}
+• Consumi storici: ${stats.usages.length}
+Lo storico resterà leggibile con snapshot, ma ingrediente e lotti verranno scollegati ed eliminati.`:'';
+  if(!confirm(`Eliminare definitivamente “${i.name}” e i suoi ${lots.length} lotti fornitore?
+Giacenza da azzerare: ${fmtQty(qty)} ${i.unit}.${warning}
+
+Questa operazione non è annullabile.`)) return;
+  if(stats.used>0 && prompt(`Conferma forte: scrivi ELIMINA per eliminare “${i.name}” anche se usato in produzione.`)!=='ELIMINA') return toast('Eliminazione annullata.');
   try{
     if(HAS_SUPABASE){ await rpcOrFallback('delete_ingredient_admin',{p_id:id},async()=>{
-      const qty=lots.reduce((a,l)=>a+Number(l.quantity_available||0),0);
-      if(qty) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:id,description:'Eliminazione ingrediente '+i.name,quantity:-qty,notes:'Lotti non usati eliminati dall’amministratore'});
+      // Fallback pre-migrazione: conserva snapshot/scollega se colonne disponibili, poi elimina.
+      for(const l of lots){
+        for(const u of state.production_ingredient_usages.filter(x=>x.ingredient_lot_id===l.id)){
+          const snap=snapshotUsage(u,l.id); const {id:uid,...rest}=snap;
+          try{ await dbUpdate('production_ingredient_usages',uid,rest); }catch(e){ if(/snapshot|column|not-null|violates/i.test(e.message||'')) throw new Error('Esegui la migrazione ingredienti libertà admin per eliminare elementi già usati conservando lo storico.'); throw e; }
+        }
+      }
+      if(qty) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:id,description:'Eliminazione ingrediente '+i.name,quantity:-qty,notes:`Eliminato dall’amministratore. Usato ${fmtQty(stats.used)} ${i.unit} in ${stats.productions} produzioni; snapshot storico conservato.`});
       for(const l of lots) await dbDelete('ingredient_lots',l.id);
       await dbDelete('ingredients',id);
     }); await loadData(); }
     else {
-      const qty=lots.reduce((a,l)=>a+Number(l.quantity_available||0),0);
-      if(qty) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:id,description:'Eliminazione ingrediente '+i.name,quantity:-qty,notes:'Lotti non usati eliminati dall’amministratore'});
+      if(qty) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:id,description:'Eliminazione ingrediente '+i.name,quantity:-qty,notes:`Eliminato dall’amministratore. Usato ${fmtQty(stats.used)} ${i.unit} in ${stats.productions} produzioni; snapshot storico conservato.`});
+      const lotIds=new Set(lots.map(l=>l.id));
+      state.production_ingredient_usages=state.production_ingredient_usages.map(u=>lotIds.has(u.ingredient_lot_id)?snapshotUsage(u):u);
       state.ingredient_lots=state.ingredient_lots.filter(l=>l.ingredient_id!==id);
-      await dbDelete('ingredients',id);
+      await dbDelete('ingredients',id); saveDemo();
     }
-    toast('Ingrediente eliminato.'); render();
+    toast('Ingrediente eliminato; storico conservato.'); render();
   }catch(e){ toast(friendlyError(e)); }
 }
 function arrivedIngredientForm(){
@@ -1015,23 +1036,19 @@ function arrivedIngredientForm(){
 async function saveIngredientLot(id,v){
   const current=id?state.ingredient_lots.find(x=>x.id===id):null;
   const used=current?ingredientLotUsed(id):0;
-  if(current&&used>0&&v.ingredient_id!==current.ingredient_id) throw new Error('Ingrediente non modificabile: lotto già usato in produzione.');
   if(v.quantity_initial<0||v.quantity_available<0) throw new Error('Le quantità non possono essere negative.');
-  if(v.quantity_available>v.quantity_initial) throw new Error('La quantità disponibile non può superare quella caricata.');
-  if(v.quantity_initial<used+v.quantity_available) throw new Error(`Quantità caricata troppo bassa: risultano già usati ${fmtQty(used)} e disponibili ${fmtQty(v.quantity_available)}.`);
   const delta=current?Number(v.quantity_available)-Number(current.quantity_available):0;
-  if(current&&Math.abs(delta)>0.000001&&!String(v.correction_reason||'').trim()) throw new Error('Indica il motivo della rettifica quantità.');
   const row={ingredient_id:v.ingredient_id,supplier_lot_code:v.supplier_lot_code,quantity_initial:v.quantity_initial,quantity_available:v.quantity_available,received_date:v.received_date||todayISO(),expiry_date:v.expiry_date||null,unit_cost:v.unit_cost,notes:v.notes||null};
   if(id&&HAS_SUPABASE){
     try{ await rpcOrFallback('update_ingredient_lot_admin',{p_id:id,p_ingredient_id:row.ingredient_id,p_supplier_lot_code:row.supplier_lot_code,p_quantity_initial:row.quantity_initial,p_quantity_available:row.quantity_available,p_received_date:row.received_date,p_expiry_date:row.expiry_date,p_unit_cost:row.unit_cost,p_notes:row.notes,p_reason:v.correction_reason||null},async()=>{
       await dbUpdate('ingredient_lots',id,row);
-      if(Math.abs(delta)>0.000001) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:row.ingredient_id,description:'Rettifica lotto '+row.supplier_lot_code,quantity:delta,notes:v.correction_reason});
+      if(Math.abs(delta)>0.000001) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:row.ingredient_id,description:'Rettifica lotto '+row.supplier_lot_code,quantity:delta,notes:v.correction_reason||'Modifica amministratore'});
     }); await loadData(); return; }
-    catch(e){ if(!/unit_cost|column/i.test(e.message||'')) throw e; const {unit_cost,...rest}=row; await dbUpdate('ingredient_lots',id,rest); if(Math.abs(delta)>0.000001) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:row.ingredient_id,description:'Rettifica lotto '+row.supplier_lot_code,quantity:delta,notes:v.correction_reason}); toast('Lotto salvato. Esegui la migrazione ingredienti per salvare anche il costo del lotto.'); return; }
+    catch(e){ if(!/unit_cost|column/i.test(e.message||'')) throw e; const {unit_cost,...rest}=row; await dbUpdate('ingredient_lots',id,rest); if(Math.abs(delta)>0.000001) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:row.ingredient_id,description:'Rettifica lotto '+row.supplier_lot_code,quantity:delta,notes:v.correction_reason||'Modifica amministratore'}); toast('Lotto salvato. Esegui la migrazione ingredienti per salvare anche il costo del lotto.'); return; }
   }
   if(id){
     await dbUpdate('ingredient_lots',id,row);
-    if(Math.abs(delta)>0.000001) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:row.ingredient_id,description:'Rettifica lotto '+row.supplier_lot_code,quantity:delta,notes:v.correction_reason});
+    if(Math.abs(delta)>0.000001) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:row.ingredient_id,description:'Rettifica lotto '+row.supplier_lot_code,quantity:delta,notes:v.correction_reason||'Modifica amministratore'});
   } else {
     try{ await dbInsert('ingredient_lots',row); }
     catch(e){ if(!/unit_cost|column/i.test(e.message||'')) throw e; const {unit_cost,...rest}=row; await dbInsert('ingredient_lots',rest); toast('Lotto salvato. Esegui la migrazione ingredienti per salvare anche il costo del lotto.'); }
@@ -1044,14 +1061,14 @@ function ingredientLotForm(id=null,presetIngredientId=null){
   const l=id?state.ingredient_lots.find(x=>x.id===id):null; const used=l?ingredientLotUsed(l.id):0;
   const initial=l||{ingredient_id:presetIngredientId||state.ingredients[0].id,received_date:todayISO(),quantity_initial:'',quantity_available:'',unit_cost:''};
   genericForm(l?'Modifica lotto fornitore':'Carico lotto fornitore',[
-    {name:'ingredient_id',label:'Ingrediente'+(used>0?' (bloccato: già usato)':''),type:'select',options:state.ingredients.map(i=>({value:i.id,label:`${i.name} (${i.unit})`}))},
+    {name:'ingredient_id',label:'Ingrediente'+(used>0?' (già usato: modificabile)':''),type:'select',options:state.ingredients.map(i=>({value:i.id,label:`${i.name} (${i.unit})`}))},
     {name:'supplier_lot_code',label:'Codice lotto fornitore',required:true},
     {name:'quantity_initial',label:'Quantità caricata',type:'number',step:'0.001',min:0,required:true},
     {name:'quantity_available',label:l?'Quantità disponibile / giacenza':'Quantità disponibile iniziale',type:'number',step:'0.001',min:0,required:true},
     {name:'received_date',label:'Data carico',type:'date',value:todayISO()},
     {name:'expiry_date',label:'Scadenza',type:'date'},
     {name:'unit_cost',label:'Costo unitario lotto € (facoltativo)',type:'number',step:'0.0001',min:0},
-    {name:'correction_reason',label:l?'Motivo rettifica quantità (obbligatorio se cambi giacenza)':'Motivo / riferimento carico',full:true},
+    {name:'correction_reason',label:l?'Motivo rettifica quantità (facoltativo)':'Motivo / riferimento carico',full:true},
     {name:'notes',label:'Note',type:'textarea'}
   ],initial,async v=>{
     if(!v.ingredient_id) throw new Error('Seleziona un ingrediente.');
@@ -1063,18 +1080,34 @@ async function deleteIngredientLot(id){
   if(!isAdmin()) return;
   const l=state.ingredient_lots.find(x=>x.id===id); if(!l) return;
   const i=state.ingredients.find(x=>x.id===l.ingredient_id);
-  if(ingredientLotUsed(id)>0) return toast('Eliminazione bloccata: lotto già usato in produzione. Puoi correggerlo o rettificare la giacenza con motivo.');
-  if(!confirm(`Eliminare definitivamente il lotto “${l.supplier_lot_code}” di ${i?.name||'ingrediente'}? La giacenza di ${fmtQty(l.quantity_available)} ${i?.unit||''} verrà rimossa e resterà un movimento di magazzino.`)) return;
+  const stats=ingredientLotUsageStats(id);
+  const warning=stats.used>0?`
+
+ATTENZIONE: già usato in produzione.
+• Consumati: ${fmtQty(stats.used)} ${i?.unit||''}
+• Produzioni collegate: ${stats.productions}
+• Consumi storici: ${stats.usages.length}
+Lo storico resterà leggibile con snapshot, ma il lotto verrà scollegato ed eliminato.`:'';
+  if(!confirm(`Eliminare definitivamente il lotto “${l.supplier_lot_code}” di ${i?.name||'ingrediente'}?
+Giacenza da azzerare: ${fmtQty(l.quantity_available)} ${i?.unit||''}.${warning}
+
+Questa operazione non è annullabile.`)) return;
+  if(stats.used>0 && prompt(`Conferma forte: scrivi ELIMINA per eliminare il lotto “${l.supplier_lot_code}” anche se usato in produzione.`)!=='ELIMINA') return toast('Eliminazione annullata.');
   try{
     if(HAS_SUPABASE){ await rpcOrFallback('delete_ingredient_lot_admin',{p_id:id},async()=>{
-      if(Number(l.quantity_available)) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:l.ingredient_id,description:'Eliminazione lotto '+l.supplier_lot_code,quantity:-Number(l.quantity_available),notes:'Lotto non usato eliminato dall’amministratore'});
+      for(const u of stats.usages){
+        const snap=snapshotUsage(u,id); const {id:uid,...rest}=snap;
+        try{ await dbUpdate('production_ingredient_usages',uid,rest); }catch(e){ if(/snapshot|column|not-null|violates/i.test(e.message||'')) throw new Error('Esegui la migrazione ingredienti libertà admin per eliminare elementi già usati conservando lo storico.'); throw e; }
+      }
+      if(Number(l.quantity_available)) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:l.ingredient_id,description:'Eliminazione lotto '+l.supplier_lot_code,quantity:-Number(l.quantity_available),notes:`Eliminato dall’amministratore. Usato ${fmtQty(stats.used)} ${i?.unit||''} in ${stats.productions} produzioni; snapshot storico conservato.`});
       await dbDelete('ingredient_lots',id);
     }); await loadData(); }
     else {
-      if(Number(l.quantity_available)) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:l.ingredient_id,description:'Eliminazione lotto '+l.supplier_lot_code,quantity:-Number(l.quantity_available),notes:'Lotto non usato eliminato dall’amministratore'});
-      await dbDelete('ingredient_lots',id);
+      if(Number(l.quantity_available)) await dbInsert('stock_movements',{item_type:'ingrediente',item_id:l.ingredient_id,description:'Eliminazione lotto '+l.supplier_lot_code,quantity:-Number(l.quantity_available),notes:`Eliminato dall’amministratore. Usato ${fmtQty(stats.used)} ${i?.unit||''} in ${stats.productions} produzioni; snapshot storico conservato.`});
+      state.production_ingredient_usages=state.production_ingredient_usages.map(u=>u.ingredient_lot_id===id?snapshotUsage(u):u);
+      await dbDelete('ingredient_lots',id); saveDemo();
     }
-    toast('Lotto fornitore eliminato.'); render();
+    toast('Lotto fornitore eliminato; storico conservato.'); render();
   }catch(e){ toast(friendlyError(e)); }
 }
 function usageForm(productionId){
@@ -1180,7 +1213,7 @@ function printDelivery(id){ const d=state.deliveries.find(x=>x.id===id); if(!d)r
 function printLotLabel(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const p=state.products.find(x=>x.id===l.product_id);
  printDocument('Etichetta lotto',`<div style="border:2px solid #111;padding:22px;max-width:560px"><h2>${esc(p?.name||'Base pizza precotta')}</h2><p class="big">Lotto ${esc(l.code)}</p><p>Formato: ${esc(p?.format||'Ø 30 cm')} · Peso netto da verificare: ${esc(p?.weight_g||'')} g<br>Produzione: ${fmtDate(l.production_date)}<br>Da consumarsi preferibilmente entro: <strong>${fmtDate(l.expiry_date)}</strong><br>Conservare in luogo fresco e asciutto, lontano da calore e luce diretta.<br>Allergeni: <strong>${esc(p?.allergens||'Glutine')}</strong><br>Assorbitore di ossigeno: non commestibile, rimuovere prima dell’uso.</p></div>`); }
 function lotTrace(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const usages=state.production_ingredient_usages.filter(u=>u.production_id===l.production_id); const allocs=state.lot_allocations.filter(a=>a.lot_id===id);
- openModal('Tracciabilità lotto '+l.code,`<p>Prodotto ${esc(productName(l.product_id))} · produzione ${fmtDate(l.production_date)} · scadenza ${fmtDate(l.expiry_date)} · disponibili ${l.quantity_available}</p><h3>Ingredienti usati</h3>${table(['Ingrediente','Lotto fornitore','Quantità'],usages.map(u=>{const il=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);const ing=state.ingredients.find(x=>x.id===il?.ingredient_id);return `<tr><td>${esc(ing?.name||'')}</td><td>${esc(il?.supplier_lot_code||'')}</td><td>${u.quantity_used} ${esc(ing?.unit||'')}</td></tr>`;}))}<h3>Clienti destinatari</h3>${table(['Cliente','Ordine','Quantità'],allocs.map(a=>{const o=state.orders.find(x=>x.id===a.order_id);return `<tr><td>${esc(customerName(o?.customer_id))}</td><td>${fmtDate(o?.requested_date)} · ${esc(o?.status||'')}</td><td>${a.quantity}</td></tr>`;}))}`); }
+ openModal('Tracciabilità lotto '+l.code,`<p>Prodotto ${esc(productName(l.product_id))} · produzione ${fmtDate(l.production_date)} · scadenza ${fmtDate(l.expiry_date)} · disponibili ${l.quantity_available}</p><h3>Ingredienti usati</h3>${table(['Ingrediente','Lotto fornitore','Quantità'],usages.map(u=>{const il=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);const ing=state.ingredients.find(x=>x.id===il?.ingredient_id);return `<tr><td>${esc(ing?.name||u.ingredient_name_snapshot||'Ingrediente eliminato')}${u.source_deleted_at?'<br><span class="muted">snapshot storico</span>':''}</td><td>${esc(il?.supplier_lot_code||u.supplier_lot_code_snapshot||'Lotto eliminato')}</td><td>${u.quantity_used} ${esc(ing?.unit||u.unit_snapshot||'')}</td></tr>`;}))}<h3>Clienti destinatari</h3>${table(['Cliente','Ordine','Quantità'],allocs.map(a=>{const o=state.orders.find(x=>x.id===a.order_id);return `<tr><td>${esc(customerName(o?.customer_id))}</td><td>${fmtDate(o?.requested_date)} · ${esc(o?.status||'')}</td><td>${a.quantity}</td></tr>`;}))}`); }
 async function toggleHaccpClose(id){ const d=state.haccp_days.find(x=>x.id===id); await dbUpdate('haccp_days',id,{closed:!d.closed,closed_at:!d.closed?new Date().toISOString():null}); toast(!d.closed?'Giornata HACCP chiusa e salvata.':'Giornata HACCP riaperta.'); render(); }
 function printHaccpDay(){ const day=state.haccp_days.find(d=>d.day===haccpDate); const checks=day?state.haccp_checks.filter(c=>c.day_id===day.id):[];
  printDocument('HACCP '+haccpDate,`<h2>Checklist HACCP ${fmtDate(haccpDate)}</h2><table><tr><th>Attrezzatura</th><th>Controllo</th><th>Esito</th><th>Valore</th><th>Note</th></tr>${checks.map(c=>{const i=state.haccp_items.find(x=>x.id===c.item_id);return `<tr><td>${esc(i?.equipment||'')}</td><td>${esc(i?.check_type||'')}</td><td>${c.done===true?'Fatto':c.done===false?'Non fatto':'—'}</td><td>${esc(c.value||'')}</td><td>${esc(c.notes||'')}</td></tr>`;}).join('')}</table>`); }

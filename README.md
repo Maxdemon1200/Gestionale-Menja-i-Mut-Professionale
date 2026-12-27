@@ -282,8 +282,9 @@ In **Ingredienti** l’admin trova:
 - **+ Ingrediente arrivato**: modulo unico per inserire un nuovo ingrediente insieme al suo lotto fornitore, oppure selezionare un ingrediente esistente e aggiungere il nuovo lotto arrivato (codice, quantità, data carico, scadenza, costo e note).
 - **Modifica / Elimina** su ogni ingrediente: nome, fornitore, unità, soglia, costo e note.
 - **Dettaglio lotti fornitore** con **Modifica / Elimina** su ogni lotto: ingrediente, codice, quantità caricata/disponibile, data carico, scadenza, costo e note.
-- Giacenze aggiornate automaticamente; ogni rettifica di quantità richiede un motivo e genera un movimento di magazzino.
-- Se ingrediente o lotto sono già stati usati in produzione, l’eliminazione è bloccata per proteggere la tracciabilità. Restano consentite correzioni anagrafiche e rettifica motivata della giacenza; non si possono cambiare unità dell’ingrediente né ingrediente del lotto già usato.
+- Giacenze aggiornate automaticamente; ogni rettifica di quantità genera un movimento di magazzino (motivo facoltativo).
+- **Libertà completa admin:** ingredienti e lotti possono essere modificati ed eliminati in ogni momento, anche se già usati in produzione, inclusi unità, ingrediente del lotto, quantità, codice, scadenza e costi. Pulsanti sempre attivi.
+- Per eliminare un elemento già usato serve conferma forte (digitare `ELIMINA`) dopo avviso con quantità consumata, produzioni collegate e giacenza da azzerare. I consumi storici conservano snapshot di ingrediente/fornitore/unità/lotto/scadenze/costo e vengono scollegati (`ingredient_lot_id=NULL`), così tracciabilità e lotti finiti restano leggibili.
 - Ingredienti, lotti, consumi e movimenti sono leggibili/scrivibili solo dall’admin tramite RLS; i clienti non li vedono.
 
 ### Migrazione ingredienti da eseguire su Supabase già attivo
@@ -295,3 +296,14 @@ supabase/migrations/20261227_ingredienti_modificabili.sql
 ```
 
 È idempotente e non cancella dati. Aggiunge note ingrediente, costo lotto, trigger di protezione tracciabilità e funzioni atomiche admin per arrivo ingrediente+lotto, modifica, rettifica ed eliminazione sicura. Prima della migrazione il frontend usa fallback compatibili, ma note/costo lotto e protezioni server complete diventano attivi dopo l’esecuzione.
+
+
+### Migrazione libertà completa admin ingredienti
+
+Su Supabase già attivo esegui **una volta** in **SQL Editor**:
+
+```text
+supabase/migrations/20261227_ingredienti_liberta_admin.sql
+```
+
+È idempotente. Rimuove i blocchi su modifica/eliminazione di ingredienti e lotti usati, aggiunge colonne snapshot ai consumi, rende scollegabile il riferimento al lotto (`ON DELETE SET NULL`), sostituisce le RPC admin con versioni force update/delete e ribadisce RLS solo admin: i clienti non vedono né modificano ingredienti, lotti, consumi o movimenti. Prima della migrazione il frontend mostra comunque pulsanti attivi, ma l’eliminazione server di elementi usati richiede questa migrazione per conservare lo snapshot.
