@@ -467,7 +467,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261227-cardtesto2`.
+Versione frontend/cache: `20261227-classica1`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -531,3 +531,8 @@ Se un secret Vault esiste già, usa `vault.update_secret` con il suo UUID invece
 5. Verifica un nuovo ordine/chat: la push deve arrivare solo al destinatario e aprire la sezione corretta.
 
 Tutto resta nei piani gratuiti GitHub Pages + Supabase Free, entro i limiti del piano.
+
+### Ordine prodotti: Classica per prima (versione 20261227-classica1)
+
+La base **Classica** è sempre il prodotto principale: compare per prima in dashboard/vetrina cliente, nuovo ordine (selezione predefinita), approvazioni, prezzi personalizzati, elenco prodotti e produzione. Il riconoscimento non dipende solo dallo SKU `BASE-30-CLASSICA`: valgono anche varianti di nome come “Classica”, “Base classica” o “Pizza Classica”. Le basi speciali restano selezionabili dopo le altre; i prodotti non attivi sono esclusi da ordine/approvazioni/prezzi, mostrati come “Non attivo” nell’elenco admin e riattivabili da **Prodotti → Modifica → Stato prodotto**. Prezzi invariati; nessuna migrazione Supabase necessaria.
+
