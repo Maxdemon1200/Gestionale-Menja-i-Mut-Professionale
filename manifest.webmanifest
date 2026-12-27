@@ -1,7 +1,8 @@
 {
-  "background_color": "#0b0b0b",
+  "background_color": "#080807",
   "description": "Gestionale Menja i Mut — Pizza Lab",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "icons": [
     {
       "purpose": "any maskable",
@@ -15,7 +16,7 @@
   "scope": "./",
   "short_name": "Menja i Mut",
   "start_url": "./index.html",
-  "theme_color": "#0b0b0b",
+  "theme_color": "#080807",
   "categories": [
     "business",
     "productivity"

@@ -358,3 +358,7 @@ supabase/migrations/20261227_produzione_liberta_admin.sql
 
 È idempotente. Aggiunge colonne snapshot a allocazioni/chat/consumi, rende scollegabili i riferimenti storici, aggiorna trigger lotto/completamento e crea le RPC admin `update_production_admin` e `delete_production_admin`. Prima della migrazione il frontend mostra comunque Modifica/Elimina e usa fallback compatibili, ma eliminazione atomica e snapshot completo diventano attivi dopo l’esecuzione.
 
+
+## App mobile premium
+
+Su smartphone admin e cliente vedono un’interfaccia da vera app Menja i Mut: header compatto con logo originale, stato e avatar; bottom navigation con cinque azioni principali e badge; menu **Altro** a griglia per tutte le sezioni, notifiche e uscita. La dashboard amministratore ha hero, azioni rapide e indicatori a card; quella cliente mantiene hero, ordini, chat e Fidelity solo per i privati. Tabelle trasformate in card senza scorrimento orizzontale, moduli come bottom sheet, chat a tutto schermo utile, pulsanti touch da almeno 48 px, safe-area per notch/barra inferiore e splash PWA nero/oro. Desktop professionale invariato; prezzi, logo e RLS invariati.

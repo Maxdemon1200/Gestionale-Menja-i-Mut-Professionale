@@ -228,6 +228,39 @@ function navItems(){
   items.push(['chat','Chat con Menja i Mut']);
   return items;
 }
+
+function navBadge(id){
+  if(id==='chat'&&unreadChat()) return unreadChat();
+  if(id==='approvals'){ const n=state.profiles.filter(p=>!p.approved).length; if(n) return n; }
+  if(id==='orders'&&isAdmin()){ const n=state.orders.filter(o=>o.status==='nuovo').length; if(n) return n; }
+  return 0;
+}
+function initials(){
+  const name=String(profile?.full_name||myCustomer()?.name||profile?.email||'M').trim();
+  return name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'M';
+}
+function mobilePrimaryItems(items){
+  const wanted=isAdmin()?['dashboard','orders','production','chat']:['dashboard','new-order','orders','chat'];
+  return wanted.map(id=>items.find(i=>i[0]===id)).filter(Boolean);
+}
+function bottomNav(items){
+  const primary=mobilePrimaryItems(items);
+  const inPrimary=primary.some(i=>i[0]===section);
+  return `<nav class="bottom-nav" aria-label="Navigazione principale">${primary.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" aria-current="${section===id?'page':'false'}">${navIcon(id)}<span>${shortNavLabel(id,label)}</span>${navBadge(id)?`<span class="badge">${navBadge(id)}</span>`:''}</button>`).join('')}<button class="${!inPrimary?'active':''}" onclick="openMoreMenu()" aria-haspopup="dialog">${navIcon('more')}<span>Altro</span>${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button></nav>`;
+}
+function openMoreMenu(){
+  const items=navItems();
+  openModal(isAdmin()?'Menu Menja i Mut':'La mia area',`<div class="more-profile"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(profile.full_name||myCustomer()?.name||'Menja i Mut')}</strong><span>${isAdmin()?'Amministratore':esc(myCustomer()?.type==='azienda'?'Cliente azienda':'Cliente privato')}</span></div></div>
+  <div class="more-grid">${items.map(([id,label])=>`<button class="more-item ${section===id?'active':''}" data-more-section="${id}">${navIcon(id)}<span>${esc(label)}</span>${navBadge(id)?`<span class="badge">${navBadge(id)}</span>`:''}</button>`).join('')}</div>
+  <div class="more-actions"><button onclick="closeModal();showNotifications()">Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</button><button onclick="enableNotifications()">Attiva notifiche</button><button class="danger" onclick="logout()">Esci</button></div>`);
+  document.querySelectorAll('[data-more-section]').forEach(b=>b.onclick=()=>{closeModal();section=b.dataset.moreSection;render();window.scrollTo({top:0,behavior:'smooth'});});
+}
+function enhanceResponsiveTables(root=document){
+  root.querySelectorAll('table').forEach(table=>{
+    const heads=[...table.querySelectorAll('thead th')].map(th=>th.textContent.trim());
+    table.querySelectorAll('tbody tr').forEach(tr=>[...tr.children].forEach((td,i)=>{ if(heads[i]) td.dataset.label=heads[i]; }));
+  });
+}
 function updateBadges(){ document.querySelectorAll('[data-section=chat] .badge').forEach(b=>b.textContent=unreadChat()); }
 function render(){
   if(!profile) return renderAuth();
@@ -238,6 +271,7 @@ function render(){
   const items=navItems();
   if(!items.some(i=>i[0]===section)) section='dashboard';
   app.innerHTML=`<div class="layout ${isAdmin()?'admin-app':'customer-app'}">
+    <button class="sidebar-scrim" aria-label="Chiudi menu" onclick="document.getElementById('sidebar').classList.remove('open')"></button>
     <aside class="sidebar" id="sidebar">
       <div class="brand"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><h2>Menja i Mut — Pizza Lab</h2>
       <p>${isAdmin()?'Amministratore':esc(myCustomer()?.name||profile.full_name||'Cliente')}</p></div>
@@ -246,13 +280,15 @@ function render(){
       <p class="muted" style="font-size:.82rem">${HAS_SUPABASE?'Dati protetti da Supabase RLS':'Modalità demo locale'}</p>
     </aside>
     <main class="main">
-      <div class="topbar"><div><button class="mobile-menu" aria-label="Apri menu" onclick="document.getElementById('sidebar').classList.toggle('open')">☰ Menu</button>
-      <h1>${esc(items.find(i=>i[0]===section)?.[1]||'Gestionale')}</h1>
+      <header class="app-header"><button class="app-brand" onclick="go('dashboard')" aria-label="Vai alla home"><img src="assets/logo-originale.jpg" alt=""><span><strong>Menja i Mut</strong><small>${isAdmin()?'Pizza Lab · Admin':esc(myCustomer()?.type==='azienda'?'Area azienda':'Area privata')}</small></span></button>
+      <div class="app-header-actions"><span class="online-dot" title="Area sicura attiva" aria-label="Area sicura attiva"></span><button class="icon-btn" onclick="showNotifications()" aria-label="Apri notifiche">${navIcon('chat')}${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button><button class="avatar-btn" onclick="openMoreMenu()" aria-label="Apri profilo e menu"><span class="avatar">${esc(initials())}</span></button></div></header>
+      <div class="topbar"><div><h1>${esc(items.find(i=>i[0]===section)?.[1]||'Gestionale')}</h1>
       <p>${isAdmin()?'Controllo completo di Menja i Mut':'Vedi solo ordini, consegne, fatture e chat della tua area'}</p></div>
-      <div class="row"><button class="pill" onclick="showNotifications()" aria-label="Apri notifiche">${unreadNotifications()} notifiche</button><button onclick="refresh()">Aggiorna</button></div></div>
+      <div class="row desktop-actions"><button class="pill" onclick="showNotifications()" aria-label="Apri notifiche">${unreadNotifications()} notifiche</button><button onclick="refresh()">Aggiorna</button></div></div>
       <div id="content">${renderSection()}</div>
-    </main>${isAdmin()?'':`<nav class="bottom-nav" aria-label="Navigazione cliente">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" aria-current="${section===id?'page':'false'}">${navIcon(id)}<span>${shortNavLabel(id,label)}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button>`).join('')}</nav>`}</div>`;
+    </main>${bottomNav(items)}</div>`;
   document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{section=b.dataset.section;render();window.scrollTo({top:0,behavior:'smooth'});});
+  enhanceResponsiveTables();
   bindSection();
   setupRealtime();
 }
@@ -286,11 +322,11 @@ function table(headers,rows){
 function statusPill(s){ return `<span class="pill ${['consegnato','ritirato','pagata','completata','in_magazzino'].includes(s)?'green':['annullato','scaduta','bloccato'].includes(s)?'red':''}">${esc(String(s||'').replaceAll('_',' '))}</span>`; }
 
 function navIcon(id){
-  const paths={dashboard:'M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z','new-order':'M12 5v14M5 12h14',orders:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',deliveries:'M3 7h11v10H3zM14 10h4l3 3v4h-7zM7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm11 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',invoices:'M7 3h10v18l-2.5-1.5L12 21l-2.5-1.5L7 21zM10 8h4M10 12h4',fidelity:'M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.5 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z',chat:'M21 12a8 8 0 0 1-8 8H4l2.2-3.2A8 8 0 1 1 21 12zM8.5 11h.01M12 11h.01M15.5 11h.01'};
+  const paths={dashboard:'M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z','new-order':'M12 5v14M5 12h14',orders:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',deliveries:'M3 7h11v10H3zM14 10h4l3 3v4h-7zM7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm11 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',invoices:'M7 3h10v18l-2.5-1.5L12 21l-2.5-1.5L7 21zM10 8h4M10 12h4',fidelity:'M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.5 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z',chat:'M21 12a8 8 0 0 1-8 8H4l2.2-3.2A8 8 0 1 1 21 12zM8.5 11h.01M12 11h.01M15.5 11h.01',production:'M4 18h16M6 18v-5a6 6 0 0 1 12 0v5M12 7V4M9 4h6',more:'M5 12h.01M12 12h.01M19 12h.01',approvals:'M5 12l4 4L19 6',customers:'M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19 19a3 3 0 0 0-2-2.8M17.5 4.3a3.5 3.5 0 0 1 0 6.4',products:'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',lots:'M4 7h16M6 7v13h12V7M9 11h6M9 15h4',ingredients:'M12 3c3 4 6 6.5 6 10a6 6 0 1 1-12 0c0-3.5 3-6 6-10z',warehouse:'M3 21V9l9-5 9 5v12M7 21v-8h10v8M7 17h10',haccp:'M9 4h6l1 2h3v15H5V6h3zM9 13l2 2 4-4',stats:'M5 20V10M12 20V4M19 20v-7',backup:'M12 4v11M7 10l5 5 5-5M5 20h14'};
   const d=paths[id]||'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z';
   return `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 }
-function shortNavLabel(id,label){ return {dashboard:'Home','new-order':'Ordina',orders:'Ordini',deliveries:'Ritiri',invoices:'Fatture',fidelity:'Fidelity',chat:'Chat'}[id]||label; }
+function shortNavLabel(id,label){ return {dashboard:'Home','new-order':'Ordina',orders:'Ordini',production:'Produci',deliveries:'Ritiri',invoices:'Fatture',fidelity:'Fidelity',chat:'Chat',more:'Altro'}[id]||label; }
 function emptyState(title,text,action='',sectionName=''){
   return `<div class="empty-state"><div class="empty-mark" aria-hidden="true">M</div><h3>${esc(title)}</h3><p>${esc(text)}</p>${action?`<button class="primary big-btn" onclick="go('${sectionName}')">${esc(action)}</button>`:''}</div>`;
 }
@@ -352,12 +388,12 @@ function viewDashboard(){
     <section class="section"><div class="section-head"><div><span class="eyebrow">Sempre sotto controllo</span><h2>${latest?'Il tuo ultimo ordine':'Inizia da qui'}</h2></div><button class="primary" onclick="go('${latest?'orders':'new-order'}')">${latest?'Tutti gli ordini':'Nuovo ordine'}</button></div>
     ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>`;
   }
-  return `<div class="grid">
-    <div class="card"><h3>Ordini</h3><div class="kpi">${orders.length}</div><p class="muted">${orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length} da gestire</p></div>
-    <div class="card"><h3>Fatturato ordini</h3><div class="kpi">${euro(revenue)}</div></div>
-    <div class="card"><h3>Basi in magazzino</h3><div class="kpi">${bases}</div><p class="muted">${state.lots.filter(l=>l.status==='in_magazzino').length} lotti disponibili</p></div>
-    <div class="card"><h3>Avvisi</h3><div class="kpi">${low.length+state.profiles.filter(p=>!p.approved).length}</div><p class="muted">scorte basse / approvazioni</p></div>
-    <div class="card"><h3>Messaggi non letti</h3><div class="kpi">${unreadChat()}</div><button class="primary" onclick="go('chat')">Apri chat</button></div>
+  return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>Buongiorno, Massimo</h2><p>${orders.filter(o=>o.status==='nuovo').length} nuovi ordini · ${unreadChat()} messaggi da leggere</p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button></div></section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
+    <div class="card kpi-card"><h3>Ordini</h3><div class="kpi">${orders.length}</div><p class="muted">${orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length} da gestire</p></div>
+    <div class="card kpi-card"><h3>Fatturato ordini</h3><div class="kpi">${euro(revenue)}</div></div>
+    <div class="card kpi-card"><h3>Basi in magazzino</h3><div class="kpi">${bases}</div><p class="muted">${state.lots.filter(l=>l.status==='in_magazzino').length} lotti disponibili</p></div>
+    <div class="card kpi-card"><h3>Avvisi</h3><div class="kpi">${low.length+state.profiles.filter(p=>!p.approved).length}</div><p class="muted">scorte basse / approvazioni</p></div>
+    <div class="card kpi-card"><h3>Messaggi non letti</h3><div class="kpi">${unreadChat()}</div><button class="primary" onclick="go('chat')">Apri chat</button></div>
   </div>
   ${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
   ${ordersTable(orders.slice(-8).reverse())}</section>`;
@@ -1113,7 +1149,7 @@ async function importBackup(e){
 /* ---------- Modali e form ---------- */
 function openModal(title,html){
   closeModal();
-  document.body.insertAdjacentHTML('beforeend',`<div class="modal-backdrop" id="modalBackdrop"><section class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="row between"><h2>${esc(title)}</h2><button aria-label="Chiudi" onclick="closeModal()">✕</button></div>${html}</section></div>`); document.querySelector('.modal button,.modal input,.modal select,.modal textarea')?.focus();
+  document.body.insertAdjacentHTML('beforeend',`<div class="modal-backdrop" id="modalBackdrop"><section class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="row between"><h2>${esc(title)}</h2><button aria-label="Chiudi" onclick="closeModal()">✕</button></div>${html}</section></div>`); enhanceResponsiveTables(document.getElementById('modalBackdrop')); document.querySelector('.modal button,.modal input,.modal select,.modal textarea')?.focus();
   $('#modalBackdrop').addEventListener('click',e=>{if(e.target.id==='modalBackdrop')closeModal();}); document.onkeydown=e=>{if(e.key==='Escape')closeModal();};
 }
 function closeModal(){ $('#modalBackdrop')?.remove(); }
