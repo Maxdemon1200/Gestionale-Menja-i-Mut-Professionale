@@ -894,3 +894,54 @@ button:disabled{cursor:wait;opacity:.62}
   .customer-history-toolbar input{grid-column:auto}
 }
 @media(prefers-reduced-motion:reduce){.paid-toggle{transition:none}.paid-toggle:active{transform:none}}
+
+/* ===== Logo Menja Club premium nero/oro ===== */
+.club-logo{position:relative;display:block;flex:0 0 auto;overflow:hidden;background:#000;border:1px solid rgba(232,200,119,.58);box-shadow:0 16px 36px rgba(0,0,0,.42),inset 0 0 0 1px rgba(0,0,0,.75),0 0 24px rgba(201,162,75,.14)}
+.club-logo img{display:block;width:100%;height:100%;max-width:none;object-fit:cover;object-position:50% 47%}
+.club-logo-hero{width:clamp(158px,24vw,218px);aspect-ratio:1.16;border-radius:28px;transform:rotate(1.5deg)}
+.club-logo-admin{width:112px;aspect-ratio:1.28;border-radius:22px}
+.club-admin-head{align-items:center;flex-wrap:wrap}
+.club-admin-title{display:flex;align-items:center;gap:16px;min-width:0}
+.club-admin-title h2{margin:4px 0 0;overflow-wrap:normal;word-break:normal;hyphens:none}
+.fidelity-strip{grid-template-columns:auto minmax(0,1fr) auto}
+.fidelity-strip-copy{min-width:0;overflow-wrap:normal;word-break:normal;hyphens:none}
+.club-logo-strip{width:124px;aspect-ratio:1.18;border-radius:24px}
+.club-logo-quick{width:58px;height:58px;border-radius:18px}
+.club-logo-quick img,.club-logo-alert img,.club-logo-notification img,.club-logo-voucher img{object-position:50% 39%}
+.club-logo-alert,.club-logo-notification{width:48px;height:48px;border-radius:15px}
+.club-voucher-main{flex:1 1 auto}
+.club-logo-voucher{width:78px;height:78px;border-radius:20px;align-self:flex-start}
+.notification-row .club-logo{box-shadow:0 10px 24px rgba(0,0,0,.36),0 0 18px rgba(201,162,75,.18)}
+@media(max-width:860px){
+  .club-logo-hero{width:148px;border-radius:24px}
+  .club-logo-admin{width:96px}
+  .club-logo-strip{width:104px}
+}
+@media(max-width:640px){
+  .fidelity-strip{grid-template-columns:88px minmax(0,1fr);gap:16px;padding:18px}
+  .club-logo-strip{width:88px;border-radius:20px}
+  .fidelity-strip .points-orb{grid-column:2;justify-self:end;width:84px;height:84px}
+  .club-logo-quick{width:56px;height:56px}
+  .club-voucher{grid-template-columns:64px minmax(0,1fr);gap:13px}
+  .club-logo-voucher{width:64px;height:64px;border-radius:17px}
+  .club-voucher-side{grid-column:1/-1}
+  .club-admin-title{gap:12px}
+  .club-logo-admin{width:84px;border-radius:18px}
+}
+@media(max-width:430px){
+  .club-head{gap:12px}
+  .club-logo-hero{width:124px;border-radius:21px}
+  .fidelity-strip{grid-template-columns:76px minmax(0,1fr);gap:13px}
+  .club-logo-strip{width:76px}
+  .fidelity-strip h3{font-size:1.24rem;line-height:1.18;overflow-wrap:normal;word-break:normal;hyphens:none}
+  .fidelity-strip p{line-height:1.42;overflow-wrap:normal;word-break:normal;hyphens:none}
+  .club-logo-admin{width:76px}
+}
+@media(max-width:340px){
+  .club-head{display:grid;grid-template-columns:minmax(0,1fr)}
+  .club-logo-hero{justify-self:start;width:132px}
+  .fidelity-strip{grid-template-columns:minmax(0,1fr)}
+  .club-logo-strip{width:112px}
+  .fidelity-strip .points-orb{grid-column:1;justify-self:start}
+  .club-admin-title{align-items:flex-start}
+}

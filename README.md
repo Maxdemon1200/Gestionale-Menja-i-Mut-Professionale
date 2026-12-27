@@ -30,6 +30,7 @@ Obiettivo di sicurezza: **l’amministratore vede tutto; ogni cliente approvato 
 - **Web Push reali ad app chiusa**: pulsante Attiva/Disattiva per admin e clienti, subscription per dispositivo collegata a profilo/cliente con RLS, Edge Function Supabase `send-push`, trigger `pg_net` sulle notifiche in-app, deep-link alla sezione e pulizia subscription scadute (404/410).
 - Statistiche base e backup JSON scaricabile.
 - Logo originale copiato senza modifiche in `assets/logo-originale.jpg` (il file sorgente aveva estensione `.png` ma contenuto JPEG; i byte sono identici).
+- Logo premium **Menja Club** in `assets/menja-club-logo.webp`, usato solo nelle aree Fidelity/Menja Club, buoni e notifiche Club; il logo originale resta in header, login, dashboard generale e documenti.
 
 ## Struttura
 
@@ -42,7 +43,8 @@ gestionale-menja-i-mut-web/
 ├── manifest.webmanifest
 ├── sw.js
 ├── assets/
-│   └── logo-originale.jpg
+│   ├── logo-originale.jpg
+│   └── menja-club-logo.webp
 └── supabase/
     ├── schema.sql
     ├── config.toml

@@ -1,5 +1,5 @@
-const CACHE = 'menja-i-mut-v20261227-promemoria-domani1';
-const ASSETS = ['./','./index.html','./styles.css?v=20261227-promemoria-domani1','./app.js?v=20261227-promemoria-domani1','./config.js?v=20261227-promemoria-domani1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
+const CACHE = 'menja-i-mut-v20261227-menja-club-logo1';
+const ASSETS = ['./','./index.html','./styles.css?v=20261227-menja-club-logo1','./app.js?v=20261227-menja-club-logo1','./config.js?v=20261227-menja-club-logo1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => Promise.allSettled(ASSETS.map(a => c.add(a)))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
@@ -15,11 +15,12 @@ self.addEventListener('push', e => {
   let data = { title: 'Menja i Mut', body: 'Hai un nuovo aggiornamento', section: 'dashboard' };
   try { data = { ...data, ...e.data.json() }; } catch (_) { try { data.body = e.data.text() || data.body; } catch (_) {} }
   const section = safeSection(data.section);
+  const isClub = /menja club|buono compleanno|buono benvenuto/i.test(`${data.title || ''} ${data.body || ''}`);
   const url = new URL(`./index.html#${section}`, self.registration.scope).href;
   e.waitUntil(self.registration.showNotification(String(data.title || 'Menja i Mut').slice(0, 80), {
     body: String(data.body || '').slice(0, 240),
-    icon: new URL('./assets/icon-192.png', self.registration.scope).href,
-    badge: new URL('./assets/icon-192.png', self.registration.scope).href,
+    icon: new URL(isClub ? './assets/menja-club-logo.webp' : './assets/icon-192.png', self.registration.scope).href,
+    badge: new URL(isClub ? './assets/menja-club-logo.webp' : './assets/icon-192.png', self.registration.scope).href,
     tag: data.tag || `menja-${section}`,
     renotify: true,
     timestamp: Number(data.timestamp) || Date.now(),
