@@ -362,3 +362,8 @@ supabase/migrations/20261227_produzione_liberta_admin.sql
 ## App mobile premium
 
 Su smartphone admin e cliente vedono un’interfaccia da vera app Menja i Mut: header compatto con logo originale, stato e avatar; bottom navigation con cinque azioni principali e badge; menu **Altro** a griglia per tutte le sezioni, notifiche e uscita. La dashboard amministratore ha hero, azioni rapide e indicatori a card; quella cliente mantiene hero, ordini, chat e Fidelity solo per i privati. Tabelle trasformate in card senza scorrimento orizzontale, moduli come bottom sheet, chat a tutto schermo utile, pulsanti touch da almeno 48 px, safe-area per notch/barra inferiore e splash PWA nero/oro. Desktop professionale invariato; prezzi, logo e RLS invariati.
+
+
+## Esci / Cambia account
+
+Il pulsante **Esci / Cambia account** è sempre ben visibile: nell'header su smartphone, in alto nel menu **Altro** sotto nome, email e ruolo dell'account collegato, e nella sidebar desktop. L'uscita è immediata, senza passaggi macchinosi: chiude la sessione Supabase, blocca di nuovo i movimenti di magazzino, pulisce lo stato locale dell'account precedente e riporta alla schermata di accesso per entrare con un altro account. I dati del gestionale non vengono cancellati.

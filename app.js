@@ -199,10 +199,20 @@ function renderAuth(mode='login',error=''){
     }catch(err){ renderAuth(mode,friendlyError(err)); }
   };
 }
+function accountName(){ return profile?.full_name||myCustomer()?.name||user?.email||profile?.email||'Menja i Mut'; }
+function accountEmail(){ return profile?.email||user?.email||myCustomer()?.email||''; }
+function accountRole(){ if(isAdmin()) return 'Amministratore'; if(profile?.role==='admin') return 'Amministratore in attesa'; return myCustomer()?.type==='azienda'||profile?.customer_type==='azienda'?'Cliente azienda':'Cliente privato'; }
+function logoutButton(className='logout-btn',label='Esci / Cambia account'){ return `<button type="button" class="${className}" onclick="logout()" aria-label="Esci e cambia account">${navIcon('logout')}<span>${esc(label)}</span></button>`; }
 async function logout(){
+  closeModal();
   lockWarehouseMovements(false);
-  if(HAS_SUPABASE) await sb.auth.signOut();
-  localStorage.removeItem('menja-demo-profile'); user=null; profile=null; renderAuth();
+  try{ if(HAS_SUPABASE) await sb.auth.signOut(); }catch(err){ console.warn('Logout Supabase',err); }
+  if(realtimeChannel){ try{ await sb.removeChannel(realtimeChannel); }catch(_){} realtimeChannel=null; }
+  localStorage.removeItem('menja-demo-profile');
+  user=null; profile=null; section='dashboard'; selectedCustomerChat=null;
+  filters={orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:''};
+  state=Object.fromEntries(TABLES.map(t=>[t,[]])); lastDataFingerprint='';
+  renderAuth(); toast('Sei uscito. Ora puoi accedere con un altro account.');
 }
 function notifyBrowser(title,body){
   toast(body);
@@ -250,9 +260,10 @@ function bottomNav(items){
 }
 function openMoreMenu(){
   const items=navItems();
-  openModal(isAdmin()?'Menu Menja i Mut':'La mia area',`<div class="more-profile"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(profile.full_name||myCustomer()?.name||'Menja i Mut')}</strong><span>${isAdmin()?'Amministratore':esc(myCustomer()?.type==='azienda'?'Cliente azienda':'Cliente privato')}</span></div></div>
+  openModal(isAdmin()?'Menu Menja i Mut':'La mia area',`<div class="more-profile"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>
+  ${logoutButton('logout-btn logout-btn-large')}
   <div class="more-grid">${items.map(([id,label])=>`<button class="more-item ${section===id?'active':''}" data-more-section="${id}">${navIcon(id)}<span>${esc(label)}</span>${navBadge(id)?`<span class="badge">${navBadge(id)}</span>`:''}</button>`).join('')}</div>
-  <div class="more-actions"><button onclick="closeModal();showNotifications()">Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</button><button onclick="enableNotifications()">Attiva notifiche</button><button class="danger" onclick="logout()">Esci</button></div>`);
+  <div class="more-actions"><button onclick="closeModal();showNotifications()">Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</button><button onclick="enableNotifications()">Attiva notifiche</button></div>`);
   document.querySelectorAll('[data-more-section]').forEach(b=>b.onclick=()=>{closeModal();section=b.dataset.moreSection;render();window.scrollTo({top:0,behavior:'smooth'});});
 }
 function enhanceResponsiveTables(root=document){
@@ -266,7 +277,7 @@ function render(){
   if(!profile) return renderAuth();
   if(!profile.approved){
     app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut"><span class="eyebrow">Grazie per la registrazione</span><h1>Account in attesa di approvazione</h1></div><p class="muted">La registrazione è stata ricevuta. Menja i Mut deve approvare il tuo account prima che tu possa vedere catalogo, ordini e chat.</p>
-    <div class="row"><button class="primary" onclick="refresh()">Controlla approvazione</button><button onclick="logout()">Esci</button></div><p class="muted">Se sei stato appena approvato, premi “Controlla approvazione” senza registrarti di nuovo.</p></section></main>`; return;
+    <div class="row"><button class="primary" onclick="refresh()">Controlla approvazione</button>${logoutButton('logout-btn')}</div><p class="muted">Se sei stato appena approvato, premi “Controlla approvazione” senza registrarti di nuovo.</p></section></main>`; return;
   }
   const items=navItems();
   if(!items.some(i=>i[0]===section)) section='dashboard';
@@ -275,13 +286,14 @@ function render(){
     <aside class="sidebar" id="sidebar">
       <div class="brand"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><h2>Menja i Mut — Pizza Lab</h2>
       <p>${isAdmin()?'Amministratore':esc(myCustomer()?.name||profile.full_name||'Cliente')}</p></div>
+      <section class="account-card" aria-label="Account collegato"><div class="account-card-head"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>${logoutButton('logout-btn logout-btn-sidebar')}</section>
       <nav class="nav">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" aria-current="${section===id?'page':'false'}">${navIcon(id)}<span>${label}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}${id==='approvals'&&state.profiles.some(p=>!p.approved)?`<span class="badge">${state.profiles.filter(p=>!p.approved).length}</span>`:''}</button>`).join('')}</nav>
-      <div class="form"><button onclick="enableNotifications()">Attiva notifiche</button><button onclick="logout()">Esci</button></div>
+      <div class="form"><button onclick="enableNotifications()">Attiva notifiche</button></div>
       <p class="muted" style="font-size:.82rem">${HAS_SUPABASE?'Dati protetti da Supabase RLS':'Modalità demo locale'}</p>
     </aside>
     <main class="main">
       <header class="app-header"><button class="app-brand" onclick="go('dashboard')" aria-label="Vai alla home"><img src="assets/logo-originale.jpg" alt=""><span><strong>Menja i Mut</strong><small>${isAdmin()?'Pizza Lab · Admin':esc(myCustomer()?.type==='azienda'?'Area azienda':'Area privata')}</small></span></button>
-      <div class="app-header-actions"><span class="online-dot" title="Area sicura attiva" aria-label="Area sicura attiva"></span><button class="icon-btn" onclick="showNotifications()" aria-label="Apri notifiche">${navIcon('chat')}${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button><button class="avatar-btn" onclick="openMoreMenu()" aria-label="Apri profilo e menu"><span class="avatar">${esc(initials())}</span></button></div></header>
+      <div class="app-header-actions"><span class="online-dot" title="Area sicura attiva" aria-label="Area sicura attiva"></span><button class="icon-btn" onclick="showNotifications()" aria-label="Apri notifiche">${navIcon('chat')}${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button>${logoutButton('logout-btn logout-btn-header','Esci')}<button class="avatar-btn" onclick="openMoreMenu()" aria-label="Apri profilo e menu Altro"><span class="avatar">${esc(initials())}</span></button></div></header>
       <div class="topbar"><div><h1>${esc(items.find(i=>i[0]===section)?.[1]||'Gestionale')}</h1>
       <p>${isAdmin()?'Controllo completo di Menja i Mut':'Vedi solo ordini, consegne, fatture e chat della tua area'}</p></div>
       <div class="row desktop-actions"><button class="pill" onclick="showNotifications()" aria-label="Apri notifiche">${unreadNotifications()} notifiche</button><button onclick="refresh()">Aggiorna</button></div></div>
@@ -322,7 +334,7 @@ function table(headers,rows){
 function statusPill(s){ return `<span class="pill ${['consegnato','ritirato','pagata','completata','in_magazzino'].includes(s)?'green':['annullato','scaduta','bloccato'].includes(s)?'red':''}">${esc(String(s||'').replaceAll('_',' '))}</span>`; }
 
 function navIcon(id){
-  const paths={dashboard:'M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z','new-order':'M12 5v14M5 12h14',orders:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',deliveries:'M3 7h11v10H3zM14 10h4l3 3v4h-7zM7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm11 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',invoices:'M7 3h10v18l-2.5-1.5L12 21l-2.5-1.5L7 21zM10 8h4M10 12h4',fidelity:'M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.5 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z',chat:'M21 12a8 8 0 0 1-8 8H4l2.2-3.2A8 8 0 1 1 21 12zM8.5 11h.01M12 11h.01M15.5 11h.01',production:'M4 18h16M6 18v-5a6 6 0 0 1 12 0v5M12 7V4M9 4h6',more:'M5 12h.01M12 12h.01M19 12h.01',approvals:'M5 12l4 4L19 6',customers:'M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19 19a3 3 0 0 0-2-2.8M17.5 4.3a3.5 3.5 0 0 1 0 6.4',products:'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',lots:'M4 7h16M6 7v13h12V7M9 11h6M9 15h4',ingredients:'M12 3c3 4 6 6.5 6 10a6 6 0 1 1-12 0c0-3.5 3-6 6-10z',warehouse:'M3 21V9l9-5 9 5v12M7 21v-8h10v8M7 17h10',haccp:'M9 4h6l1 2h3v15H5V6h3zM9 13l2 2 4-4',stats:'M5 20V10M12 20V4M19 20v-7',backup:'M12 4v11M7 10l5 5 5-5M5 20h14'};
+  const paths={dashboard:'M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z','new-order':'M12 5v14M5 12h14',orders:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',deliveries:'M3 7h11v10H3zM14 10h4l3 3v4h-7zM7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm11 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',invoices:'M7 3h10v18l-2.5-1.5L12 21l-2.5-1.5L7 21zM10 8h4M10 12h4',fidelity:'M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.5 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z',chat:'M21 12a8 8 0 0 1-8 8H4l2.2-3.2A8 8 0 1 1 21 12zM8.5 11h.01M12 11h.01M15.5 11h.01',production:'M4 18h16M6 18v-5a6 6 0 0 1 12 0v5M12 7V4M9 4h6',more:'M5 12h.01M12 12h.01M19 12h.01',approvals:'M5 12l4 4L19 6',customers:'M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19 19a3 3 0 0 0-2-2.8M17.5 4.3a3.5 3.5 0 0 1 0 6.4',products:'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',lots:'M4 7h16M6 7v13h12V7M9 11h6M9 15h4',ingredients:'M12 3c3 4 6 6.5 6 10a6 6 0 1 1-12 0c0-3.5 3-6 6-10z',warehouse:'M3 21V9l9-5 9 5v12M7 21v-8h10v8M7 17h10',haccp:'M9 4h6l1 2h3v15H5V6h3zM9 13l2 2 4-4',stats:'M5 20V10M12 20V4M19 20v-7',backup:'M12 4v11M7 10l5 5 5-5M5 20h14',logout:'M10 17l5-5-5-5M15 12H3M21 19V5a2 2 0 0 0-2-2h-6'};
   const d=paths[id]||'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z';
   return `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 }

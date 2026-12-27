@@ -284,3 +284,33 @@ button{min-height:48px}button.small{min-height:44px;padding:9px 13px}
 .app-splash{min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:8px;text-align:center;background:radial-gradient(560px 380px at 50% 18%,rgba(232,200,119,.2),transparent 62%),#080807}
 .app-splash img{width:min(330px,82vw);max-height:260px;object-fit:contain;border-radius:26px;background:#000;box-shadow:0 26px 64px rgba(0,0,0,.5)}
 .app-splash strong{font-size:1.7rem;color:var(--cream2);letter-spacing:-.02em}.app-splash span{color:var(--gold2);font-weight:850;letter-spacing:.12em;text-transform:uppercase;font-size:.78rem}
+
+/* ===== Esci / Cambia account sempre evidente ===== */
+.logout-btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:52px;padding:12px 16px;border-radius:16px;background:linear-gradient(145deg,#4a1d1d,#2b1111);border:1px solid rgba(255,139,139,.48);color:#fff0f0;font-weight:950;box-shadow:0 12px 28px rgba(0,0,0,.28)}
+.logout-btn:hover{border-color:#ff9b9b;background:linear-gradient(145deg,#5a2222,#341313)}
+.logout-btn .nav-icon{width:22px;height:22px;flex:0 0 auto}
+.logout-btn-large{width:100%;min-height:58px;margin:0 0 14px;font-size:1.02rem}
+.account-card{margin-top:16px;padding:14px;border:1px solid rgba(232,200,119,.28);border-radius:20px;background:linear-gradient(155deg,rgba(232,200,119,.13),rgba(20,18,14,.94));box-shadow:0 14px 34px rgba(0,0,0,.24)}
+.account-card-head{display:flex;align-items:center;gap:12px;min-width:0;margin-bottom:12px}
+.account-card-head strong,.account-card-head span{display:block;overflow-wrap:anywhere}
+.account-card-head div span{color:var(--muted2);font-size:.86rem;margin-top:2px}
+.account-email{color:var(--gold3)!important;font-weight:750}
+.logout-btn-sidebar{width:100%}
+.more-profile>div{min-width:0}.more-profile strong,.more-profile span{overflow-wrap:anywhere}
+.more-actions{grid-template-columns:1fr 1fr}
+.logout-btn-header{display:none}
+@media(max-width:860px){
+  .logout-btn-header{display:inline-flex;min-height:50px;padding:10px 13px;border-radius:17px;font-size:.94rem;white-space:nowrap}
+  .logout-btn-header .nav-icon{width:20px;height:20px}
+  .app-header{gap:8px}.app-header-actions{gap:7px;flex:0 0 auto}.app-brand{min-width:0}.app-brand span{min-width:0}.app-brand strong{white-space:nowrap}
+}
+@media(max-width:520px){
+  .avatar-btn{display:none}
+  .app-brand img{width:46px;height:46px}
+  .icon-btn{width:48px;height:48px}
+  .logout-btn-header{padding-inline:12px}
+}
+@media(max-width:380px){
+  .app-brand strong{font-size:.92rem}.app-brand img{width:42px;height:42px;border-radius:14px}
+  .icon-btn{width:46px;height:46px}.logout-btn-header{min-height:48px;padding-inline:10px;gap:6px}
+}
