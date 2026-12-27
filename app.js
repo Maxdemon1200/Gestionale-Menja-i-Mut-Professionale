@@ -2,9 +2,10 @@
 const CFG = window.MENJA_CONFIG || {};
 const HAS_SUPABASE = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
 const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
-const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots'];
-const OPTIONAL_TABLES = new Set(['fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots']);
+const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots'];
+const OPTIONAL_TABLES = new Set(['customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots']);
 let fidelityMigrationMissing = false;
+let pricingMigrationMissing = false;
 const WAREHOUSE_MOVEMENTS_SALT = 'menja-i-mut-magazzino-v1';
 const WAREHOUSE_MOVEMENTS_HASH = 'c18bc338f9f5f90e6311172d51515b7195767d1330bc1146b092e708a80c96ab';
 let warehouseMovementsUnlocked = sessionStorage.getItem('menja-warehouse-movements-unlocked') === '1';
@@ -27,6 +28,56 @@ function isAdmin(){ return profile?.role === 'admin' && profile?.approved; }
 function myCustomer(){ return state.customers.find(c=>c.id===profile?.customer_id) || null; }
 function customerName(id){ return state.customers.find(c=>c.id===id)?.name || 'Cliente'; }
 function isPrivateCustomer(){ return !isAdmin() && profile?.role==='cliente' && profile?.approved && profile?.customer_type==='privato' && myCustomer()?.type==='privato'; }
+
+function mainProduct(){ return state.products.find(p=>p.sku==='BASE-30-CLASSICA'&&p.active!==false)||state.products.find(p=>p.active!==false)||state.products[0]||null; }
+function roundMoney(v){ return Math.round((Number(v)||0)*100)/100; }
+function parseDecimal(v){ if(v===null||v===undefined||String(v).trim()==='') return null; const n=Number(String(v).trim().replace(',','.')); return Number.isFinite(n)?n:NaN; }
+function standardUnitPrice(customerOrType,product){
+  const type=typeof customerOrType==='string'?customerOrType:customerOrType?.type;
+  if(!product) return type==='azienda'?3:3.5;
+  return Number(type==='azienda'?product.price_business:product.price_private)||0;
+}
+function customerPriceRecord(customerId,productId){ return (state.customer_product_prices||[]).find(r=>r.customer_id===customerId&&r.product_id===productId)||null; }
+function effectivePrice(customer,product){
+  const list=roundMoney(standardUnitPrice(customer,product));
+  const record=customer&&product?customerPriceRecord(customer.id,product.id):null;
+  const custom=record?.custom_unit_price===null||record?.custom_unit_price===undefined?null:Number(record.custom_unit_price);
+  const storedDiscount=record?.discount_percent===null||record?.discount_percent===undefined?null:Number(record.discount_percent);
+  const unit=roundMoney(custom!==null?custom:list*(1-(storedDiscount||0)/100));
+  const discount=storedDiscount!==null?storedDiscount:(record&&list>0?roundMoney((1-unit/list)*100):0);
+  return {list,unit,record,customPrice:custom,discountPercent:discount,note:record?.note||'',hasCustom:Boolean(record),saving:roundMoney(list-unit)};
+}
+function priceVatSuffix(customer){ return customer?.type==='azienda'?' + IVA':''; }
+function priceSummary(customer,product){
+  const e=effectivePrice(customer,product); if(!customer||!product) return 'Prezzo da definire';
+  if(!e.hasCustom) return `${euro(e.unit)}${priceVatSuffix(customer)} a base · listino standard`;
+  const discount=e.discountPercent>0?` · sconto ${String(e.discountPercent).replace('.',',')}%`:'';
+  return `${euro(e.unit)}${priceVatSuffix(customer)} a base · prezzo personalizzato${discount} (listino ${euro(e.list)}${priceVatSuffix(customer)})${e.note?' · '+e.note:''}`;
+}
+function priceBadge(customer,product){
+  const e=effectivePrice(customer,product);
+  return e.hasCustom?`<span class="pill green">Prezzo personalizzato ${euro(e.unit)}${priceVatSuffix(customer)}${e.discountPercent>0?' · -'+String(e.discountPercent).replace('.',',')+'%':''}</span>`:`<span class="muted">Listino ${euro(e.list)}${priceVatSuffix(customer)}</span>`;
+}
+function normalizedPriceSelection(list,customRaw,discountRaw){
+  let custom=parseDecimal(customRaw), discount=parseDecimal(discountRaw);
+  if(Number.isNaN(custom)||Number.isNaN(discount)) throw new Error('Prezzo o sconto non valido.');
+  if(custom!==null&&custom<0) throw new Error('Il prezzo personalizzato non può essere negativo.');
+  if(discount!==null&&(discount<0||discount>100)) throw new Error('Lo sconto deve essere tra 0 e 100%.');
+  if(custom===null&&discount===null) return {custom_unit_price:null,discount_percent:null,unit:list};
+  if(custom!==null&&discount===null) discount=list>0?roundMoney((1-custom/list)*100):0;
+  if(custom===null&&discount!==null) custom=roundMoney(list*(1-discount/100));
+  return {custom_unit_price:roundMoney(custom),discount_percent:roundMoney(discount),unit:roundMoney(custom)};
+}
+function pricePreviewHtml(type,product,customRaw,discountRaw){
+  if(!product) return 'Seleziona un prodotto.';
+  const list=standardUnitPrice(type,product);
+  try{
+    const sel=normalizedPriceSelection(list,customRaw,discountRaw);
+    const suffix=type==='azienda'?' + IVA':'';
+    if(sel.custom_unit_price===null) return `<strong>${euro(list)}${suffix}</strong> a base · listino standard`;
+    return `<strong>${euro(sel.unit)}${suffix}</strong> a base · listino ${euro(list)}${suffix} · sconto ${String(sel.discount_percent).replace('.',',')}% · risparmio ${euro(list-sel.unit)} a base`;
+  }catch(e){ return esc(e.message); }
+}
 function fidelitySettings(){ return state.fidelity_settings?.[0] || {id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato'}; }
 function fidelityAccount(customerId){ return state.fidelity_accounts?.find(a=>a.customer_id===customerId) || {customer_id:customerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}; }
 function fidelityTransactions(customerId=null){ return [...(state.fidelity_transactions||[])].filter(t=>!customerId||t.customer_id===customerId).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)); }
@@ -74,6 +125,7 @@ function demoSeed(){
     ],
     customers:[{id:customerId,name:'Hotel Demo',type:'azienda',contact_name:'Referente Demo',phone:'',email:'cliente@demo.local',delivery_address:'Alghero',active:true},{id:privateCustomerId,name:'Privato Demo',type:'privato',contact_name:'Privato Demo',phone:'',email:'privato@demo.local',delivery_address:'Alghero',active:true}],
     products:[{id:productId,sku:'BASE-30-CLASSICA',name:'Base pizza precotta classica',format:'Ø 30 cm',weight_g:280,price_business:3,price_private:3.5,vat_rate:10,shelf_life_days:40,allergens:'Glutine',active:true}],
+    customer_product_prices:[{id:'demo-price-hotel',customer_id:customerId,product_id:productId,custom_unit_price:2.7,discount_percent:10,note:'Prezzo demo riservato'}],
     orders:[],order_items:[],productions:[],lots:[],lot_allocations:[],ingredients:[],ingredient_lots:[],production_ingredient_usages:[],stock_movements:[],deliveries:[],invoices:[],payments:[],
     haccp_items:['Impastatrice','Impallinatrice','Banco di lavoro','Ferma-lievita / frigo','Forno','Sigillatrice','Lavapentole','Area confezionamento','Pavimenti','Servizi igienici'].map((equipment,i)=>({id:'haccp-'+i,equipment,check_type:equipment.includes('frigo')?'temperatura':'pulizia',frequency:'giornaliera',expected_value:equipment.includes('frigo')?'0–4 °C':'Pulito',active:true,sort_order:i})),
     haccp_days:[],haccp_checks:[],chat_messages:[],notifications:[],
@@ -95,12 +147,13 @@ function saveDemo(){ if(!HAS_SUPABASE) localStorage.setItem('menja-demo-state',J
 async function loadData(){
   if(!HAS_SUPABASE){ saveDemo(); return; }
   fidelityMigrationMissing = false;
+  pricingMigrationMissing = false;
   const results = await Promise.all(TABLES.map(async t=>{
     if(t==='stock_movements' && !warehouseMovementsUnlocked) return [t,[]];
     const {data,error} = await sb.from(t).select('*').limit(2000);
     if(error){
       console.warn(t,error.message);
-      if(OPTIONAL_TABLES.has(t)) fidelityMigrationMissing = true;
+      if(OPTIONAL_TABLES.has(t)){ if(t==='customer_product_prices') pricingMigrationMissing=true; else fidelityMigrationMissing=true; }
       else if(!['push_subscriptions'].includes(t)) setTimeout(()=>toast('Alcuni dati non sono stati caricati: '+friendlyError(error)),0);
     }
     return [t,data||[]];
@@ -324,7 +377,7 @@ function renderSection(){
   return fn ? fn() : '<div class="card">Sezione non disponibile.</div>';
 }
 function bindSection(){
-  const fn={chat:bindChat,haccp:bindHaccp,'new-order':bindNewOrder}[section];
+  const fn={chat:bindChat,haccp:bindHaccp,'new-order':bindNewOrder,approvals:bindApprovals}[section];
   if(fn) fn();
 }
 function table(headers,rows){
@@ -412,13 +465,14 @@ function viewDashboard(){
     const open=orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status));
     const latest=[...orders].reverse()[0];
     const fidelity=isPrivateCustomer()?fidelityProgress(profile.customer_id):null;
+    const heroPrice=effectivePrice(customer,mainProduct());
     const hour=new Date().getHours(); const greeting=hour<12?'Buongiorno':hour<18?'Buon pomeriggio':'Buonasera';
     return `<section class="customer-hero">
       <div class="hero-copy"><span class="eyebrow">${esc(customer?.type==='azienda'?'Area aziende':'Area privati')} · Menja i Mut Pizza Lab</span>
       <h2>${greeting}${firstName?', '+esc(firstName):''}</h2>
       <p>${customer?.type==='azienda'?'Le tue basi artigianali, senza impasto e senza pensieri: ordina, segui la consegna e scrivici quando vuoi.':'La base è pronta. Tu pensa solo a condirla, infornarla e mangiare.'}</p>
       <div class="hero-actions"><button class="primary big-btn" onclick="go('new-order')">Nuovo ordine</button><button class="glass-btn big-btn" onclick="go('chat')">Chat con noi${unreadChat()?' · '+unreadChat()+' nuovi':''}</button></div>
-      <div class="hero-facts"><span><strong>Ø 30 cm</strong> base classica</span><span><strong>${customer?.type==='azienda'?'3,00 € + IVA':'3,50 €'}</strong> ${customer?.type==='azienda'?'minimo 50 · consegna':'ritiro'}</span><span><strong>4–8 min</strong> in forno</span></div></div>
+      <div class="hero-facts"><span><strong>Ø 30 cm</strong> base classica</span><span><strong>${euro(heroPrice.unit)}${customer?.type==='azienda'?' + IVA':''}</strong> ${heroPrice.hasCustom?'il tuo prezzo personalizzato · ':''}${customer?.type==='azienda'?'minimo 50 · consegna':'ritiro'}</span><span><strong>4–8 min</strong> in forno</span></div></div>
       <div class="hero-logo"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"></div>
     </section>
     <div class="quick-actions" aria-label="Azioni rapide">
@@ -482,34 +536,163 @@ function openDashboardAlerts(){
   openModal('Avvisi e cose da fare',`<p class="muted modal-intro">Tocca un avviso per andare subito alla sezione collegata.</p><div class="alert-list">${items.map(item=>`<button type="button" class="alert-row" onclick="closeModal();${item.action}" aria-label="Apri ${esc(item.title)}">${navIcon(item.icon)}<span class="alert-row-body"><strong>${item.title}</strong><small>${item.sub}</small></span><span class="alert-row-value">${item.value}</span><span class="card-chevron" aria-hidden="true">›</span></button>`).join('')}
   <button type="button" class="alert-row" onclick="closeModal();showNotifications()" aria-label="Apri centro notifiche">${navIcon('notifications')}<span class="alert-row-body"><strong>Centro notifiche</strong><small>messaggi e aggiornamenti ricevuti</small></span><span class="alert-row-value">${unreadNotifications()}</span><span class="card-chevron" aria-hidden="true">›</span></button></div>`);
 }
+function approvalPriceFields(p){
+  const products=state.products.filter(x=>x.active!==false);
+  const product=mainProduct();
+  const existing=state.customers.find(c=>c.email&&p.email&&c.email.toLowerCase()===p.email.toLowerCase());
+  const record=existing&&product?customerPriceRecord(existing.id,product.id):null;
+  const type=p.customer_type||existing?.type||'privato';
+  return `<form class="approval-form" data-approval-form="${p.id}">
+    <div class="approval-person"><div><strong>${esc(p.full_name||'—')}</strong><span>${esc(p.email)}</span><span>${esc(p.phone||'Telefono non indicato')} · ${esc(type)} · registrato ${fmtDate(p.created_at)}</span></div>${existing?'<span class="pill">Scheda cliente già presente</span>':''}</div>
+    <div class="form-grid approval-price-grid">
+      <label>Prodotto<select name="product_id">${products.map(x=>`<option value="${x.id}" ${product?.id===x.id?'selected':''}>${esc(x.name)} ${esc(x.format||'')}</option>`).join('')}</select></label>
+      <label>Prezzo personalizzato €<input name="custom_unit_price" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Vuoto = listino" value="${record?.custom_unit_price??''}"></label>
+      <label>Sconto %<input name="discount_percent" type="number" inputmode="decimal" min="0" max="100" step="0.01" placeholder="Es. 10" value="${record?.discount_percent??''}"></label>
+      <label>Nota prezzo<input name="price_note" maxlength="160" placeholder="Es. accordo hotel stagione 2027" value="${esc(record?.note||'')}"></label>
+    </div>
+    <div class="price-preview" data-price-preview aria-live="polite">${pricePreviewHtml(type,product,record?.custom_unit_price,record?.discount_percent)}</div>
+    <p class="muted approval-help">Lascia prezzo e sconto vuoti per approvare al listino standard. Se compili uno dei due, l’altro viene calcolato. Il prezzo vale solo per questo cliente e prodotto.</p>
+    <div class="row"><button class="primary" type="submit">Approva con questo prezzo</button><button class="danger" type="button" onclick="rejectProfile('${p.id}')">Rifiuta</button></div>
+  </form>`;
+}
 function viewApprovals(){
   const pending=state.profiles.filter(p=>!p.approved);
-  return `<div class="notice">Approva solo clienti conosciuti. All’approvazione viene creata/collegata la scheda cliente e il cliente vedrà solo i propri dati grazie a RLS.</div>
-  <section class="section">${table(['Nome','Email','Tipo','Registrazione','Azioni'],pending.map(p=>`<tr><td>${esc(p.full_name||'—')}</td><td>${esc(p.email)}</td><td>${esc(p.customer_type||'—')}</td><td>${fmtDate(p.created_at)}</td>
-  <td><button class="primary small" onclick="approveProfile('${p.id}')">Approva</button> <button class="small danger" onclick="rejectProfile('${p.id}')">Rifiuta</button></td></tr>`))}</section>
-  <section class="section"><h2>Utenti approvati</h2>${table(['Nome','Email','Ruolo','Cliente collegato'],state.profiles.filter(p=>p.approved).map(p=>`<tr><td>${esc(p.full_name||'—')}</td><td>${esc(p.email)}</td><td>${esc(p.role)}</td><td>${esc(customerName(p.customer_id))}</td></tr>`))}</section>`;
+  return `<div class="notice">Approva solo clienti conosciuti. In questa fase puoi già impostare uno <strong>sconto o prezzo personalizzato</strong> valido solo per quel cliente. Listino standard: aziende <strong>3,00 € + IVA</strong>, privati <strong>3,50 €</strong>.</div>
+  ${pricingMigrationMissing?'<div class="notice error">Per salvare prezzi personalizzati esegui la migrazione Supabase <code>20261227_prezzi_personalizzati_clienti.sql</code>.</div>':''}
+  <section class="section"><h2>Registrazioni da approvare</h2>${pending.length?`<div class="approval-list">${pending.map(approvalPriceFields).join('')}</div>`:'<div class="empty">Nessuna registrazione in attesa.</div>'}</section>
+  <section class="section"><h2>Utenti approvati</h2>${table(['Nome','Email','Ruolo','Cliente collegato','Prezzo base'],state.profiles.filter(p=>p.approved).map(p=>{const c=state.customers.find(x=>x.id===p.customer_id);return `<tr><td>${esc(p.full_name||'—')}</td><td>${esc(p.email)}</td><td>${esc(p.role)}</td><td>${esc(customerName(p.customer_id))}</td><td>${c?priceBadge(c,mainProduct()):'—'}</td></tr>`;}))}</section>`;
 }
-async function approveProfile(id){
-  try{
-    const p=state.profiles.find(x=>x.id===id); if(!p) return;
-    let customer=state.customers.find(c=>c.email && c.email.toLowerCase()===p.email.toLowerCase());
-    if(!customer) customer=await dbInsert('customers',{name:p.full_name||p.email,type:p.customer_type||'privato',email:p.email,phone:p.phone||'',active:true});
-    await dbUpdate('profiles',id,{approved:true,customer_id:customer.id,role:'cliente'});
-    if(customer.type==='privato' && !state.fidelity_accounts.some(a=>a.customer_id===customer.id)){
-      try{ await dbInsert('fidelity_accounts',{customer_id:customer.id,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}); }catch(e){ console.warn('Fidelity account non creato',e.message); }
-    }
-    await dbInsert('notifications',{recipient_role:'cliente',recipient_customer_id:customer.id,title:'Account approvato',body:'Ora puoi ordinare e chattare con Menja i Mut.',link_section:'dashboard'});
-    toast('Cliente approvato.'); render();
-  }catch(e){ toast(e.message); }
+function bindApprovals(){
+  document.querySelectorAll('[data-approval-form]').forEach(form=>{
+    const profileRow=state.profiles.find(p=>p.id===form.dataset.approvalForm);
+    const type=profileRow?.customer_type||'privato';
+    const update=(source)=>{
+      const product=state.products.find(p=>p.id===form.product_id.value);
+      if(!product) return;
+      const list=standardUnitPrice(type,product);
+      try{
+        if(source==='custom'&&form.custom_unit_price.value!==''){
+          const custom=parseDecimal(form.custom_unit_price.value);
+          if(custom!==null&&!Number.isNaN(custom)&&list>0) form.discount_percent.value=String(roundMoney((1-custom/list)*100));
+        }
+        if(source==='discount'&&form.discount_percent.value!==''){
+          const discount=parseDecimal(form.discount_percent.value);
+          if(discount!==null&&!Number.isNaN(discount)) form.custom_unit_price.value=String(roundMoney(list*(1-discount/100)));
+        }
+        if(source==='product'){
+          const existing=state.customers.find(c=>c.email&&profileRow?.email&&c.email.toLowerCase()===profileRow.email.toLowerCase());
+          const record=existing?customerPriceRecord(existing.id,product.id):null;
+          form.custom_unit_price.value=record?.custom_unit_price??'';
+          form.discount_percent.value=record?.discount_percent??'';
+          form.price_note.value=record?.note||'';
+        }
+      }catch{}
+      form.querySelector('[data-price-preview]').innerHTML=pricePreviewHtml(type,product,form.custom_unit_price.value,form.discount_percent.value);
+    };
+    form.product_id.onchange=()=>update('product');
+    form.custom_unit_price.oninput=()=>update('custom');
+    form.discount_percent.oninput=()=>update('discount');
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      const btn=form.querySelector('button[type=submit]'); btn.disabled=true; btn.textContent='Approvazione…';
+      try{
+        const product=state.products.find(p=>p.id===form.product_id.value);
+        const sel=normalizedPriceSelection(standardUnitPrice(type,product),form.custom_unit_price.value,form.discount_percent.value);
+        await approveProfile(profileRow.id,{product_id:product?.id||null,...sel,price_note:form.price_note.value.trim()});
+      }catch(err){ toast(friendlyError(err)); btn.disabled=false; btn.textContent='Approva con questo prezzo'; }
+    };
+    update();
+  });
+}
+async function saveCustomerPrice(customerId,productId,selection,note=''){
+  const record=customerPriceRecord(customerId,productId);
+  if(selection.custom_unit_price===null&&selection.discount_percent===null){
+    if(record) await dbDelete('customer_product_prices',record.id);
+    return null;
+  }
+  const row={customer_id:customerId,product_id:productId,custom_unit_price:selection.custom_unit_price,discount_percent:selection.discount_percent,note:note||null,created_by:profile?.id||null,updated_at:new Date().toISOString()};
+  if(record) return dbUpdate('customer_product_prices',record.id,row);
+  return dbInsert('customer_product_prices',row);
+}
+async function approveProfile(id,priceSelection=null){
+  const p=state.profiles.find(x=>x.id===id); if(!p) return;
+  const selection=priceSelection||{product_id:mainProduct()?.id||null,custom_unit_price:null,discount_percent:null,price_note:''};
+  if(HAS_SUPABASE&&!pricingMigrationMissing){
+    const {error}=await sb.rpc('approve_profile_with_price',{
+      p_profile_id:id,
+      p_product_id:selection.product_id||null,
+      p_custom_unit_price:selection.custom_unit_price,
+      p_discount_percent:selection.discount_percent,
+      p_price_note:selection.price_note||null
+    });
+    if(error&&!/function|schema cache|PGRST202/i.test(error.message||'')) throw error;
+    if(!error){ await loadData(); toast(selection.custom_unit_price===null?'Cliente approvato al listino standard.':'Cliente approvato con prezzo personalizzato.'); render(); return; }
+  }
+  if(pricingMigrationMissing&&(selection.custom_unit_price!==null||selection.discount_percent!==null)) throw new Error('Esegui prima la migrazione prezzi personalizzati su Supabase.');
+  let customer=state.customers.find(c=>c.email && c.email.toLowerCase()===p.email.toLowerCase());
+  if(!customer) customer=await dbInsert('customers',{name:p.full_name||p.email,type:p.customer_type||'privato',email:p.email,phone:p.phone||'',active:true});
+  else await dbUpdate('customers',customer.id,{name:p.full_name||customer.name,type:p.customer_type||customer.type,phone:p.phone||customer.phone||'',active:true});
+  if(selection.product_id){
+    if(pricingMigrationMissing&&(selection.custom_unit_price!==null||selection.discount_percent!==null)) throw new Error('Esegui prima la migrazione prezzi personalizzati su Supabase.');
+    await saveCustomerPrice(customer.id,selection.product_id,selection,selection.price_note);
+  }
+  await dbUpdate('profiles',id,{approved:true,customer_id:customer.id,role:'cliente'});
+  if(customer.type==='privato' && !state.fidelity_accounts.some(a=>a.customer_id===customer.id)){
+    try{ await dbInsert('fidelity_accounts',{customer_id:customer.id,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}); }catch(e){ console.warn('Fidelity account non creato',e.message); }
+  }
+  await dbInsert('notifications',{recipient_role:'cliente',recipient_customer_id:customer.id,title:'Account approvato',body:'Ora puoi ordinare e chattare con Menja i Mut.',link_section:'dashboard'});
+  if(HAS_SUPABASE) await loadData();
+  toast(selection.custom_unit_price===null?'Cliente approvato al listino standard.':'Cliente approvato con prezzo personalizzato.'); render();
 }
 function viewCustomers(){
   const q=filters.customers.toLowerCase(); const rows=state.customers.filter(c=>!q||JSON.stringify(c).toLowerCase().includes(q));
   return `<div class="section-head"><h2>Clienti</h2><button class="primary" onclick="customerForm()">+ Cliente</button></div><div class="toolbar"><input aria-label="Cerca clienti" placeholder="Cerca nome, telefono, email, città…" value="${esc(filters.customers)}" oninput="filters.customers=this.value;render();restoreFocus(this)"></div>
-  ${table(['Nome','Tipo','Referente','Telefono','Email','Consegna','Azioni'],rows.map(c=>`<tr><td><strong>${esc(c.name)}</strong></td><td>${esc(c.type)}</td><td>${esc(c.contact_name||'—')}</td><td>${esc(c.phone||'—')}</td><td>${esc(c.email||'—')}</td><td>${esc(c.delivery_address||c.address||'—')}</td>
-  <td><button class="small" onclick="customerForm('${c.id}')">Modifica</button> <button class="small" onclick="openChat('${c.id}')">Chat</button> <button class="small" onclick="toggleCustomer('${c.id}')">${c.active===false?'Riattiva':'Disattiva'}</button></td></tr>`))}`;
+  ${pricingMigrationMissing?'<div class="notice error">Prezzi personalizzati non ancora attivi sul database: esegui la migrazione Supabase dedicata.</div>':''}
+  ${table(['Nome','Tipo','Referente','Telefono','Email','Prezzo base','Consegna','Azioni'],rows.map(c=>`<tr><td><strong>${esc(c.name)}</strong></td><td>${esc(c.type)}</td><td>${esc(c.contact_name||'—')}</td><td>${esc(c.phone||'—')}</td><td>${esc(c.email||'—')}</td><td>${priceBadge(c,mainProduct())}</td><td>${esc(c.delivery_address||c.address||'—')}</td>
+  <td><button class="small primary" onclick="customerPriceForm('${c.id}')">Prezzo / sconto</button> <button class="small" onclick="customerForm('${c.id}')">Modifica</button> <button class="small" onclick="openChat('${c.id}')">Chat</button> <button class="small" onclick="toggleCustomer('${c.id}')">${c.active===false?'Riattiva':'Disattiva'}</button></td></tr>`))}`;
+}
+function customerPriceForm(customerId){
+  const customer=state.customers.find(c=>c.id===customerId); if(!customer) return;
+  const products=state.products.filter(p=>p.active!==false);
+  openModal('Prezzo personalizzato · '+customer.name,`<p class="muted modal-intro">Il prezzo vale solo per <strong>${esc(customer.name)}</strong>. Lascia vuoti prezzo e sconto per tornare al listino standard. Gli ordini già creati non cambiano.</p>
+  ${pricingMigrationMissing?'<div class="notice error">Esegui prima la migrazione Supabase dei prezzi personalizzati.</div>':''}
+  <form id="customerPriceForm" class="customer-price-list">${products.map(product=>{const e=effectivePrice(customer,product);return `<fieldset class="customer-price-row" data-product-id="${product.id}"><legend>${esc(product.name)} ${esc(product.format||'')}</legend>
+    <div class="form-grid">
+      <label>Prezzo personalizzato €<input name="custom_${product.id}" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Vuoto = listino" value="${e.record?.custom_unit_price??''}"></label>
+      <label>Sconto %<input name="discount_${product.id}" type="number" inputmode="decimal" min="0" max="100" step="0.01" placeholder="Es. 10" value="${e.record?.discount_percent??''}"></label>
+      <label>Nota<input name="note_${product.id}" maxlength="160" placeholder="Motivo / accordo" value="${esc(e.note)}"></label>
+    </div><div class="price-preview" data-preview>${pricePreviewHtml(customer.type,product,e.record?.custom_unit_price,e.record?.discount_percent)}</div>
+    ${e.hasCustom?`<button type="button" class="small danger" data-remove-price="${product.id}">Rimuovi prezzo speciale</button>`:''}
+  </fieldset>`;}).join('')}
+  <div class="row"><button class="primary">Salva prezzi</button><button type="button" onclick="closeModal()">Annulla</button></div></form>`);
+  const form=$('#customerPriceForm');
+  form.querySelectorAll('.customer-price-row').forEach(row=>{
+    const product=products.find(p=>p.id===row.dataset.productId);
+    const custom=row.querySelector(`[name="custom_${product.id}"]`), discount=row.querySelector(`[name="discount_${product.id}"]`), preview=row.querySelector('[data-preview]');
+    const update=source=>{
+      const list=standardUnitPrice(customer,product);
+      if(source==='custom'&&custom.value!==''){const v=parseDecimal(custom.value); if(v!==null&&!Number.isNaN(v)&&list>0) discount.value=String(roundMoney((1-v/list)*100));}
+      if(source==='discount'&&discount.value!==''){const v=parseDecimal(discount.value); if(v!==null&&!Number.isNaN(v)) custom.value=String(roundMoney(list*(1-v/100)));}
+      preview.innerHTML=pricePreviewHtml(customer.type,product,custom.value,discount.value);
+    };
+    custom.oninput=()=>update('custom'); discount.oninput=()=>update('discount');
+    row.querySelector('[data-remove-price]')?.addEventListener('click',()=>{custom.value='';discount.value='';row.querySelector(`[name="note_${product.id}"]`).value='';update();toast('Prezzo speciale rimosso dal modulo: premi Salva prezzi per confermare.');});
+  });
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    try{
+      if(pricingMigrationMissing) throw new Error('Esegui prima la migrazione prezzi personalizzati su Supabase.');
+      for(const product of products){
+        const sel=normalizedPriceSelection(standardUnitPrice(customer,product),form[`custom_${product.id}`].value,form[`discount_${product.id}`].value);
+        await saveCustomerPrice(customer.id,product.id,sel,form[`note_${product.id}`].value.trim());
+      }
+      if(HAS_SUPABASE) await loadData();
+      closeModal(); toast('Prezzo cliente aggiornato. Vale dai prossimi ordini.'); render();
+    }catch(err){ toast(friendlyError(err)); }
+  };
 }
 function viewProducts(){
-  return `<div class="notice">Prezzi fissati: aziende <strong>3,00 € + IVA</strong>, minimo 50 basi e consegna; privati <strong>3,50 €</strong>, ritiro.</div>
+  return `<div class="notice">Listino standard: aziende <strong>3,00 € + IVA</strong>, minimo 50 basi e consegna; privati <strong>3,50 €</strong>, ritiro. In Approvazioni o Clienti puoi impostare un prezzo/sconto diverso per il singolo cliente.</div>
   <section class="section"><div class="section-head"><h2>Prodotti</h2>${isAdmin()?'<button class="primary" onclick="productForm()">+ Prodotto</button>':''}</div>
   ${table(['Prodotto','Formato','Peso','Aziende','Privati','IVA','Shelf life','Azioni'],state.products.map(p=>`<tr><td><strong>${esc(p.name)}</strong><br><span class="muted">${esc(p.sku||'')}</span></td><td>${esc(p.format||'—')}</td><td>${esc(p.weight_g||'—')} g</td><td>${euro(p.price_business)} + IVA</td><td>${euro(p.price_private)}</td><td>${esc(p.vat_rate)}%</td><td>${esc(p.shelf_life_days)} giorni</td><td>${isAdmin()?`<button class="small" onclick="productForm('${p.id}')">Modifica</button>`:''}</td></tr>`))}</section>`;
 }
@@ -531,17 +714,18 @@ function viewOrders(){
   return `<div class="section-head"><h2>Ordini</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select></div>${ordersTable(sorted)}`;
 }
 function viewNewOrder(){
-  const customer=isAdmin()?null:myCustomer();
+  const customer=isAdmin()?state.customers.find(c=>c.active!==false)||null:myCustomer();
   const type=customer?.type||'azienda';
-  const product=state.products.find(p=>p.active!==false);
+  const product=mainProduct();
+  const initialPrice=effectivePrice(customer,product);
   return `<section class="order-layout">
   <aside class="order-showcase"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><span class="eyebrow">Base pizza precotta · Ø 30 cm</span><h2>Pronta da condire, fatta ad Alghero.</h2><p>Apri la busta, aggiungi sugo e mozzarella, un filo d’olio sul cornicione e inforna a 220–250°C per 4–8 minuti.</p>
-  <div class="showcase-price"><strong>${type==='azienda'?'3,00 € + IVA':'3,50 €'}</strong><span>${type==='azienda'?'a base · minimo 50 · consegna':'a base · ritiro'}</span></div>
+  <div class="showcase-price"><strong id="showcasePrice">${euro(initialPrice.unit)}${type==='azienda'?' + IVA':''}</strong><span id="showcasePriceNote">${initialPrice.hasCustom?'il tuo prezzo personalizzato · ':''}${type==='azienda'?'a base · minimo 50 · consegna':'a base · ritiro'}</span></div>
   <ol class="mini-steps"><li><span>1</span>Scegli quantità e data</li><li><span>2</span>Confermiamo l’ordine</li><li><span>3</span>${type==='azienda'?'Consegniamo in azienda':'Ritiri le tue basi'}</li></ol></aside>
-  <div class="card order-form-card"><span class="eyebrow">${isAdmin()?'Ordine manuale':type==='azienda'?'Ordine azienda':'Ordine privato'}</span><h3>Nuovo ordine</h3><p class="muted">${type==='azienda'?'Azienda: 3,00 € + IVA, minimo 50 basi, consegna.':'Privato: 3,50 € a base, ritiro.'}</p>
+  <div class="card order-form-card"><span class="eyebrow">${isAdmin()?'Ordine manuale':type==='azienda'?'Ordine azienda':'Ordine privato'}</span><h3>Nuovo ordine</h3><p class="muted" id="orderPriceSummary">${esc(priceSummary(customer,product))}${type==='azienda'?' · minimo 50 basi, consegna.':' · ritiro.'}</p>
   <form id="orderForm" class="form-grid">
-    ${isAdmin()?`<label>Cliente<select name="customer_id" required>${state.customers.map(c=>`<option value="${c.id}">${esc(c.name)} (${esc(c.type)})</option>`).join('')}</select></label>`:''}
-    <label class="full">Prodotto<select name="product_id" required>${state.products.filter(p=>p.active!==false).map(p=>`<option value="${p.id}">${esc(p.name)} ${esc(p.format||'')}</option>`).join('')}</select></label>
+    ${isAdmin()?`<label>Cliente<select name="customer_id" required>${state.customers.map(c=>`<option value="${c.id}" ${customer?.id===c.id?'selected':''}>${esc(c.name)} (${esc(c.type)}) · ${euro(effectivePrice(c,product).unit)}${c.type==='azienda'?' + IVA':''}</option>`).join('')}</select></label>`:''}
+    <label class="full">Prodotto<select name="product_id" required>${state.products.filter(p=>p.active!==false).map(p=>`<option value="${p.id}" ${product?.id===p.id?'selected':''}>${esc(p.name)} ${esc(p.format||'')}</option>`).join('')}</select></label>
     <label>Quantità basi<span class="qty-stepper"><button type="button" aria-label="Diminuisci quantità" onclick="adjustQty(-${type==='azienda'?10:1})">−</button><input name="quantity" type="number" inputmode="numeric" step="1" min="${type==='azienda'?50:1}" value="${type==='azienda'?50:2}" required><button type="button" aria-label="Aumenta quantità" onclick="adjustQty(${type==='azienda'?10:1})">+</button></span><small>${type==='azienda'?'Ordine minimo 50 basi':'Consigliate almeno 2 basi'}</small></label>
     <label>Data richiesta<input name="requested_date" type="date" min="${todayISO()}" value="${todayISO()}" required></label>
     <label>Fascia oraria<input name="time_slot" placeholder="es. 10:00–12:00"></label>
@@ -557,9 +741,14 @@ function bindNewOrder(){
     const product=state.products.find(p=>p.id===form.product_id.value);
     const qty=Number(form.quantity.value||0);
     if(!customer||!product) return;
-    const unit=customer.type==='azienda'?Number(product.price_business):Number(product.price_private);
+    const price=effectivePrice(customer,product); const unit=price.unit;
     const total=customer.type==='azienda'?qty*unit*(1+Number(product.vat_rate||0)/100):qty*unit;
     $('#orderTotal').textContent=`${euro(total)}${customer.type==='azienda'?' IVA inclusa':''}`;
+    const summary=$('#orderPriceSummary'); if(summary) summary.textContent=priceSummary(customer,product)+(customer.type==='azienda'?' · minimo 50 basi, consegna.':' · ritiro.');
+    const showcase=$('#showcasePrice'); if(showcase) showcase.textContent=euro(unit)+(customer.type==='azienda'?' + IVA':'');
+    const showcaseNote=$('#showcasePriceNote'); if(showcaseNote) showcaseNote.textContent=(price.hasCustom?'prezzo personalizzato · ':'')+(customer.type==='azienda'?'a base · minimo 50 · consegna':'a base · ritiro');
+    const minQty=customer.type==='azienda'?50:1; form.quantity.min=minQty; if(Number(form.quantity.value)<minQty) form.quantity.value=minQty;
+    if(!isAdmin()) form.fulfillment.value=customer.type==='azienda'?'consegna':'ritiro';
   };
   form.oninput=update; update();
   form.onsubmit=async e=>{
@@ -571,10 +760,12 @@ function bindNewOrder(){
       if(!customer||!product) throw new Error('Cliente o prodotto mancante.');
       if(!Number.isInteger(qty)||qty<1) throw new Error('Inserisci una quantità intera valida.'); if(customer.type==='azienda'&&qty<50) throw new Error('Ordine minimo aziende: 50 basi.'); if(form.requested_date.value<todayISO()) throw new Error('La data richiesta non può essere passata.'); if(customer.type==='azienda'&&!(customer.delivery_address||customer.address||form.notes.value.trim())) throw new Error('Inserisci indirizzo di consegna nelle note o nella scheda cliente.'); const submitBtn=form.querySelector('button.primary'); submitBtn.disabled=true; submitBtn.textContent='Invio in corso…';
       const fulfillment=customer.type==='privato'&&!isAdmin()?'ritiro':form.fulfillment.value;
-      const unit=customer.type==='azienda'?Number(product.price_business):Number(product.price_private);
-      const subtotal=qty*unit, vat=customer.type==='azienda'?subtotal*Number(product.vat_rate||0)/100:0;
+      const price=effectivePrice(customer,product); const unit=price.unit;
+      const subtotal=roundMoney(qty*unit), vat=customer.type==='azienda'?roundMoney(subtotal*Number(product.vat_rate||0)/100):0;
       const order=await dbInsert('orders',{customer_id:customer.id,status:'nuovo',fulfillment,requested_date:form.requested_date.value,time_slot:form.time_slot.value,address:customer.delivery_address||customer.address||'',notes:form.notes.value,subtotal,vat_total:vat,total:subtotal+vat,created_by:profile.id});
-      await dbInsert('order_items',{order_id:order.id,product_id:product.id,product_name:product.name,quantity:qty,unit_price:unit,vat_rate:product.vat_rate});
+      const itemRow={order_id:order.id,product_id:product.id,product_name:product.name,quantity:qty,unit_price:unit,vat_rate:customer.type==='azienda'?product.vat_rate:0,list_unit_price:price.list,discount_percent_snapshot:price.hasCustom?price.discountPercent:null,custom_price_applied:price.hasCustom,price_note_snapshot:price.note||null};
+      try{ await dbInsert('order_items',itemRow); }
+      catch(itemError){ if(!/list_unit_price|discount_percent_snapshot|custom_price_applied|price_note_snapshot|column/i.test(itemError.message||'')) throw itemError; const {list_unit_price,discount_percent_snapshot,custom_price_applied,price_note_snapshot,...basicItem}=itemRow; await dbInsert('order_items',basicItem); }
       if(isAdmin()||!HAS_SUPABASE) await dbInsert('deliveries',{order_id:order.id,customer_id:customer.id,scheduled_date:form.requested_date.value,time_slot:form.time_slot.value,address:customer.delivery_address||customer.address||form.notes.value||'',status:'da_preparare'});
       if(!isAdmin()) await dbInsert('notifications',{recipient_role:'admin',recipient_customer_id:customer.id,title:'Nuovo ordine',body:`${customer.name}: ${qty} basi`,link_section:'orders'});
       toast('Ordine inviato.'); section='orders'; render();
@@ -585,7 +776,7 @@ function orderDetails(id){
   const o=state.orders.find(x=>x.id===id); if(!o) return;
   const items=state.order_items.filter(i=>i.order_id===id);
   openModal('Dettaglio ordine',`<p><strong>${esc(customerName(o.customer_id))}</strong> · ${statusPill(o.status)}</p>
-  ${table(['Prodotto','Quantità','Prezzo','Totale'],items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`))}
+  ${table(['Prodotto','Quantità','Prezzo','Totale'],items.map(i=>`<tr><td>${esc(i.product_name)}${i.custom_price_applied?`<br><span class="muted">Prezzo personalizzato${i.discount_percent_snapshot?' · sconto '+String(i.discount_percent_snapshot).replace('.',',')+'%':''}${i.list_unit_price?' · listino '+euro(i.list_unit_price):''}</span>`:''}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`))}
   <p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <strong>Totale ${euro(o.total)}</strong></p>
   <p class="muted">Lotti assegnati: ${esc(state.lot_allocations.filter(a=>a.order_id===id).map(a=>allocationLotCode(a)).join(', ')||'da assegnare')}</p>`);
 }
@@ -1225,7 +1416,7 @@ function viewBackup(){
   return `<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
   <div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
-  <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity è visibile solo ai clienti privati e solo per i propri punti. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
+  <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity è visibile solo ai clienti privati e solo per i propri punti; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
 }
 function exportBackup(){ download('backup-gestionale-menja-i-mut.json',JSON.stringify({exported_at:new Date().toISOString(),state},null,2)); }
 async function importBackup(e){
@@ -1701,7 +1892,7 @@ function printDocument(title,body){
   w.document.close();
 }
 function printOrder(id){ const o=state.orders.find(x=>x.id===id); if(!o)return; const items=state.order_items.filter(i=>i.order_id===id); const lots=state.lot_allocations.filter(a=>a.order_id===id).map(a=>allocationLotCode(a)).join(', ');
- printDocument('Conferma ordine',`<h2>Conferma ordine</h2><p><strong>Cliente:</strong> ${esc(customerName(o.customer_id))}<br><strong>Data richiesta:</strong> ${fmtDate(o.requested_date)} ${esc(o.time_slot||'')}<br><strong>Modalità:</strong> ${esc(o.fulfillment)}<br><strong>Stato:</strong> ${esc(o.status)}<br><strong>Lotti:</strong> ${esc(lots||'da assegnare')}</p><table><tr><th>Prodotto</th><th>Quantità</th><th>Prezzo</th><th>Totale</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`).join('')}</table><p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <span class="big">Totale ${euro(o.total)}</span></p><p>${esc(o.notes||'')}</p>`); }
+ printDocument('Conferma ordine',`<h2>Conferma ordine</h2><p><strong>Cliente:</strong> ${esc(customerName(o.customer_id))}<br><strong>Data richiesta:</strong> ${fmtDate(o.requested_date)} ${esc(o.time_slot||'')}<br><strong>Modalità:</strong> ${esc(o.fulfillment)}<br><strong>Stato:</strong> ${esc(o.status)}<br><strong>Lotti:</strong> ${esc(lots||'da assegnare')}</p><table><tr><th>Prodotto</th><th>Quantità</th><th>Prezzo</th><th>Totale</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}${i.custom_price_applied?`<br><span class="muted">Prezzo personalizzato${i.discount_percent_snapshot?' · sconto '+String(i.discount_percent_snapshot).replace('.',',')+'%':''}${i.list_unit_price?' · listino '+euro(i.list_unit_price):''}${i.price_note_snapshot?' · '+esc(i.price_note_snapshot):''}</span>`:''}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`).join('')}</table><p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <span class="big">Totale ${euro(o.total)}</span></p><p>${esc(o.notes||'')}</p>`); }
 function printDelivery(id){ const d=state.deliveries.find(x=>x.id===id); if(!d)return; const o=state.orders.find(x=>x.id===d.order_id); const items=o?state.order_items.filter(i=>i.order_id===o.id):[]; const lots=o?state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', '):'';
  printDocument('DDT Menja i Mut',`<h2>Documento di trasporto</h2><p><strong>DDT:</strong> ${esc(d.ddt_number||'da numerare')}<br><strong>Data:</strong> ${fmtDate(d.scheduled_date)} ${esc(d.time_slot||'')}<br><strong>Destinatario:</strong> ${esc(customerName(d.customer_id))}<br><strong>Indirizzo:</strong> ${esc(d.address||'ritiro in sede')}<br><strong>Lotti:</strong> ${esc(lots||'—')}</p><table><tr><th>Prodotto</th><th>Quantità</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td></tr>`).join('')}</table><p>Firma mittente __________________ &nbsp;&nbsp; Firma destinatario __________________</p>`); }
 function printLotLabel(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const p=state.products.find(x=>x.id===l.product_id);
@@ -1712,19 +1903,22 @@ async function toggleHaccpClose(id){ const d=state.haccp_days.find(x=>x.id===id)
 function printHaccpDay(){ const day=state.haccp_days.find(d=>d.day===haccpDate); const checks=day?state.haccp_checks.filter(c=>c.day_id===day.id):[];
  printDocument('HACCP '+haccpDate,`<h2>Checklist HACCP ${fmtDate(haccpDate)}</h2><table><tr><th>Attrezzatura</th><th>Controllo</th><th>Esito</th><th>Valore</th><th>Note</th></tr>${checks.map(c=>{const i=state.haccp_items.find(x=>x.id===c.item_id);return `<tr><td>${esc(i?.equipment||'')}</td><td>${esc(i?.check_type||'')}</td><td>${c.done===true?'Fatto':c.done===false?'Non fatto':'—'}</td><td>${esc(c.value||'')}</td><td>${esc(c.notes||'')}</td></tr>`;}).join('')}</table>`); }
 function costMarginCards(orders,basesSold){
-  const product=state.products[0]||{}; const unitCost=Number(product.unit_cost||0)+Number(product.packaging_cost||0);
+  const product=mainProduct()||{}; const unitCost=Number(product.unit_cost||0)+Number(product.packaging_cost||0);
+  const orderIds=new Set(orders.map(o=>o.id));
+  const avgPriceForType=type=>{const rows=state.order_items.filter(i=>orderIds.has(i.order_id)&&state.customers.find(c=>c.id===state.orders.find(o=>o.id===i.order_id)?.customer_id)?.type===type);const qty=rows.reduce((a,i)=>a+Number(i.quantity||0),0);return qty?rows.reduce((a,i)=>a+Number(i.quantity||0)*Number(i.unit_price||0),0)/qty:standardUnitPrice(type,product);};
+  const avgBusiness=avgPriceForType('azienda'), avgPrivate=avgPriceForType('privato');
   const revenueNet=orders.reduce((a,o)=>a+Number(o.subtotal||o.total||0),0); const estCost=basesSold*unitCost; const margin=revenueNet-estCost;
   return `<section class="section"><div class="section-head"><h2>Costi e margini stimati</h2><button onclick="go('products')">Imposta costo base</button></div><div class="grid">
   ${clickableCard({icon:'products',title:'Costo per base',value:euro(unitCost),sub:'produzione + packaging, da scheda prodotto',action:"go('products')",label:'Apri scheda prodotto e costo base'})}
-  ${clickableCard({icon:'customers',title:'Margine aziende',value:euro(3-unitCost),sub:'su 3,00 € + IVA',action:"go('products')",label:'Apri prodotti e margine aziende'})}
-  ${clickableCard({icon:'fidelity',title:'Margine privati',value:euro(3.5-unitCost),sub:'su 3,50 €, prima di imposte/costi fissi',action:"go('products')",label:'Apri prodotti e margine privati'})}
+  ${clickableCard({icon:'customers',title:'Margine aziende',value:euro(avgBusiness-unitCost),sub:'prezzo medio reale '+euro(avgBusiness)+' + IVA (listino 3,00 €)',action:"go('products')",label:'Apri prodotti e margine aziende'})}
+  ${clickableCard({icon:'fidelity',title:'Margine privati',value:euro(avgPrivate-unitCost),sub:'prezzo medio reale '+euro(avgPrivate)+' (listino 3,50 €), prima di imposte/costi fissi',action:"go('products')",label:'Apri prodotti e margine privati'})}
   ${clickableCard({icon:'stats',title:'Margine ordini stimato',value:euro(margin),sub:'ricavi netti ordini − costo basi stimato',action:"go('invoices')",label:'Apri fatture e margine ordini'})}</div>
   ${unitCost?'' : '<div class="notice" style="margin-top:12px">Inserisci costo produzione e packaging nella scheda prodotto per margini reali.</div>'}</section>`;
 }
 function exportCsv(kind){
   let rows=[];
   if(kind==='ordini') rows=[['data','cliente','stato','modalita','totale'],...state.orders.map(o=>[o.requested_date||o.created_at,customerName(o.customer_id),o.status,o.fulfillment,o.total])];
-  if(kind==='clienti') rows=[['nome','tipo','telefono','email','indirizzo'],...state.customers.map(c=>[c.name,c.type,c.phone,c.email,c.delivery_address||c.address])];
+  if(kind==='clienti') rows=[['nome','tipo','telefono','email','indirizzo','prezzo_base','listino_base','sconto_percentuale','nota_prezzo'],...state.customers.map(c=>{const e=effectivePrice(c,mainProduct());return [c.name,c.type,c.phone,c.email,c.delivery_address||c.address,e.unit,e.list,e.hasCustom?e.discountPercent:'',e.note];})];
   if(kind==='lotti') rows=[['codice','prodotto','produzione','scadenza','disponibili','stato'],...state.lots.map(l=>[l.code,productName(l.product_id),l.production_date,l.expiry_date,l.quantity_available,l.status])];
   if(kind==='fidelity') rows=[['data','cliente_privato','movimento','punti','saldo','ordine','motivo','premio'],...fidelityTransactions().filter(t=>state.customers.find(c=>c.id===t.customer_id)?.type==='privato').map(t=>[t.created_at,customerName(t.customer_id),fidelityTypeLabel(t.type),t.points,t.balance_after,t.order_id||'',t.reason||'',t.reward_description||''])];
   download(kind+'-menja-i-mut.csv',rows.map(r=>r.map(csvCell).join(';')).join('\n'),'text/csv');

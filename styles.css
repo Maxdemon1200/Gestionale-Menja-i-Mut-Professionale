@@ -530,3 +530,10 @@ pre,code{max-width:100%;overflow-wrap:anywhere;white-space:pre-wrap}
   .bottom-nav .app-icon{--icon-size:37px}
   tbody td{grid-template-columns:minmax(0,1fr);gap:3px}
 }
+
+/* Prezzi personalizzati cliente */
+.approval-list{display:grid;gap:14px}.approval-form{border:1px solid rgba(232,200,119,.22);background:linear-gradient(145deg,rgba(255,255,255,.045),rgba(255,255,255,.015));border-radius:20px;padding:16px;box-shadow:0 14px 34px rgba(0,0,0,.22)}
+.approval-person{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:14px}.approval-person div{display:grid;gap:3px;min-width:0}.approval-person strong{font-size:1.08rem}.approval-person span{color:var(--muted2);overflow-wrap:anywhere}
+.approval-price-grid{margin-bottom:10px}.price-preview{border:1px solid rgba(134,239,172,.28);background:rgba(21,128,61,.13);color:#dcfce7;border-radius:14px;padding:11px 13px;line-height:1.45}.price-preview strong{color:#fff;font-size:1.05rem}.approval-help{font-size:.88rem;margin:9px 0 13px}
+.customer-price-list{display:grid;gap:14px}.customer-price-row{border:1px solid rgba(232,200,119,.22);border-radius:18px;padding:14px;margin:0;min-width:0}.customer-price-row legend{padding:0 7px;font-weight:800;color:var(--gold3)}.customer-price-row .price-preview{margin:10px 0}.customer-price-row .danger{margin-top:2px}
+@media(max-width:640px){.approval-form{padding:14px;border-radius:18px}.approval-person{display:grid}.approval-form .row{display:grid;grid-template-columns:minmax(0,1fr)}.approval-form .row button{width:100%;min-height:50px}.customer-price-row{padding:12px}}

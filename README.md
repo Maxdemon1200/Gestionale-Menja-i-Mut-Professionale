@@ -391,3 +391,24 @@ Prezzi, logo originale, funzioni e RLS restano invariati.
 ## App telefono fissa
 
 Su smartphone l’interfaccia è contenuta nella larghezza dello schermo e consente solo lo scorrimento verticale: shell, header, card, griglie, tabelle-card, moduli/bottom sheet, chat, menu laterale e bottom navigation non possono allargare la pagina. Testi lunghi, immagini e logo si adattano, le safe-area vengono rispettate e non sono previste liste a scorrimento orizzontale.
+
+## Prezzi e sconti personalizzati per cliente
+
+L’amministratore può applicare a un singolo cliente un prezzo diverso dal listino standard (aziende **3,00 € + IVA**, privati **3,50 €**), già in fase di **Approvazioni** e in qualsiasi momento successivo da **Clienti → Prezzo / sconto**.
+
+- In approvazione si scelgono prodotto, prezzo finale personalizzato oppure sconto percentuale, con nota facoltativa e anteprima immediata rispetto al listino. Compilando prezzo o sconto, l’altro valore viene calcolato automaticamente; lasciando entrambi vuoti si approva al listino standard.
+- Il prezzo speciale è salvato per coppia **cliente + prodotto** in `customer_product_prices`: non cambia il listino degli altri clienti.
+- Da **Clienti** il prezzo/sconto può essere modificato o rimosso in ogni momento; la modifica vale dai prossimi ordini e **non cambia retroattivamente** ordini, totali o documenti già creati.
+- Area cliente, nuovo ordine, ordine manuale admin, totali, IVA aziende, conferma ordine stampabile, statistiche e margini usano il prezzo effettivo del cliente. Il cliente vede chiaramente “il tuo prezzo personalizzato”, sconto e listino di confronto.
+- Sicurezza: RLS consente al cliente solo la lettura del proprio prezzo; inserimento, modifica ed eliminazione sono solo admin. Il trigger database `validate_order_item_price` ignora/sostituisce il prezzo inviato dal browser e impone prezzo personalizzato o listino standard; sulla riga ordine conserva snapshot di listino, sconto, flag prezzo personalizzato e nota.
+
+### Migrazione prezzi personalizzati da eseguire su Supabase già attivo
+
+Esegui **una volta** in **Supabase → SQL Editor** tutto il file:
+
+```text
+supabase/migrations/20261227_prezzi_personalizzati_clienti.sql
+```
+
+È idempotente, non cancella dati e non modifica ordini esistenti. Crea tabella/policy prezzi cliente, snapshot sulle righe ordine, trigger di imposizione prezzo e RPC atomica `approve_profile_with_price`. Prima della migrazione l’app mostra i campi e avvisa che il salvataggio del prezzo speciale richiede la migrazione; il listino standard resta invariato.
+
