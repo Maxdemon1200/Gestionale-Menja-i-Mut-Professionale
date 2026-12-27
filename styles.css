@@ -552,3 +552,51 @@ button:disabled{cursor:wait;opacity:.62}
 
 .chat-mobile-picker{display:none}
 @media(max-width:860px){.chat-mobile-picker{display:block;flex:1;margin-left:12px}.chat-mobile-picker select{padding:9px 10px;border-radius:10px}}
+
+/* ===== Card telefono: parole intere, valori su una riga =====
+   Icona sopra il testo: la colonna utile non viene più stretta da icona+freccia. */
+@media(max-width:860px){
+  .grid,.customer-app .grid,.quick-actions{gap:10px}
+  .kpi-grid{align-items:stretch}
+  .kpi-grid>.clickable-card{height:100%}
+  .clickable-card{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:9px;min-height:150px;padding:14px}
+  .clickable-card .app-icon{--icon-size:38px}
+  .clickable-card-body{width:100%;max-width:100%;padding-right:0;gap:2px}
+  .clickable-card-title{font-size:clamp(.86rem,3.9vw,1rem);line-height:1.18;overflow-wrap:normal;word-break:normal;hyphens:none}
+  .clickable-card .kpi{font-size:clamp(1.18rem,5.7vw,1.58rem);line-height:1.12;letter-spacing:-.03em;white-space:nowrap;overflow-wrap:normal;word-break:normal}
+  .clickable-card-sub{font-size:clamp(.76rem,3.4vw,.86rem);line-height:1.3;overflow-wrap:normal;word-break:normal;hyphens:none}
+  .clickable-card .card-chevron{top:12px;right:12px;transform:none;font-size:1.55rem}
+  .clickable-card:hover .card-chevron{transform:translateX(2px)}
+  .grid .card h3,.info-card strong,.order-card h3{overflow-wrap:normal;word-break:normal;hyphens:none}
+  .grid .card .kpi{font-size:clamp(1.18rem,5.7vw,1.58rem);white-space:nowrap}
+  .quick-actions button{min-height:114px;gap:9px;padding:14px;align-items:flex-start}
+  .quick-actions .app-icon{--icon-size:44px}
+  .quick-actions button>span{width:100%;min-width:0}
+  .quick-actions strong{display:block;font-size:clamp(.9rem,4vw,1rem);line-height:1.18;overflow-wrap:normal;word-break:normal}
+  .quick-actions small{display:block;margin-top:2px;font-size:clamp(.74rem,3.3vw,.84rem);line-height:1.28;overflow-wrap:normal;word-break:normal}
+  .section-head{gap:10px}
+  .section-head h2{font-size:clamp(1.28rem,6vw,1.5rem);line-height:1.12;overflow-wrap:normal;word-break:normal}
+  .section-head button{flex:0 0 auto;white-space:nowrap}
+  .topbar h1{font-size:clamp(1.65rem,7.4vw,2.15rem);overflow-wrap:normal;word-break:normal}
+  .admin-mobile-hero h2,.hero-copy h2{font-size:clamp(1.7rem,7.6vw,2.1rem);overflow-wrap:normal;word-break:normal}
+  .app-brand strong{font-size:clamp(.9rem,4.2vw,1.02rem)}
+  .bottom-nav button{font-size:clamp(.64rem,3vw,.72rem)}
+  .bottom-nav button>span:last-child{white-space:nowrap;overflow-wrap:normal;word-break:normal}
+  .more-item{overflow-wrap:normal;word-break:normal}
+  .more-item>span:last-child{max-width:100%;line-height:1.15;overflow-wrap:normal;word-break:normal}
+  .alert-row-body strong,.alert-row-body small{overflow-wrap:normal;word-break:normal}
+  .alert-row-value{font-size:clamp(1rem,4.8vw,1.2rem)}
+  .info-card{gap:11px;padding:15px}
+  .info-icon .app-icon{--icon-size:44px}
+  .fidelity-strip,.points-ring{min-width:0;max-width:100%}
+}
+@media(max-width:430px){
+  .clickable-card{min-height:144px;padding:13px}
+  .clickable-card .app-icon{--icon-size:36px}
+  .quick-actions button{min-height:108px;padding:13px}
+  .quick-actions .app-icon{--icon-size:42px}
+}
+@media(max-width:340px){
+  .clickable-card{min-height:132px}
+  .clickable-card .kpi,.grid .card .kpi{font-size:1.45rem}
+}

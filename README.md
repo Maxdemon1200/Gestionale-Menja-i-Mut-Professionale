@@ -467,7 +467,9 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261227-push1`.
+Versione frontend/cache: `20261227-cardtesto1`.
+
+Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
 File da pubblicare su GitHub Pages: `index.html`, `app.js`, `config.js`, `sw.js`, `README.md`, `.gitignore`, `supabase/schema.sql`, `supabase/config.toml`, `supabase/functions/send-push/index.ts`, `supabase/migrations/20261227_web_push.sql`.
 
