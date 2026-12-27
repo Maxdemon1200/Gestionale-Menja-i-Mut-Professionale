@@ -20,7 +20,7 @@ Obiettivo di sicurezza: **l’amministratore vede tutto; ogni cliente approvato 
   - privati: **3,50 €**, ritiro.
 - Ordini con righe, totali, IVA, stati e scelta manuale dei lotti.
 - Produzione con **lotto generato automaticamente** da trigger SQL.
-- Ingredienti e lotti fornitore, consumi in produzione e scarico giacenze.
+- Ingredienti e lotti fornitore modificabili/eliminabili in sicurezza dall’admin, flusso unico “Ingrediente arrivato” per nuovo/esistente + lotto, consumi in produzione, rettifiche motivate e scarico giacenze.
 - Magazzino basi/ingredienti, movimenti e soglie.
 - Consegne/ritiri e DDT base.
 - Fatture e pagamenti base con residuo.
@@ -47,7 +47,8 @@ gestionale-menja-i-mut-web/
     ├── schema.sql
     └── migrations/
         ├── 20261227_professional_upgrade.sql
-        └── 20261227_fidelity_privati.sql
+        ├── 20261227_fidelity_privati.sql
+        └── 20261227_ingredienti_modificabili.sql
 ```
 
 ## Modalità demo locale
@@ -272,3 +273,25 @@ supabase/migrations/20261227_fidelity_privati.sql
 È idempotente e non cancella dati. Crea `fidelity_settings`, `fidelity_accounts`, `fidelity_transactions`, `fidelity_point_lots`, RLS privata/admin, trigger di accredito al ritiro e funzioni atomiche per rettifiche, riscatto e scadenza.
 
 Prima della migrazione il frontend mostra comunque l’area Fidelity ai privati e la gestione all’admin, con avviso di attivazione e regole predefinite; salvataggi e movimenti reali restano bloccati finché la migrazione non viene eseguita. In demo locale sono disponibili **Demo azienda** e **Demo privato** per verificare che solo il privato veda la Fidelity.
+
+
+## Ingredienti e lotti fornitore modificabili
+
+In **Ingredienti** l’admin trova:
+
+- **+ Ingrediente arrivato**: modulo unico per inserire un nuovo ingrediente insieme al suo lotto fornitore, oppure selezionare un ingrediente esistente e aggiungere il nuovo lotto arrivato (codice, quantità, data carico, scadenza, costo e note).
+- **Modifica / Elimina** su ogni ingrediente: nome, fornitore, unità, soglia, costo e note.
+- **Dettaglio lotti fornitore** con **Modifica / Elimina** su ogni lotto: ingrediente, codice, quantità caricata/disponibile, data carico, scadenza, costo e note.
+- Giacenze aggiornate automaticamente; ogni rettifica di quantità richiede un motivo e genera un movimento di magazzino.
+- Se ingrediente o lotto sono già stati usati in produzione, l’eliminazione è bloccata per proteggere la tracciabilità. Restano consentite correzioni anagrafiche e rettifica motivata della giacenza; non si possono cambiare unità dell’ingrediente né ingrediente del lotto già usato.
+- Ingredienti, lotti, consumi e movimenti sono leggibili/scrivibili solo dall’admin tramite RLS; i clienti non li vedono.
+
+### Migrazione ingredienti da eseguire su Supabase già attivo
+
+Esegui **una volta** in **Supabase → SQL Editor** tutto il file:
+
+```text
+supabase/migrations/20261227_ingredienti_modificabili.sql
+```
+
+È idempotente e non cancella dati. Aggiunge note ingrediente, costo lotto, trigger di protezione tracciabilità e funzioni atomiche admin per arrivo ingrediente+lotto, modifica, rettifica ed eliminazione sicura. Prima della migrazione il frontend usa fallback compatibili, ma note/costo lotto e protezioni server complete diventano attivi dopo l’esecuzione.
