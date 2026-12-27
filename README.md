@@ -323,3 +323,10 @@ L’area cliente è stata ridisegnata in stile premium nero/oro Menja i Mut, usa
 - admin mantenuto funzionale con ritocchi coerenti di card e tipografia.
 
 Prezzi invariati: aziende **3,00 € + IVA**, minimo 50 e consegna; privati **3,50 €** e ritiro. Nessuna modifica a RLS o schema database per questo restyling.
+
+
+## Movimenti magazzino protetti
+
+In **Magazzino** le giacenze restano visibili all’amministratore, mentre l’elenco **Movimenti** è protetto da una password aggiuntiva di interfaccia. Prima dello sblocco i movimenti non vengono mostrati e, con Supabase attivo, non vengono caricati dal database; dopo l’inserimento corretto restano sbloccati solo per la sessione corrente del browser. Il pulsante **Blocca movimenti** li nasconde di nuovo immediatamente e l’uscita dall’account ripristina il blocco.
+
+La password non è salvata in chiaro nel codice: il frontend confronta un hash SHA-256 con salt applicativo tramite WebCrypto. Questa è una protezione aggiuntiva dell’interfaccia e non sostituisce login amministratore e policy RLS di Supabase.

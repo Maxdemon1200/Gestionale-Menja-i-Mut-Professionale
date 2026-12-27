@@ -5,6 +5,10 @@ const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUP
 const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots'];
 const OPTIONAL_TABLES = new Set(['fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots']);
 let fidelityMigrationMissing = false;
+const WAREHOUSE_MOVEMENTS_SALT = 'menja-i-mut-magazzino-v1';
+const WAREHOUSE_MOVEMENTS_HASH = 'c18bc338f9f5f90e6311172d51515b7195767d1330bc1146b092e708a80c96ab';
+let warehouseMovementsUnlocked = sessionStorage.getItem('menja-warehouse-movements-unlocked') === '1';
+let warehouseMovementsError = '';
 let state = Object.fromEntries(TABLES.map(t => [t, []]));
 let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:''};
 const app = document.getElementById('app');
@@ -72,6 +76,7 @@ async function loadData(){
   if(!HAS_SUPABASE){ saveDemo(); return; }
   fidelityMigrationMissing = false;
   const results = await Promise.all(TABLES.map(async t=>{
+    if(t==='stock_movements' && !warehouseMovementsUnlocked) return [t,[]];
     const {data,error} = await sb.from(t).select('*').limit(2000);
     if(error){
       console.warn(t,error.message);
@@ -175,6 +180,7 @@ function renderAuth(mode='login',error=''){
   };
 }
 async function logout(){
+  lockWarehouseMovements(false);
   if(HAS_SUPABASE) await sb.auth.signOut();
   localStorage.removeItem('menja-demo-profile'); user=null; profile=null; renderAuth();
 }
@@ -524,12 +530,55 @@ function viewIngredients(){
   <section class="section"><div class="section-head"><h2>Dettaglio lotti fornitore</h2><span class="muted">Correggi quantità, scadenza o codice senza perdere la tracciabilità</span></div>
   ${table(['Ingrediente','Codice lotto','Caricata','Usata','Disponibile','Data carico','Scadenza','Costo','Note','Azioni'],lotRows)}</section>`;
 }
+
+async function sha256Hex(text){
+  const bytes=new TextEncoder().encode(text);
+  const digest=await crypto.subtle.digest('SHA-256',bytes);
+  return [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function unlockWarehouseMovements(event){
+  event.preventDefault();
+  if(!isAdmin()) return;
+  const input=event.target.querySelector('[name=warehouse_password]');
+  const password=input?.value||'';
+  try{
+    const hash=await sha256Hex(`${WAREHOUSE_MOVEMENTS_SALT}:${password}`);
+    if(hash!==WAREHOUSE_MOVEMENTS_HASH){
+      warehouseMovementsError='Password errata. Riprova.';
+      render();
+      setTimeout(()=>document.querySelector('[name=warehouse_password]')?.focus(),0);
+      return;
+    }
+    warehouseMovementsUnlocked=true;
+    warehouseMovementsError='';
+    sessionStorage.setItem('menja-warehouse-movements-unlocked','1');
+    if(HAS_SUPABASE) await loadData();
+    toast('Movimenti magazzino sbloccati per questa sessione.');
+    render();
+  }catch(e){
+    warehouseMovementsError='Impossibile verificare la password su questo browser.';
+    render();
+  }
+}
+function lockWarehouseMovements(rerender=true){
+  warehouseMovementsUnlocked=false;
+  warehouseMovementsError='';
+  sessionStorage.removeItem('menja-warehouse-movements-unlocked');
+  if(HAS_SUPABASE) state.stock_movements=[];
+  if(rerender) render();
+}
 function viewWarehouse(){
+  if(!isAdmin()) return '<div class="card">Sezione riservata all’amministratore.</div>';
   const bases=state.lots.reduce((a,l)=>a+Number(l.quantity_available||0),0);
+  const movements=warehouseMovementsUnlocked
+    ? `<section class="section"><div class="section-head"><h2>Movimenti</h2><button onclick="lockWarehouseMovements()">Blocca movimenti</button></div>${table(['Data','Tipo','Descrizione','Quantità','Note'],[...state.stock_movements].reverse().map(m=>`<tr><td>${fmtDate(m.movement_date||m.created_at)}</td><td>${esc(m.item_type)}</td><td>${esc(m.description)}</td><td>${m.quantity}</td><td>${esc(m.notes||'')}</td></tr>`))}</section>`
+    : `<section class="section"><div class="card warehouse-lock"><div class="warehouse-lock-icon" aria-hidden="true">🔒</div><div><h2>Movimenti protetti</h2><p class="muted">Inserisci la password amministratore per vedere i movimenti di magazzino. Lo sblocco resta attivo solo per questa sessione del browser.</p>
+      ${warehouseMovementsError?`<div class="notice error" role="alert">${esc(warehouseMovementsError)}</div>`:''}
+      <form class="warehouse-unlock-form" onsubmit="unlockWarehouseMovements(event)"><label>Password movimenti<input name="warehouse_password" type="password" inputmode="numeric" autocomplete="current-password" required autofocus></label><button class="primary" type="submit">Sblocca movimenti</button></form></div></div></section>`;
   return `<div class="grid"><div class="card"><h3>Basi disponibili</h3><div class="kpi">${bases}</div></div>
   <div class="card"><h3>Lotti in scadenza ≤7 giorni</h3><div class="kpi">${state.lots.filter(l=>new Date(l.expiry_date)-new Date(todayISO())<=7*864e5&&Number(l.quantity_available)>0).length}</div></div>
   <div class="card"><h3>Ingredienti sotto soglia</h3><div class="kpi">${state.ingredients.filter(i=>state.ingredient_lots.filter(l=>l.ingredient_id===i.id).reduce((a,l)=>a+Number(l.quantity_available||0),0)<=Number(i.min_stock||0)).length}</div></div></div>
-  <section class="section"><h2>Movimenti</h2>${table(['Data','Tipo','Descrizione','Quantità','Note'],[...state.stock_movements].reverse().map(m=>`<tr><td>${fmtDate(m.movement_date||m.created_at)}</td><td>${esc(m.item_type)}</td><td>${esc(m.description)}</td><td>${m.quantity}</td><td>${esc(m.notes||'')}</td></tr>`))}</section>`;
+  ${movements}`;
 }
 function viewDeliveries(){
   const rows=isAdmin()?state.deliveries:state.deliveries.filter(d=>d.customer_id===profile.customer_id);

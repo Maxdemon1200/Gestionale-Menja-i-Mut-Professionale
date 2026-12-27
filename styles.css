@@ -143,3 +143,11 @@ input,select,textarea{min-height:50px;border-radius:15px;background:rgba(8,8,7,.
   .auth-wrap{padding:14px}.auth-card{padding:16px;border-radius:26px}.auth-hero .logo{max-height:190px}
 }
 @media(max-width:430px){.quick-actions{grid-template-columns:1fr}.quick-actions button{min-height:76px;flex-direction:row;align-items:center}.hero-facts{display:grid}.customer-app .topbar{padding:13px}}
+
+/* Movimenti magazzino protetti da password admin */
+.warehouse-lock{display:flex;gap:18px;align-items:flex-start;max-width:760px}
+.warehouse-lock-icon{flex:0 0 auto;width:58px;height:58px;display:grid;place-items:center;border:1px solid rgba(232,200,119,.35);border-radius:18px;background:linear-gradient(150deg,rgba(232,200,119,.18),rgba(20,19,16,.9));font-size:1.65rem}
+.warehouse-lock h2{margin:0 0 6px}.warehouse-lock .notice{margin:12px 0}
+.warehouse-unlock-form{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-top:14px}
+.warehouse-unlock-form label{flex:1 1 240px}.warehouse-unlock-form button{min-height:50px}
+@media(max-width:560px){.warehouse-lock{flex-direction:column}.warehouse-unlock-form button{width:100%}}
