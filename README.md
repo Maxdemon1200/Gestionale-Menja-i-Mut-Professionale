@@ -585,3 +585,8 @@ Il nuovo ordine mostra sempre una simulazione aggiornata in tempo reale con clie
 ### Prezzo standard Classica garantito (versione 20261227-prezzo-classica1)
 
 La Classica senza prezzo personalizzato costa sempre **3,50 € ai privati** e **3,00 € + IVA alle aziende**, anche se i campi prezzo del record prodotto fossero stati alterati: il frontend impone il listino standard per la Classica e la simulazione indica esplicitamente “listino standard” oppure “prezzo personalizzato (listino …)”. Un prezzo diverso per un privato può quindi derivare solo da un prezzo personalizzato salvato per quel cliente/prodotto. Migrazione `supabase/migrations/20261227_prezzo_classica_standard.sql`: riallinea il prodotto Classica nel database e aggiunge un trigger che mantiene 3,00/3,50 a ogni inserimento/modifica prodotto; i prezzi personalizzati cliente restano validi.
+
+
+### Calendario per la data ordine (versione 20261227-calendario-ordini1)
+
+Nel nuovo ordine cliente (privato e azienda) e nell'ordine manuale amministratore la data di consegna/ritiro si sceglie dal **calendario nativo** del telefono o del PC: basta toccare il campo data oppure il pulsante **Calendario**, senza doverla scrivere manualmente. Sotto il campo l'app mostra sempre la data scelta in italiano per esteso (es. “domenica 27 dicembre 2026”). La data iniziale è oggi, le date passate sono bloccate (`min` = oggi) e l'invio senza data o con data passata viene rifiutato con messaggio chiaro. Lo stesso calendario è usato nella gestione admin dell'ordine e della consegna/ritiro e, in generale, nei campi data dei form (fatture, pagamenti, data di nascita, ecc.). Nessuna migrazione Supabase necessaria.

@@ -31,6 +31,64 @@ const fmtDate = v => v ? new Intl.DateTimeFormat('it-IT').format(new Date(v.leng
 const fmtTime = v => v ? new Intl.DateTimeFormat('it-IT',{hour:'2-digit',minute:'2-digit'}).format(new Date(v)) : '';
 function todayISO(){ const d=new Date(); return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10); }
 function addDaysISO(iso,days){ const d=new Date(iso+'T12:00:00'); d.setDate(d.getDate()+days); return d.toISOString().slice(0,10); }
+const fmtDateLong = v => v ? new Intl.DateTimeFormat('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date(v.length===10 ? v+'T12:00:00' : v)) : 'Nessuna data scelta';
+function calendarIcon(){ return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/><circle cx="8.2" cy="13.2" r="1.15"/><circle cx="12" cy="13.2" r="1.15"/><circle cx="15.8" cy="13.2" r="1.15"/><circle cx="8.2" cy="16.8" r="1.15"/><circle cx="12" cy="16.8" r="1.15"/></svg>'; }
+function datePickerField({name,label,value='',min='',max='',required=false,full=false,hint='Tocca il campo o il pulsante Calendario'}={}){
+  return `<label class="date-field ${full?'full':''}"><span>${esc(label)}</span><span class="date-picker" data-date-picker><input name="${esc(name)}" type="date" lang="it-IT" value="${esc(value||'')}" ${min?`min="${esc(min)}"`:''} ${max?`max="${esc(max)}"`:''} ${required?'required':''} aria-label="${esc(label)}: apri il calendario per scegliere la data"><button type="button" class="date-picker-btn" data-open-date-picker aria-label="Apri calendario per ${esc(label)}">${calendarIcon()}<span>Calendario</span></button></span><small class="date-picker-value" data-date-picker-value>${value?'Data scelta: '+esc(fmtDateLong(value)):'Nessuna data scelta'} · ${esc(hint)}</small></label>`;
+}
+function bindDatePickers(root=document){
+  const enhance=(wrap,input)=>{
+    if(!wrap||!input||wrap.dataset.datePickerBound==='1') return;
+    wrap.dataset.datePickerBound='1';
+    let button=wrap.querySelector('[data-open-date-picker]');
+    if(!button){
+      button=document.createElement('button');
+      button.type='button'; button.className='date-picker-btn'; button.dataset.openDatePicker='';
+      button.setAttribute('aria-label','Apri calendario');
+      button.innerHTML=calendarIcon()+'<span>Calendario</span>';
+      wrap.appendChild(button);
+    }
+    let display=wrap.parentElement?.querySelector(':scope > [data-date-picker-value]');
+    if(!display){
+      display=document.createElement('small');
+      display.className='date-picker-value'; display.dataset.datePickerValue='';
+      wrap.insertAdjacentElement('afterend',display);
+    }
+    const update=()=>{
+      const value=input.value;
+      display.textContent=(value?'Data scelta: '+fmtDateLong(value):'Nessuna data scelta')+' · Tocca il campo o il pulsante Calendario';
+      if(input.required&&!value) input.setCustomValidity('Scegli una data dal calendario.');
+      else if(value&&input.min&&value<input.min) input.setCustomValidity('La data non può essere precedente a '+fmtDateLong(input.min)+'.');
+      else if(value&&input.max&&value>input.max) input.setCustomValidity('La data non può essere successiva a '+fmtDateLong(input.max)+'.');
+      else input.setCustomValidity('');
+    };
+    const open=e=>{
+      if(e) e.preventDefault();
+      input.focus({preventScroll:true});
+      try{
+        if(typeof input.showPicker==='function') input.showPicker();
+        else input.click();
+      }catch(_){ /* Il click nativo sul campo resta disponibile come fallback. */ }
+    };
+    button.addEventListener('click',open);
+    input.addEventListener('click',e=>{
+      if(typeof input.showPicker==='function') open(e);
+    });
+    input.addEventListener('input',update);
+    input.addEventListener('change',update);
+    update();
+  };
+  root.querySelectorAll('[data-date-picker]').forEach(wrap=>enhance(wrap,wrap.querySelector('input[type="date"]')));
+  root.querySelectorAll('input[type="date"]').forEach(input=>{
+    if(input.closest('[data-date-picker]')) return;
+    const wrap=document.createElement('span');
+    wrap.className='date-picker'; wrap.dataset.datePicker='';
+    input.insertAdjacentElement('beforebegin',wrap);
+    wrap.appendChild(input);
+    if(!input.getAttribute('lang')) input.setAttribute('lang','it-IT');
+    enhance(wrap,input);
+  });
+}
 function isInteracting(){ return Boolean(document.querySelector('.modal-backdrop')) || ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName); }
 function friendlyError(e){ const m=String(e?.message||e||'Errore imprevisto'); if(/row-level security|permission denied/i.test(m)) return 'Operazione non consentita dai permessi. Aggiorna la pagina o contatta Menja i Mut.'; if(/duplicate key|unique/i.test(m)) return 'Dato già presente: controlla codice o lotto.'; if(/fetch|network/i.test(m)) return 'Connessione assente o instabile: riprova.'; return m; }
 function uid(){ return crypto.randomUUID ? crypto.randomUUID() : 'id-'+Date.now()+'-'+Math.random().toString(16).slice(2); }
@@ -581,6 +639,7 @@ function render(){
     </main>${bottomNav(items)}</div>`;
   document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{section=b.dataset.section;render();window.scrollTo({top:0,behavior:'smooth'});});
   enhanceResponsiveTables();
+  bindDatePickers(app);
   updatePushButtons();
   bindSection();
   setupRealtime();
@@ -959,7 +1018,7 @@ function viewNewOrder(){
     ${isAdmin()?`<label>Cliente<select name="customer_id" required>${state.customers.filter(c=>c.active!==false).map(c=>`<option value="${c.id}" ${customer?.id===c.id?'selected':''}>${esc(c.name)} (${esc(c.type)}) · ${euro(effectivePrice(c,product).unit)}${c.type==='azienda'?' + IVA':''}</option>`).join('')}</select></label>`:''}
     <label class="full">Prodotto<select name="product_id" required>${sortedProducts(true).map(p=>`<option value="${p.id}" ${product?.id===p.id?'selected':''}>${esc(p.name)} ${esc(p.format||'')}</option>`).join('')}</select></label>
     <label>Quantità basi<span class="qty-stepper"><button type="button" aria-label="Diminuisci quantità" onclick="adjustQty(-1)">−</button><input name="quantity" type="number" inputmode="numeric" step="1" min="${type==='azienda'?50:1}" value="${type==='azienda'?50:2}" required><button type="button" aria-label="Aumenta quantità" onclick="adjustQty(1)">+</button></span><small id="quantityHint">${type==='azienda'?'Ordine minimo 50 basi':'Consigliate almeno 2 basi'}</small></label>
-    <label>Data richiesta<input name="requested_date" type="date" min="${todayISO()}" value="${todayISO()}" required></label>
+    ${datePickerField({name:'requested_date',label:'Data di '+(type==='azienda'?'consegna':'ritiro'),value:todayISO(),min:todayISO(),required:true,hint:'sceglila dal calendario, senza scriverla'})}
     ${isAdmin()?`<label>Fascia oraria interna <small>(facoltativa, non visibile al cliente)</small><input name="time_slot" placeholder="es. 10:00–12:00"></label>`:''}
     <label>Modalità<select name="fulfillment"><option value="${type==='azienda'?'consegna':'ritiro'}">${type==='azienda'?'Consegna':'Ritiro'}</option>${isAdmin()?'<option value="consegna">Consegna</option><option value="ritiro">Ritiro</option>':''}</select></label>
     <label class="full"><span id="orderNotesLabel">${type==='azienda'?'Indirizzo di consegna / note':'Note per il ritiro'}</span><textarea name="notes" rows="3" placeholder="${type==='azienda'?'Indirizzo, referente e note utili':'Eventuali note'}"></textarea></label>
@@ -986,6 +1045,7 @@ function bindNewOrder(){
     if(!isAdmin()) form.fulfillment.value=customer.type==='azienda'?'consegna':'ritiro';
     else if(!form.dataset.fulfillmentTouched) form.fulfillment.value=customer.type==='azienda'?'consegna':'ritiro';
     const notesLabel=$('#orderNotesLabel'); if(notesLabel) notesLabel.textContent=form.fulfillment.value==='consegna'?'Indirizzo di consegna / note':'Note per il ritiro';
+    const dateLabel=form.querySelector('.date-field > span'); if(dateLabel) dateLabel.textContent=form.fulfillment.value==='consegna'?'Data di consegna':'Data di ritiro';
     form.notes.placeholder=form.fulfillment.value==='consegna'?'Indirizzo, referente e note utili':'Eventuali note';
     const price=effectivePrice(customer,product); const unit=price.unit;
     const subtotal=roundMoney(qty*unit);
@@ -1016,7 +1076,7 @@ function bindNewOrder(){
       const product=state.products.find(p=>p.id===form.product_id.value);
       const qty=Number(form.quantity.value);
       if(!customer||!product) throw new Error('Cliente o prodotto mancante.');
-      if(!Number.isInteger(qty)||qty<1) throw new Error('Inserisci una quantità intera valida.'); if(customer.type==='azienda'&&qty<50) throw new Error('Ordine minimo aziende: 50 basi.'); if(form.requested_date.value<todayISO()) throw new Error('La data richiesta non può essere passata.'); if(form.fulfillment.value==='consegna'&&customer.type==='azienda'&&!(customer.delivery_address||customer.address||form.notes.value.trim())) throw new Error('Inserisci indirizzo di consegna nelle note o nella scheda cliente.'); const submitBtn=form.querySelector('button.primary'); submitBtn.disabled=true; submitBtn.textContent='Invio in corso…';
+      if(!Number.isInteger(qty)||qty<1) throw new Error('Inserisci una quantità intera valida.'); if(customer.type==='azienda'&&qty<50) throw new Error('Ordine minimo aziende: 50 basi.'); if(!form.requested_date.value) throw new Error('Scegli la data dal calendario.'); if(form.requested_date.value<todayISO()) throw new Error('La data scelta non può essere passata: scegline una dal calendario.'); if(form.fulfillment.value==='consegna'&&customer.type==='azienda'&&!(customer.delivery_address||customer.address||form.notes.value.trim())) throw new Error('Inserisci indirizzo di consegna nelle note o nella scheda cliente.'); const submitBtn=form.querySelector('button.primary'); submitBtn.disabled=true; submitBtn.textContent='Invio in corso…';
       const fulfillment=customer.type==='privato'&&!isAdmin()?'ritiro':form.fulfillment.value;
       const price=effectivePrice(customer,product); const unit=price.unit;
       const subtotal=roundMoney(qty*unit), vat=customer.type==='azienda'?roundMoney(subtotal*Number(product.vat_rate||0)/100):0;
@@ -1072,7 +1132,7 @@ function orderAdmin(id){
     <p><strong>${esc(customerName(o.customer_id))}</strong> · ${needed} basi · assegnate ${assigned} · totale ${euro(o.total)}</p>
     <form id="orderStatusForm" class="form-grid">
       <label>Stato<select name="status">${['nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></label>
-      <label>Data<input name="requested_date" type="date" value="${esc(o.requested_date||todayISO())}"></label>
+      ${datePickerField({name:'requested_date',label:'Data consegna / ritiro',value:o.requested_date||todayISO(),min:(o.requested_date&&o.requested_date<todayISO()?o.requested_date:todayISO()),required:true,hint:'sceglila dal calendario, senza scriverla'})}
       <label>Fascia<input name="time_slot" value="${esc(o.time_slot||'')}"></label>
       <div class="full row"><button class="primary">Salva ordine</button><button type="button" onclick="createInvoiceFromOrder('${o.id}')">Crea fattura da ordine</button></div>
     </form>
@@ -2090,6 +2150,7 @@ function openModal(title,html){
   document.body.classList.add('modal-open');
   document.body.insertAdjacentHTML('beforeend',`<div class="modal-backdrop" id="modalBackdrop"><section class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="row between"><h2>${esc(title)}</h2><button aria-label="Chiudi" onclick="closeModal()">✕</button></div>${html}</section></div>`);
   enhanceResponsiveTables(document.getElementById('modalBackdrop'));
+  bindDatePickers(document.getElementById('modalBackdrop'));
   const modal=$('.modal');
   const focusables=()=>[...modal.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])')].filter(el=>el.offsetParent!==null);
   (modal.querySelector('input,select,textarea')||focusables()[0])?.focus();
@@ -2117,6 +2178,7 @@ function genericForm(title,fields,initial,onSubmit){
     const v=initial?.[f.name]??f.value??'';
     if(f.type==='select') return `<label class="${f.full?'full':''}">${esc(f.label)}<select name="${f.name}" ${f.required?'required':''}>${f.options.map(o=>`<option value="${esc(o.value)}" ${String(o.value)===String(v)?'selected':''}>${esc(o.label)}</option>`).join('')}</select></label>`;
     if(f.type==='textarea') return `<label class="full">${esc(f.label)}<textarea name="${f.name}" rows="3">${esc(v)}</textarea></label>`;
+    if(f.type==='date') return datePickerField({name:f.name,label:f.label,value:v,min:f.min||'',max:f.max||'',required:!!f.required,full:!!f.full,hint:'sceglila dal calendario, senza scriverla'});
     return `<label class="${f.full?'full':''}">${esc(f.label)}<input name="${f.name}" type="${f.type||'text'}" value="${esc(v)}" ${f.required?'required':''} ${f.step?`step="${f.step}"`:''} ${f.min!==undefined?`min="${f.min}"`:''}></label>`;
   }).join('')}<div class="full row"><button class="primary">Salva</button><button type="button" onclick="closeModal()">Annulla</button></div></form>`);
   $('#genericForm').onsubmit=async e=>{
@@ -2827,7 +2889,7 @@ function usageForm(productionId){
 function deliveryForm(id){
   const d=state.deliveries.find(x=>x.id===id);
   genericForm('Gestisci consegna / ritiro',[
-    {name:'scheduled_date',label:'Data',type:'date'},{name:'time_slot',label:'Fascia oraria'},
+    {name:'scheduled_date',label:'Data consegna / ritiro',type:'date',required:true,min:(d?.scheduled_date&&d.scheduled_date<todayISO()?d.scheduled_date:todayISO())},{name:'time_slot',label:'Fascia oraria'},
     {name:'address',label:'Indirizzo',full:true},{name:'driver',label:'Autista'},{name:'ddt_number',label:'Numero DDT'},
     {name:'status',label:'Stato',type:'select',options:['da_preparare','in_consegna','consegnata','ritirata','fallita'].map(x=>({value:x,label:x.replaceAll('_',' ')}))},
     {name:'notes',label:'Note',type:'textarea'}
