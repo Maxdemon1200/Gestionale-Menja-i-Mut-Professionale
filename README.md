@@ -307,3 +307,19 @@ supabase/migrations/20261227_ingredienti_liberta_admin.sql
 ```
 
 È idempotente. Rimuove i blocchi su modifica/eliminazione di ingredienti e lotti usati, aggiunge colonne snapshot ai consumi, rende scollegabile il riferimento al lotto (`ON DELETE SET NULL`), sostituisce le RPC admin con versioni force update/delete e ribadisce RLS solo admin: i clienti non vedono né modificano ingredienti, lotti, consumi o movimenti. Prima della migrazione il frontend mostra comunque pulsanti attivi, ma l’eliminazione server di elementi usati richiede questa migrazione per conservare lo snapshot.
+
+## Area cliente premium
+
+L’area cliente è stata ridisegnata in stile premium nero/oro Menja i Mut, usando solo CSS e il logo originale esistente:
+
+- login accogliente con logo protagonista e vantaggi immediati;
+- dashboard cliente con saluto, hero, azioni rapide Nuovo ordine / Ordini / Chat e Fidelity solo per i privati;
+- navigazione mobile tipo app con barra inferiore touch e icone;
+- ordini cliente a card con timeline visuale Ricevuto → Confermato → In produzione → Pronto → Completato;
+- nuovo ordine con vetrina prodotto, prezzo chiaro, selettore quantità touch e totale in evidenza;
+- Fidelity privati con anello punti, progresso premio, card informative, ordini che hanno generato punti e storico;
+- consegne/ritiri e fatture/pagamenti cliente a card leggibili, con stati vuoti curati;
+- aziende senza sezione Fidelity, come da regola esistente;
+- admin mantenuto funzionale con ritocchi coerenti di card e tipografia.
+
+Prezzi invariati: aziende **3,00 € + IVA**, minimo 50 e consegna; privati **3,50 €** e ritiro. Nessuna modifica a RLS o schema database per questo restyling.

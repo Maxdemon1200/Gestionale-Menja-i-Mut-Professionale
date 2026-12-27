@@ -131,10 +131,7 @@ async function init(){
   pollTimer=setInterval(async()=>{ if(user && profile?.approved && !document.hidden) { const before=unreadChat(); const beforeFp=JSON.stringify(state); await loadData(); const changed=JSON.stringify(state)!==beforeFp; if(unreadChat()>before) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); if(changed && !isInteracting()) render(); else if(changed) updateBadges(); } },10000);
 }
 function renderAuth(mode='login',error=''){
-  app.innerHTML = `<main class="auth-wrap"><section class="auth-card">
-    <img class="logo" src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut">
-    <h1>Gestionale Menja i Mut</h1>
-    <p class="muted">Pizza Lab · accesso amministratore e clienti. Ogni cliente vede solo la propria area.</p>
+  app.innerHTML = `<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><span class="eyebrow">Pizza Lab · Alghero</span><h1>Benvenuto in Menja i Mut</h1><p>Ordina le tue basi precotte, segui ogni ordine e parla direttamente con noi.</p><div class="auth-perks"><span>Base Ø 30 cm</span><span>Pronta da condire</span><span>Area personale sicura</span></div></div>
     ${!HAS_SUPABASE?'<div class="notice"><strong>Modalità demo locale:</strong> Supabase non è ancora configurato in config.js. I dati restano solo in questo browser.</div>':''}
     ${error?`<div class="notice error">${esc(error)}</div>`:''}
     <form id="authForm" class="form">
@@ -209,17 +206,16 @@ function updateBadges(){ document.querySelectorAll('[data-section=chat] .badge')
 function render(){
   if(!profile) return renderAuth();
   if(!profile.approved){
-    app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut">
-    <h1>Account in attesa di approvazione</h1><p class="muted">La registrazione è stata ricevuta. Menja i Mut deve approvare il tuo account prima che tu possa vedere catalogo, ordini e chat.</p>
+    app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut"><span class="eyebrow">Grazie per la registrazione</span><h1>Account in attesa di approvazione</h1></div><p class="muted">La registrazione è stata ricevuta. Menja i Mut deve approvare il tuo account prima che tu possa vedere catalogo, ordini e chat.</p>
     <div class="row"><button class="primary" onclick="refresh()">Controlla approvazione</button><button onclick="logout()">Esci</button></div><p class="muted">Se sei stato appena approvato, premi “Controlla approvazione” senza registrarti di nuovo.</p></section></main>`; return;
   }
   const items=navItems();
   if(!items.some(i=>i[0]===section)) section='dashboard';
-  app.innerHTML=`<div class="layout">
+  app.innerHTML=`<div class="layout ${isAdmin()?'admin-app':'customer-app'}">
     <aside class="sidebar" id="sidebar">
       <div class="brand"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><h2>Menja i Mut — Pizza Lab</h2>
       <p>${isAdmin()?'Amministratore':esc(myCustomer()?.name||profile.full_name||'Cliente')}</p></div>
-      <nav class="nav">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}"><span>${label}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}${id==='approvals'&&state.profiles.some(p=>!p.approved)?`<span class="badge">${state.profiles.filter(p=>!p.approved).length}</span>`:''}</button>`).join('')}</nav>
+      <nav class="nav">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" aria-current="${section===id?'page':'false'}">${navIcon(id)}<span>${label}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}${id==='approvals'&&state.profiles.some(p=>!p.approved)?`<span class="badge">${state.profiles.filter(p=>!p.approved).length}</span>`:''}</button>`).join('')}</nav>
       <div class="form"><button onclick="enableNotifications()">Attiva notifiche</button><button onclick="logout()">Esci</button></div>
       <p class="muted" style="font-size:.82rem">${HAS_SUPABASE?'Dati protetti da Supabase RLS':'Modalità demo locale'}</p>
     </aside>
@@ -229,8 +225,8 @@ function render(){
       <p>${isAdmin()?'Controllo completo di Menja i Mut':'Vedi solo ordini, consegne, fatture e chat della tua area'}</p></div>
       <div class="row"><button class="pill" onclick="showNotifications()" aria-label="Apri notifiche">${unreadNotifications()} notifiche</button><button onclick="refresh()">Aggiorna</button></div></div>
       <div id="content">${renderSection()}</div>
-    </main></div>`;
-  document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{section=b.dataset.section;render();});
+    </main>${isAdmin()?'':`<nav class="bottom-nav" aria-label="Navigazione cliente">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" aria-current="${section===id?'page':'false'}">${navIcon(id)}<span>${shortNavLabel(id,label)}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button>`).join('')}</nav>`}</div>`;
+  document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{section=b.dataset.section;render();window.scrollTo({top:0,behavior:'smooth'});});
   bindSection();
   setupRealtime();
 }
@@ -263,20 +259,81 @@ function table(headers,rows){
 }
 function statusPill(s){ return `<span class="pill ${['consegnato','ritirato','pagata','completata','in_magazzino'].includes(s)?'green':['annullato','scaduta','bloccato'].includes(s)?'red':''}">${esc(String(s||'').replaceAll('_',' '))}</span>`; }
 
+function navIcon(id){
+  const paths={dashboard:'M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z','new-order':'M12 5v14M5 12h14',orders:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',deliveries:'M3 7h11v10H3zM14 10h4l3 3v4h-7zM7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm11 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',invoices:'M7 3h10v18l-2.5-1.5L12 21l-2.5-1.5L7 21zM10 8h4M10 12h4',fidelity:'M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.5 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z',chat:'M21 12a8 8 0 0 1-8 8H4l2.2-3.2A8 8 0 1 1 21 12zM8.5 11h.01M12 11h.01M15.5 11h.01'};
+  const d=paths[id]||'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z';
+  return `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+function shortNavLabel(id,label){ return {dashboard:'Home','new-order':'Ordina',orders:'Ordini',deliveries:'Ritiri',invoices:'Fatture',fidelity:'Fidelity',chat:'Chat'}[id]||label; }
+function emptyState(title,text,action='',sectionName=''){
+  return `<div class="empty-state"><div class="empty-mark" aria-hidden="true">M</div><h3>${esc(title)}</h3><p>${esc(text)}</p>${action?`<button class="primary big-btn" onclick="go('${sectionName}')">${esc(action)}</button>`:''}</div>`;
+}
+function orderTimeline(status){
+  const steps=['nuovo','confermato','in_produzione','pronto','consegnato'];
+  const labels=['Ricevuto','Confermato','In produzione','Pronto','Completato'];
+  if(status==='annullato') return `<div class="order-cancelled">Ordine annullato</div>`;
+  const normalized=status==='ritirato'?'consegnato':status;
+  const idx=Math.max(0,steps.indexOf(normalized));
+  return `<ol class="timeline" aria-label="Avanzamento ordine: ${esc(labels[idx])}">${labels.map((label,i)=>`<li class="${i<idx?'done':i===idx?'current':''}"><span class="timeline-dot">${i<idx?'✓':''}</span><span>${label}</span></li>`).join('')}</ol>`;
+}
+function customerOrderCards(orders){
+  if(!orders.length) return emptyState('Nessun ordine ancora','Quando ordinerai le tue basi Menja i Mut, qui vedrai stato, data e totale in tempo reale.','Fai il primo ordine','new-order');
+  return `<div class="order-cards">${orders.map(o=>{
+    const items=state.order_items.filter(i=>i.order_id===o.id);
+    const qty=items.reduce((a,i)=>a+Number(i.quantity||0),0);
+    const allocs=state.lot_allocations.filter(a=>a.order_id===o.id);
+    const lotText=allocs.map(a=>{const l=state.lots.find(x=>x.id===a.lot_id);return `${l?.code||'lotto'} ×${a.quantity}`;}).join(', ');
+    return `<article class="order-card">
+      <div class="order-card-head"><div><span class="eyebrow">${esc(o.fulfillment||'Ordine')} · ${fmtDate(o.requested_date)}${o.time_slot?' · '+esc(o.time_slot):''}</span><h3>${qty?qty+' basi precotte':'Ordine Menja i Mut'}</h3><p>${esc(items.map(i=>i.product_name).join(', ')||'Base pizza precotta')}</p></div><div class="order-total"><strong>${euro(o.total)}</strong>${statusPill(o.status)}</div></div>
+      ${orderTimeline(o.status)}
+      <div class="order-meta"><span>Ordinato il ${fmtDate(o.created_at)}</span>${lotText?`<span>Lotti: ${esc(lotText)}</span>`:'<span>Lotti in assegnazione</span>'}</div>
+      <div class="order-actions"><button class="primary" onclick="orderDetails('${o.id}')">Dettagli</button><button onclick="printOrder('${o.id}')">Conferma</button>${o.status==='nuovo'?`<button class="danger" onclick="cancelOwnOrder('${o.id}')">Annulla</button>`:''}</div>
+    </article>`;}).join('')}</div>`;
+}
+function adjustQty(delta){
+  const input=document.querySelector('#orderForm [name=quantity]'); if(!input) return;
+  const min=Number(input.min||1); input.value=Math.max(min,(Number(input.value)||min)+delta);
+  input.dispatchEvent(new Event('input',{bubbles:true})); input.focus();
+}
+
 function viewDashboard(){
   const orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
   const revenue=orders.filter(o=>o.status!=='annullato').reduce((a,o)=>a+Number(o.total||0),0);
   const bases=state.lots.reduce((a,l)=>a+Number(l.quantity_available||0),0);
   const low=state.ingredients.filter(i=>state.ingredient_lots.filter(l=>l.ingredient_id===i.id).reduce((a,l)=>a+Number(l.quantity_available||0),0)<=Number(i.min_stock||0));
+  if(!isAdmin()){
+    const customer=myCustomer(); const firstName=String(profile.full_name||customer?.name||'').trim().split(/\s+/)[0]||'';
+    const open=orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status));
+    const latest=[...orders].reverse()[0];
+    const fidelity=isPrivateCustomer()?fidelityProgress(profile.customer_id):null;
+    const hour=new Date().getHours(); const greeting=hour<12?'Buongiorno':hour<18?'Buon pomeriggio':'Buonasera';
+    return `<section class="customer-hero">
+      <div class="hero-copy"><span class="eyebrow">${esc(customer?.type==='azienda'?'Area aziende':'Area privati')} · Menja i Mut Pizza Lab</span>
+      <h2>${greeting}${firstName?', '+esc(firstName):''}</h2>
+      <p>${customer?.type==='azienda'?'Le tue basi artigianali, senza impasto e senza pensieri: ordina, segui la consegna e scrivici quando vuoi.':'La base è pronta. Tu pensa solo a condirla, infornarla e mangiare.'}</p>
+      <div class="hero-actions"><button class="primary big-btn" onclick="go('new-order')">Nuovo ordine</button><button class="glass-btn big-btn" onclick="go('chat')">Chat con noi${unreadChat()?' · '+unreadChat()+' nuovi':''}</button></div>
+      <div class="hero-facts"><span><strong>Ø 30 cm</strong> base classica</span><span><strong>${customer?.type==='azienda'?'3,00 € + IVA':'3,50 €'}</strong> ${customer?.type==='azienda'?'minimo 50 · consegna':'ritiro'}</span><span><strong>4–8 min</strong> in forno</span></div></div>
+      <div class="hero-logo"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"></div>
+    </section>
+    <div class="quick-actions" aria-label="Azioni rapide">
+      <button onclick="go('new-order')">${navIcon('new-order')}<span><strong>Ordina basi</strong><small>${customer?.type==='azienda'?'Consegna in azienda':'Prenota il ritiro'}</small></span></button>
+      <button onclick="go('orders')">${navIcon('orders')}<span><strong>I miei ordini</strong><small>${open.length?open.length+' in corso':'Storico e stati'}</small></span></button>
+      ${fidelity?`<button onclick="go('fidelity')">${navIcon('fidelity')}<span><strong>Fidelity</strong><small>${fidelity.balance} punti · premio a ${fidelity.threshold}</small></span></button>`:''}
+      <button onclick="go('chat')">${navIcon('chat')}<span><strong>Scrivici</strong><small>Risposta diretta</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button>
+    </div>
+    ${fidelity?`<section class="fidelity-strip"><div><span class="eyebrow">Fidelity privati</span><h3>${fidelity.rewardAvailable?'Hai un premio disponibile':fidelity.missing+' punti al premio'}</h3><p>${esc(fidelity.settings.reward_description)}</p><div class="progress"><span style="width:${fidelity.pct}%"></span></div></div><div class="points-orb"><strong>${fidelity.balance}</strong><span>punti</span></div></section>`:''}
+    ${customerAlerts()}
+    <section class="section"><div class="section-head"><div><span class="eyebrow">Sempre sotto controllo</span><h2>${latest?'Il tuo ultimo ordine':'Inizia da qui'}</h2></div><button class="primary" onclick="go('${latest?'orders':'new-order'}')">${latest?'Tutti gli ordini':'Nuovo ordine'}</button></div>
+    ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>`;
+  }
   return `<div class="grid">
     <div class="card"><h3>Ordini</h3><div class="kpi">${orders.length}</div><p class="muted">${orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length} da gestire</p></div>
-    <div class="card"><h3>${isAdmin()?'Fatturato ordini':'Totale ordini'}</h3><div class="kpi">${euro(revenue)}</div></div>
-    ${isAdmin()?`<div class="card"><h3>Basi in magazzino</h3><div class="kpi">${bases}</div><p class="muted">${state.lots.filter(l=>l.status==='in_magazzino').length} lotti disponibili</p></div>
-    <div class="card"><h3>Avvisi</h3><div class="kpi">${low.length+state.profiles.filter(p=>!p.approved).length}</div><p class="muted">scorte basse / approvazioni</p></div>`:''}
-    ${isPrivateCustomer()?`<div class="card"><h3>Punti Fidelity</h3><div class="kpi">${fidelityAccount(profile.customer_id).points_balance}</div><p class="muted">${Math.max(0,Number(fidelitySettings().reward_threshold||20)-Number(fidelityAccount(profile.customer_id).points_balance||0))} punti al premio</p><button class="primary" onclick="go('fidelity')">Apri Fidelity</button></div>`:''}
+    <div class="card"><h3>Fatturato ordini</h3><div class="kpi">${euro(revenue)}</div></div>
+    <div class="card"><h3>Basi in magazzino</h3><div class="kpi">${bases}</div><p class="muted">${state.lots.filter(l=>l.status==='in_magazzino').length} lotti disponibili</p></div>
+    <div class="card"><h3>Avvisi</h3><div class="kpi">${low.length+state.profiles.filter(p=>!p.approved).length}</div><p class="muted">scorte basse / approvazioni</p></div>
     <div class="card"><h3>Messaggi non letti</h3><div class="kpi">${unreadChat()}</div><button class="primary" onclick="go('chat')">Apri chat</button></div>
   </div>
-  ${isAdmin()?dashboardAlerts():customerAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('${isAdmin()?'orders':'new-order'}')">${isAdmin()?'Vedi ordini':'Nuovo ordine'}</button></div>
+  ${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
   ${ordersTable(orders.slice(-8).reverse())}</section>`;
 }
 function go(s){ section=s; render(); }
@@ -322,22 +379,31 @@ function ordersTable(orders){
 function viewOrders(){
   let orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
   const q=filters.orders.toLowerCase(); orders=orders.filter(o=>(filters.orderStatus==='tutti'||o.status===filters.orderStatus)&&(!q||(customerName(o.customer_id)+' '+o.status+' '+o.requested_date).toLowerCase().includes(q)));
-  return `<div class="section-head"><h2>${isAdmin()?'Ordini':'I miei ordini'}</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select></div>${ordersTable([...orders].reverse())}`;
+  const sorted=[...orders].reverse();
+  if(!isAdmin()) return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>I miei ordini</h2><p>Segui preparazione, lotti e stato di ogni ordine.</p></div><button class="primary big-btn" onclick="go('new-order')">+ Nuovo ordine</button></section>
+  <div class="toolbar customer-toolbar"><input aria-label="Cerca ordini" placeholder="Cerca per data o stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select></div>
+  ${sorted.length?customerOrderCards(sorted):emptyState('Nessun ordine trovato','Prova a cambiare filtro oppure crea un nuovo ordine.','Nuovo ordine','new-order')}`;
+  return `<div class="section-head"><h2>Ordini</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select></div>${ordersTable(sorted)}`;
 }
 function viewNewOrder(){
   const customer=isAdmin()?null:myCustomer();
   const type=customer?.type||'azienda';
-  return `<div class="card"><h3>Nuovo ordine</h3><p class="muted">${type==='azienda'?'Azienda: 3,00 € + IVA, minimo 50 basi, consegna.':'Privato: 3,50 € a base, ritiro.'}</p>
+  const product=state.products.find(p=>p.active!==false);
+  return `<section class="order-layout">
+  <aside class="order-showcase"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><span class="eyebrow">Base pizza precotta · Ø 30 cm</span><h2>Pronta da condire, fatta ad Alghero.</h2><p>Apri la busta, aggiungi sugo e mozzarella, un filo d’olio sul cornicione e inforna a 220–250°C per 4–8 minuti.</p>
+  <div class="showcase-price"><strong>${type==='azienda'?'3,00 € + IVA':'3,50 €'}</strong><span>${type==='azienda'?'a base · minimo 50 · consegna':'a base · ritiro'}</span></div>
+  <ol class="mini-steps"><li><span>1</span>Scegli quantità e data</li><li><span>2</span>Confermiamo l’ordine</li><li><span>3</span>${type==='azienda'?'Consegniamo in azienda':'Ritiri le tue basi'}</li></ol></aside>
+  <div class="card order-form-card"><span class="eyebrow">${isAdmin()?'Ordine manuale':type==='azienda'?'Ordine azienda':'Ordine privato'}</span><h3>Nuovo ordine</h3><p class="muted">${type==='azienda'?'Azienda: 3,00 € + IVA, minimo 50 basi, consegna.':'Privato: 3,50 € a base, ritiro.'}</p>
   <form id="orderForm" class="form-grid">
     ${isAdmin()?`<label>Cliente<select name="customer_id" required>${state.customers.map(c=>`<option value="${c.id}">${esc(c.name)} (${esc(c.type)})</option>`).join('')}</select></label>`:''}
-    <label>Prodotto<select name="product_id" required>${state.products.filter(p=>p.active!==false).map(p=>`<option value="${p.id}">${esc(p.name)} ${esc(p.format||'')}</option>`).join('')}</select></label>
-    <label>Quantità basi<input name="quantity" type="number" step="1" min="${type==='azienda'?50:1}" value="${type==='azienda'?50:2}" required></label>
+    <label class="full">Prodotto<select name="product_id" required>${state.products.filter(p=>p.active!==false).map(p=>`<option value="${p.id}">${esc(p.name)} ${esc(p.format||'')}</option>`).join('')}</select></label>
+    <label>Quantità basi<span class="qty-stepper"><button type="button" aria-label="Diminuisci quantità" onclick="adjustQty(-${type==='azienda'?10:1})">−</button><input name="quantity" type="number" inputmode="numeric" step="1" min="${type==='azienda'?50:1}" value="${type==='azienda'?50:2}" required><button type="button" aria-label="Aumenta quantità" onclick="adjustQty(${type==='azienda'?10:1})">+</button></span><small>${type==='azienda'?'Ordine minimo 50 basi':'Consigliate almeno 2 basi'}</small></label>
     <label>Data richiesta<input name="requested_date" type="date" min="${todayISO()}" value="${todayISO()}" required></label>
     <label>Fascia oraria<input name="time_slot" placeholder="es. 10:00–12:00"></label>
     <label>Modalità<select name="fulfillment"><option value="${type==='azienda'?'consegna':'ritiro'}">${type==='azienda'?'Consegna':'Ritiro'}</option>${isAdmin()?'<option value="consegna">Consegna</option><option value="ritiro">Ritiro</option>':''}</select></label>
-    <label class="full">Indirizzo / note<textarea name="notes" rows="3" placeholder="Indirizzo consegna o note"></textarea></label>
-    <div class="full row"><button class="primary">Invia ordine</button><span id="orderTotal" class="pill"></span></div>
-  </form></div>`;
+    <label class="full">${type==='azienda'?'Indirizzo di consegna / note':'Note per il ritiro'}<textarea name="notes" rows="3" placeholder="${type==='azienda'?'Indirizzo, referente e note utili':'Eventuali note'}"></textarea></label>
+    <div class="full order-submit"><div><span>Totale indicativo</span><strong id="orderTotal">—</strong></div><button class="primary big-btn">Invia ordine</button></div>
+  </form></div></section>`;
 }
 function bindNewOrder(){
   const form=$('#orderForm'); if(!form) return;
@@ -348,7 +414,7 @@ function bindNewOrder(){
     if(!customer||!product) return;
     const unit=customer.type==='azienda'?Number(product.price_business):Number(product.price_private);
     const total=customer.type==='azienda'?qty*unit*(1+Number(product.vat_rate||0)/100):qty*unit;
-    $('#orderTotal').textContent=`Totale indicativo ${euro(total)}${customer.type==='azienda'?' IVA inclusa':''}`;
+    $('#orderTotal').textContent=`${euro(total)}${customer.type==='azienda'?' IVA inclusa':''}`;
   };
   form.oninput=update; update();
   form.onsubmit=async e=>{
@@ -467,15 +533,27 @@ function viewWarehouse(){
 }
 function viewDeliveries(){
   const rows=isAdmin()?state.deliveries:state.deliveries.filter(d=>d.customer_id===profile.customer_id);
+  if(!isAdmin()){
+    const sorted=[...rows].reverse();
+    return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>Consegne / ritiri</h2><p>Date, fasce orarie e documenti dei tuoi ordini.</p></div><button class="primary big-btn" onclick="go('new-order')">Nuovo ordine</button></section>
+    ${sorted.length?`<div class="info-cards">${sorted.map(d=>`<article class="info-card"><div class="info-icon">${navIcon('deliveries')}</div><div><span class="eyebrow">${fmtDate(d.scheduled_date)}${d.time_slot?' · '+esc(d.time_slot):''}</span><h3>${esc(d.address||'Ritiro in sede')}</h3><p>${d.ddt_number?'DDT '+esc(d.ddt_number):'Documento in preparazione'}</p></div><div class="info-side">${statusPill(d.status)}<button onclick="printDelivery('${d.id}')">Documento</button></div></article>`).join('')}</div>`:emptyState('Nessuna consegna o ritiro','I prossimi appuntamenti dei tuoi ordini appariranno qui.','Ordina ora','new-order')}`;
+  }
   return `<div class="section-head"><h2>Consegne / ritiri</h2></div>
   ${table(['Data','Cliente','Fascia','Indirizzo','DDT','Stato','Azioni'],[...rows].reverse().map(d=>`<tr><td>${fmtDate(d.scheduled_date)}</td><td>${esc(customerName(d.customer_id))}</td><td>${esc(d.time_slot||'—')}</td><td>${esc(d.address||'—')}</td><td>${esc(d.ddt_number||'—')}</td><td>${statusPill(d.status)}</td>
-  <td>${isAdmin()?`<button class="small" onclick="deliveryForm('${d.id}')">Gestisci</button>`:''} <button class="small" onclick="printDelivery('${d.id}')">DDT</button></td></tr>`))}`;
+  <td><button class="small" onclick="deliveryForm('${d.id}')">Gestisci</button> <button class="small" onclick="printDelivery('${d.id}')">DDT</button></td></tr>`))}`;
 }
 function viewInvoices(){
   const invoices=isAdmin()?state.invoices:state.invoices.filter(i=>i.customer_id===profile.customer_id);
-  return `<div class="section-head"><h2>Fatture e pagamenti</h2>${isAdmin()?'<div class="row"><button onclick="paymentForm()">+ Pagamento</button><button class="primary" onclick="invoiceForm()">+ Fattura</button></div>':''}</div>
+  if(!isAdmin()){
+    const payments=state.payments.filter(p=>p.customer_id===profile.customer_id);
+    const open=invoices.reduce((a,i)=>a+Math.max(0,Number(i.amount)-Number(i.paid_amount||0)),0);
+    return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>Fatture e pagamenti</h2><p>Documenti e saldo sempre disponibili nella tua area.</p></div><div class="balance-card"><span>Da pagare</span><strong>${euro(open)}</strong></div></section>
+    ${invoices.length?`<div class="info-cards">${[...invoices].reverse().map(i=>`<article class="info-card"><div class="info-icon">${navIcon('invoices')}</div><div><span class="eyebrow">Fattura ${esc(i.number||'—')} · ${fmtDate(i.issue_date)}</span><h3>${euro(i.amount)}</h3><p>Pagato ${euro(i.paid_amount)} · residuo ${euro(Math.max(0,Number(i.amount)-Number(i.paid_amount||0)))} · scadenza ${fmtDate(i.due_date)}</p></div><div class="info-side">${statusPill(i.status)}</div></article>`).join('')}</div>`:emptyState('Nessuna fattura presente','Le fatture dei tuoi ordini appariranno qui.','Vai agli ordini','orders')}
+    <section class="section"><h2>Pagamenti</h2>${payments.length?`<div class="info-cards">${[...payments].reverse().map(p=>`<article class="info-card compact"><div><span class="eyebrow">${fmtDate(p.paid_at)} · ${esc(p.method||'Pagamento')}</span><h3>${euro(p.amount)}</h3><p>${esc(p.notes||'Pagamento registrato')}</p></div></article>`).join('')}</div>`:emptyState('Nessun pagamento registrato','Quando registreremo un pagamento lo vedrai in questa sezione.','','')}</section>`;
+  }
+  return `<div class="section-head"><h2>Fatture e pagamenti</h2><div class="row"><button onclick="paymentForm()">+ Pagamento</button><button class="primary" onclick="invoiceForm()">+ Fattura</button></div></div>
   ${table(['Numero','Cliente','Emissione','Scadenza','Importo','Pagato','Residuo','Stato'],[...invoices].reverse().map(i=>`<tr><td>${esc(i.number||'—')}</td><td>${esc(customerName(i.customer_id))}</td><td>${fmtDate(i.issue_date)}</td><td>${fmtDate(i.due_date)}</td><td>${euro(i.amount)}</td><td>${euro(i.paid_amount)}</td><td>${euro(Number(i.amount)-Number(i.paid_amount||0))}</td><td>${statusPill(i.status)}</td></tr>`))}
-  <section class="section"><h2>Pagamenti</h2>${table(['Data','Cliente','Importo','Metodo','Note'],[...state.payments].filter(p=>isAdmin()||p.customer_id===profile.customer_id).reverse().map(p=>`<tr><td>${fmtDate(p.paid_at)}</td><td>${esc(customerName(p.customer_id))}</td><td>${euro(p.amount)}</td><td>${esc(p.method||'—')}</td><td>${esc(p.notes||'')}</td></tr>`))}</section>`;
+  <section class="section"><h2>Pagamenti</h2>${table(['Data','Cliente','Importo','Metodo','Note'],[...state.payments].reverse().map(p=>`<tr><td>${fmtDate(p.paid_at)}</td><td>${esc(customerName(p.customer_id))}</td><td>${euro(p.amount)}</td><td>${esc(p.method||'—')}</td><td>${esc(p.notes||'')}</td></tr>`))}</section>`;
 }
 function viewHaccp(){
   const day=state.haccp_days.find(d=>d.day===haccpDate);
@@ -606,29 +684,24 @@ function viewFidelity(){
   const p=fidelityProgress(customerId);
   const nextExpiry=fidelityNextExpiry(customerId);
   const earnOrders=fidelityTransactions(customerId).filter(t=>t.type==='earn'&&t.order_id);
+  const history=fidelityTransactions(customerId);
   return `${fidelityMigrationNotice()}
-  <div class="grid">
-    <div class="card fidelity-hero"><h3>I tuoi punti Fidelity</h3><div class="kpi">${p.balance}</div>
-      <p class="muted">${p.settings.enabled?'Programma attivo per clienti privati':'Programma temporaneamente sospeso'}</p>
-      <div class="progress" aria-label="Avanzamento verso il premio"><span style="width:${p.pct}%"></span></div>
-      <p>${p.rewardAvailable?`<strong>Hai un premio disponibile:</strong> ${esc(p.settings.reward_description)}`:`Ti mancano <strong>${p.missing} punti</strong> per: ${esc(p.settings.reward_description)}`}</p>
-    </div>
-    <div class="card"><h3>Come guadagni punti</h3><p><strong>${esc(p.settings.points_per_base)} punti</strong> per ogni base ritirata${Number(p.settings.points_per_euro)>0?` + <strong>${esc(p.settings.points_per_euro)} punti</strong> per euro speso`:''}.</p>
-      <p class="muted">I punti vengono accreditati automaticamente una sola volta quando l’ordine risulta ritirato.</p></div>
-    <div class="card"><h3>Premio</h3><div class="kpi">${p.threshold} punti</div><p>${esc(p.settings.reward_description)}</p>
-      <p class="muted">Per riscattarlo chiedi a Menja i Mut al ritiro o in chat.</p></div>
-    <div class="card"><h3>Scadenza punti</h3><div class="kpi">${nextExpiry?fmtDate(nextExpiry.expires_at):'—'}</div>
-      <p class="muted">${nextExpiry?`${nextExpiry.points_remaining} punti in scadenza per primi`:(p.settings.points_expiry_days?`Validità ${p.settings.points_expiry_days} giorni dall’accredito`:'Nessuna scadenza impostata')}</p></div>
-  </div>
-  <section class="section"><div class="section-head"><h2>Ordini che hanno generato punti</h2><button class="primary" onclick="go('new-order')">Nuovo ordine</button></div>
-    ${table(['Data ordine','Basi','Totale','Punti','Saldo dopo'],earnOrders.map(t=>{
-      const order=state.orders.find(o=>o.id===t.order_id);
-      const bases=state.order_items.filter(i=>i.order_id===t.order_id).reduce((a,i)=>a+Number(i.quantity||0),0);
-      return `<tr><td>${fmtDate(order?.requested_date||t.created_at)}</td><td>${bases||'—'}</td><td>${euro(order?.total||0)}</td><td><strong>+${t.points}</strong></td><td>${t.balance_after}</td></tr>`;
-    }))}
+  <section class="fidelity-premium">
+    <div class="fidelity-copy"><span class="eyebrow">Fidelity · solo privati</span><h2>Ogni base ti avvicina al premio.</h2>
+    <p>${p.rewardAvailable?'Hai raggiunto la soglia: il tuo premio è disponibile.':`Ti mancano <strong>${p.missing} punti</strong> per ${esc(p.settings.reward_description)}.`}</p>
+    <div class="fidelity-reward"><span>Premio a ${p.threshold} punti</span><strong>${esc(p.settings.reward_description)}</strong></div>
+    <div class="row"><button class="primary big-btn" onclick="go('new-order')">Ordina e accumula</button><button class="glass-btn big-btn" onclick="go('chat')">Chiedi in chat</button></div></div>
+    <div class="points-ring" style="--pct:${p.pct}" role="img" aria-label="${p.balance} punti, ${p.pct}% verso il premio"><div><strong>${p.balance}</strong><span>punti</span><small>${p.pct}% del premio</small></div></div>
   </section>
-  <section class="section"><h2>Storico movimenti</h2>${fidelityHistoryTable(customerId,false)}</section>
-  <p class="muted">Punti totali guadagnati: ${account.lifetime_earned||0} · premi/punti riscattati: ${account.lifetime_redeemed||0}</p>`;
+  <div class="grid fidelity-grid">
+    <div class="card feature-card"><span class="eyebrow">Come funziona</span><h3>${esc(p.settings.points_per_base)} punto per base ritirata</h3><p class="muted">Accredito automatico, una sola volta per ordine, quando risulta ritirato.${Number(p.settings.points_per_euro)>0?` In più: ${esc(p.settings.points_per_euro)} punti per euro speso.`:''}</p></div>
+    <div class="card feature-card"><span class="eyebrow">Il tuo percorso</span><h3>${account.lifetime_earned||0} punti guadagnati</h3><p class="muted">${account.lifetime_redeemed||0} punti riscattati · programma ${p.settings.enabled?'attivo':'temporaneamente sospeso'}</p></div>
+    <div class="card feature-card"><span class="eyebrow">Scadenza</span><h3>${nextExpiry?fmtDate(nextExpiry.expires_at):'Nessuna imminente'}</h3><p class="muted">${nextExpiry?`${nextExpiry.points_remaining} punti scadono per primi`:(p.settings.points_expiry_days?`Validità ${p.settings.points_expiry_days} giorni dall’accredito`:'Nessuna scadenza impostata')}</p></div>
+  </div>
+  <section class="section"><div class="section-head"><div><span class="eyebrow">I tuoi progressi</span><h2>Ordini che hanno generato punti</h2></div><button class="primary" onclick="go('new-order')">Nuovo ordine</button></div>
+    ${earnOrders.length?`<div class="info-cards">${earnOrders.map(t=>{const order=state.orders.find(o=>o.id===t.order_id);const bases=state.order_items.filter(i=>i.order_id===t.order_id).reduce((a,i)=>a+Number(i.quantity||0),0);return `<article class="info-card compact"><div class="info-icon">${navIcon('fidelity')}</div><div><span class="eyebrow">${fmtDate(order?.requested_date||t.created_at)}</span><h3>${bases||'—'} basi · ${euro(order?.total||0)}</h3><p>Saldo dopo l’ordine: ${t.balance_after} punti</p></div><div class="points-plus">+${t.points}</div></article>`;}).join('')}</div>`:emptyState('I tuoi punti partiranno dal primo ritiro','Ordina le basi, ritirale e vedrai qui i punti accreditati automaticamente.','Fai un ordine','new-order')}
+  </section>
+  <section class="section"><h2>Storico movimenti</h2>${history.length?fidelityHistoryTable(customerId,false):emptyState('Nessun movimento Fidelity','Accrediti, riscatti e rettifiche appariranno qui.','','')}</section>`;
 }
 function viewFidelityAdmin(){
   const settings=fidelitySettings();
@@ -1192,7 +1265,7 @@ function dashboardAlerts(){
 function customerAlerts(){
   const open=state.orders.filter(o=>o.customer_id===profile.customer_id&&['nuovo','confermato','in_produzione','pronto'].includes(o.status));
   const unpaid=state.invoices.filter(i=>i.customer_id===profile.customer_id&&Number(i.amount)>Number(i.paid_amount||0));
-  return `<section class="section"><div class="grid"><button class="card alert-card" onclick="go('orders')"><h3>Ordini in corso</h3><div class="kpi">${open.length}</div><p class="muted">controlla stato e lotti</p></button>
+  return `<section class="section customer-alerts"><div class="grid"><button class="card alert-card" onclick="go('orders')"><h3>Ordini in corso</h3><div class="kpi">${open.length}</div><p class="muted">controlla stato e lotti</p></button>
   <button class="card alert-card" onclick="go('invoices')"><h3>Da pagare</h3><div class="kpi">${euro(unpaid.reduce((a,i)=>a+Number(i.amount)-Number(i.paid_amount||0),0))}</div><p class="muted">${unpaid.length} fatture aperte</p></button></div></section>`;
 }
 async function showNotifications(){
