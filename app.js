@@ -17,6 +17,15 @@ let deferredInstallPrompt = null;
 let pushStatus = 'unknown';
 let pushBusy = false;
 let pushSyncProfileId = null;
+let alarmAudioContext = null;
+let alarmNodes = [];
+let alarmTimer = null;
+let alarmActive = false;
+let alarmCurrent = null;
+let alarmBaselineReady = false;
+let alarmOwnActionUntil = 0;
+let alarmSeenIds = new Set();
+try { alarmSeenIds = new Set(JSON.parse(localStorage.getItem('menja-admin-alarm-seen-v1') || '[]').slice(-300)); } catch (_) {}
 let lastFocusedElement = null;
 const WAREHOUSE_MOVEMENTS_SALT = 'menja-i-mut-magazzino-v1';
 const WAREHOUSE_MOVEMENTS_HASH = 'c18bc338f9f5f90e6311172d51515b7195767d1330bc1146b092e708a80c96ab';
@@ -98,6 +107,191 @@ function isAdmin(){ return profile?.role === 'admin' && profile?.approved; }
 function myCustomer(){ return state.customers.find(c=>c.id===profile?.customer_id) || null; }
 function customerName(id){ return state.customers.find(c=>c.id===id)?.name || 'Cliente'; }
 function isPrivateCustomer(){ return !isAdmin() && profile?.role==='cliente' && profile?.approved && profile?.customer_type==='privato' && myCustomer()?.type==='privato'; }
+
+/* ---------- Allarme sonoro admin: esattamente 2 cicli sirena ---------- */
+const ADMIN_ALARM_SETTINGS_KEY='menja-admin-alarm-settings-v1';
+const ADMIN_ALARM_SEEN_KEY='menja-admin-alarm-seen-v1';
+function adminAlarmSettings(){
+  let saved={};
+  try { saved=JSON.parse(localStorage.getItem(ADMIN_ALARM_SETTINGS_KEY)||'{}'); } catch (_) {}
+  return {enabled:saved.enabled!==false,volume:Math.min(1,Math.max(.1,Number(saved.volume)||.9))};
+}
+function saveAdminAlarmSettings(settings){
+  const clean={enabled:settings.enabled!==false,volume:Math.min(1,Math.max(.1,Number(settings.volume)||.9))};
+  try { localStorage.setItem(ADMIN_ALARM_SETTINGS_KEY,JSON.stringify(clean)); } catch (_) {}
+  return clean;
+}
+function rememberAlarmKey(key){
+  if(!key) return;
+  alarmSeenIds.add(String(key));
+  if(alarmSeenIds.size>300) alarmSeenIds=new Set([...alarmSeenIds].slice(-300));
+  try { localStorage.setItem(ADMIN_ALARM_SEEN_KEY,JSON.stringify([...alarmSeenIds])); } catch (_) {}
+}
+function alarmKeyForNotification(n){
+  if(!n) return '';
+  if(n.source_message_id) return 'chat:'+n.source_message_id;
+  if(n.id) return 'notification:'+n.id;
+  return '';
+}
+function alarmTypeForNotification(n){
+  const text=`${n?.title||''} ${n?.body||''}`.toLowerCase();
+  if(/nuovo ordine/.test(text)) return 'ordine';
+  if(/registrazione|da approvare/.test(text)) return 'registrazione';
+  if(/messaggio|chat/.test(text)) return 'chat';
+  if(/menja club/.test(text)) return 'menja-club';
+  if(/domani|promemoria/.test(text)) return 'promemoria';
+  return 'generale';
+}
+async function unlockAdminAlarmAudio(){
+  const AudioCtor=window.AudioContext||window.webkitAudioContext;
+  if(!AudioCtor) return false;
+  if(!alarmAudioContext) alarmAudioContext=new AudioCtor();
+  if(alarmAudioContext.state==='suspended') await alarmAudioContext.resume().catch(()=>{});
+  return alarmAudioContext.state==='running';
+}
+function installAdminAlarmUnlock(){
+  const unlock=()=>{ if(isAdmin()&&adminAlarmSettings().enabled) void unlockAdminAlarmAudio(); };
+  window.addEventListener('pointerdown',unlock,{passive:true});
+  window.addEventListener('keydown',unlock);
+  window.addEventListener('touchstart',unlock,{passive:true});
+}
+function removeAdminAlarmBanner(){ document.getElementById('adminAlarmBanner')?.remove(); }
+function showAdminAlarmBanner(info,needsUnlock=false){
+  removeAdminAlarmBanner();
+  const sectionName=/^[a-z-]+$/.test(info?.section||'')?info.section:'dashboard';
+  const banner=document.createElement('div');
+  banner.id='adminAlarmBanner';
+  banner.className='admin-alarm-banner';
+  banner.setAttribute('role','alert');
+  banner.innerHTML=`<div class="admin-alarm-copy"><strong>${esc(info?.title||'Nuova notifica')}</strong><span>${esc(info?.body||'Hai una nuova notifica da controllare.')}</span>${needsUnlock?'<small>Tocca “Fai suonare ora” per sbloccare l’audio su questo dispositivo.</small>':'<small>Due sirene, poi si ferma da solo. La notifica resta da leggere.</small>'}</div><div class="admin-alarm-actions">${needsUnlock?'<button type="button" class="primary" data-alarm-play>Fai suonare ora</button>':''}<button type="button" class="primary" data-alarm-open>Apri</button><button type="button" data-alarm-stop>Ferma allarme</button></div>`;
+  document.body.appendChild(banner);
+  banner.querySelector('[data-alarm-open]').onclick=()=>openAdminAlarmTarget(sectionName);
+  banner.querySelector('[data-alarm-stop]').onclick=()=>stopAdminAlarm(true);
+  banner.querySelector('[data-alarm-play]')?.addEventListener('click',async()=>{ await unlockAdminAlarmAudio(); if(alarmCurrent) void startAdminAlarmSound(alarmCurrent); });
+}
+function stopAdminAlarm(removeBanner=false){
+  clearTimeout(alarmTimer); alarmTimer=null;
+  alarmNodes.forEach(node=>{ try { node.stop?.(); } catch (_) {} try { node.disconnect?.(); } catch (_) {} });
+  alarmNodes=[]; alarmActive=false;
+  try { navigator.vibrate?.(0); } catch (_) {}
+  if(removeBanner){ alarmCurrent=null; removeAdminAlarmBanner(); }
+}
+async function startAdminAlarmSound(info){
+  if(!isAdmin()||!adminAlarmSettings().enabled) return false;
+  stopAdminAlarm(false);
+  alarmCurrent=info;
+  showAdminAlarmBanner(info,false);
+  const unlocked=await unlockAdminAlarmAudio();
+  if(!unlocked){ showAdminAlarmBanner(info,true); return false; }
+  const ctx=alarmAudioContext;
+  const settings=adminAlarmSettings();
+  const master=ctx.createGain();
+  master.gain.setValueAtTime(Math.max(.08,settings.volume*.72),ctx.currentTime);
+  const compressor=ctx.createDynamicsCompressor();
+  compressor.threshold.value=-12; compressor.knee.value=18; compressor.ratio.value=8; compressor.attack.value=.003; compressor.release.value=.18;
+  master.connect(compressor); compressor.connect(ctx.destination);
+  alarmNodes.push(master,compressor);
+  alarmActive=true;
+  // Un ciclo = salita + discesa (1,55 s). Esattamente 2 cicli, poi stop automatico.
+  const cycleSeconds=1.55, cycles=2, startAt=ctx.currentTime+.03;
+  for(let cycle=0;cycle<cycles;cycle++){
+    const t=startAt+cycle*cycleSeconds;
+    const osc=ctx.createOscillator();
+    const gain=ctx.createGain();
+    osc.type='triangle';
+    osc.frequency.setValueAtTime(620,t);
+    osc.frequency.exponentialRampToValueAtTime(1320,t+.72);
+    osc.frequency.exponentialRampToValueAtTime(620,t+cycleSeconds-.08);
+    gain.gain.setValueAtTime(0,t);
+    gain.gain.linearRampToValueAtTime(1,t+.05);
+    gain.gain.setValueAtTime(1,t+cycleSeconds-.12);
+    gain.gain.linearRampToValueAtTime(0,t+cycleSeconds);
+    osc.connect(gain); gain.connect(master);
+    osc.start(t); osc.stop(t+cycleSeconds+.03);
+    alarmNodes.push(osc,gain);
+    const overtone=ctx.createOscillator();
+    const overtoneGain=ctx.createGain();
+    overtone.type='sine';
+    overtone.frequency.setValueAtTime(1240,t);
+    overtone.frequency.exponentialRampToValueAtTime(2640,t+.72);
+    overtone.frequency.exponentialRampToValueAtTime(1240,t+cycleSeconds-.08);
+    overtoneGain.gain.setValueAtTime(0,t);
+    overtoneGain.gain.linearRampToValueAtTime(.28,t+.05);
+    overtoneGain.gain.setValueAtTime(.28,t+cycleSeconds-.12);
+    overtoneGain.gain.linearRampToValueAtTime(0,t+cycleSeconds);
+    overtone.connect(overtoneGain); overtoneGain.connect(master);
+    overtone.start(t); overtone.stop(t+cycleSeconds+.03);
+    alarmNodes.push(overtone,overtoneGain);
+  }
+  try { navigator.vibrate?.([500,180,500,180,500,180,500]); } catch (_) {}
+  alarmTimer=setTimeout(()=>stopAdminAlarm(true),(cycles*cycleSeconds+.25)*1000);
+  return true;
+}
+function triggerAdminAlarm(info){
+  if(!isAdmin()||!adminAlarmSettings().enabled) return false;
+  const key=String(info?.key||'');
+  if(key){
+    if(alarmSeenIds.has(key)) return false;
+    rememberAlarmKey(key);
+  }
+  const clean={title:String(info?.title||'Nuova notifica').slice(0,100),body:String(info?.body||'Hai una nuova notifica da controllare.').slice(0,240),section:/^[a-z-]+$/.test(info?.section||'')?info.section:'dashboard',key};
+  void startAdminAlarmSound(clean);
+  return true;
+}
+function maybeTriggerAdminAlarmForNotification(n,options={}){
+  if(!isAdmin()||!n||n.recipient_role!=='admin'||n.read_at) return false;
+  const key=alarmKeyForNotification(n);
+  if(options.baseline){ rememberAlarmKey(key); return false; }
+  if(Date.now()<alarmOwnActionUntil&&/conflitto data di nascita/i.test(n.title||'')){ rememberAlarmKey(key); return false; }
+  return triggerAdminAlarm({key,title:n.title||'Nuova notifica',body:n.body||'',section:n.link_section||'dashboard'});
+}
+function processAdminAlarmNotifications(){
+  if(!isAdmin()){ alarmBaselineReady=false; return; }
+  const rows=(state.notifications||[]).filter(n=>n.recipient_role==='admin'&&!n.read_at);
+  if(!alarmBaselineReady){
+    rows.forEach(n=>rememberAlarmKey(alarmKeyForNotification(n)));
+    alarmBaselineReady=true;
+    return;
+  }
+  const fresh=rows.filter(n=>{ const key=alarmKeyForNotification(n); return key&&!alarmSeenIds.has(key); })
+    .sort((a,b)=>new Date(a.created_at||0)-new Date(b.created_at||0));
+  if(!fresh.length) return;
+  const actionable=fresh.filter(n=>!(Date.now()<alarmOwnActionUntil&&/conflitto data di nascita/i.test(n.title||'')));
+  fresh.filter(n=>!actionable.includes(n)).forEach(n=>rememberAlarmKey(alarmKeyForNotification(n)));
+  if(!actionable.length) return;
+  const latest=actionable[actionable.length-1];
+  actionable.slice(0,-1).forEach(n=>rememberAlarmKey(alarmKeyForNotification(n)));
+  maybeTriggerAdminAlarmForNotification(latest);
+}
+function openAdminAlarmTarget(sectionName='dashboard'){
+  stopAdminAlarm(true);
+  closeModal();
+  go(/^[a-z-]+$/.test(sectionName||'')?sectionName:'dashboard');
+}
+function adminAlarmSettingsButton(){ return isAdmin()?`<button onclick="openAdminAlarmSettings()">${navIcon('notifications')}<span>Allarme notifiche</span></button>`:''; }
+function openAdminAlarmSettings(){
+  if(!isAdmin()) return;
+  const settings=adminAlarmSettings();
+  openModal('Allarme notifiche',`<div class="form admin-alarm-settings">
+    <p class="muted modal-intro">Per nuovi ordini, clienti da approvare, chat e altre notifiche admin: <strong>esattamente 2 sirene forti</strong>, poi l’allarme si ferma da solo. La notifica resta in Dashboard/Avvisi con badge finché non la leggi o la gestisci.</p>
+    <label class="approval-choice"><input id="adminAlarmEnabled" type="checkbox" ${settings.enabled?'checked':''}> Attiva suono allarme su questo dispositivo</label>
+    <label>Volume allarme <span id="adminAlarmVolumeLabel">${Math.round(settings.volume*100)}%</span><input id="adminAlarmVolume" type="range" min="10" max="100" step="5" value="${Math.round(settings.volume*100)}"></label>
+    <div class="row"><button type="button" class="primary" id="adminAlarmTest">Prova allarme</button><button type="button" id="adminAlarmStop">Ferma allarme</button></div>
+    <div class="notice"><strong>App chiusa:</strong> la push resta visibile finché non la tocchi o la chiudi e vibra a lungo, ma il suono dipende da Android/Windows: volume notifiche, suoneria scelta per Menja i Mut/Chrome, silenzioso e Non disturbare. L’app non può bypassare silenzioso o Non disturbare. Per sentirla forte imposta nelle impostazioni del telefono/computer una suoneria alta per questa app/browser e consenti le notifiche urgenti.</div>
+    <p class="muted">La prima volta tocca Prova allarme: il browser richiede un tuo tocco per sbloccare l’audio. Poi, con app aperta, le nuove notifiche suonano automaticamente.</p>
+  </div>`);
+  const enabled=$('#adminAlarmEnabled'), volume=$('#adminAlarmVolume'), label=$('#adminAlarmVolumeLabel');
+  const save=()=>{ saveAdminAlarmSettings({enabled:enabled.checked,volume:Number(volume.value)/100}); label.textContent=volume.value+'%'; if(!enabled.checked) stopAdminAlarm(true); };
+  enabled.onchange=async()=>{ save(); if(enabled.checked) await unlockAdminAlarmAudio(); };
+  volume.oninput=save;
+  $('#adminAlarmStop').onclick=()=>stopAdminAlarm(true);
+  $('#adminAlarmTest').onclick=async()=>{
+    save();
+    if(!enabled.checked) return toast('Attiva prima il suono allarme.');
+    await unlockAdminAlarmAudio();
+    triggerAdminAlarm({key:'test:'+Date.now(),title:'Prova allarme Menja i Mut',body:'Due sirene forti, poi stop automatico.',section:'dashboard'});
+  };
+}
 
 function normalizedProductText(value){
   return String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
@@ -284,7 +478,7 @@ async function loadData(){
   try{ await loadDataInner(); } finally { loadInFlight=false; if(loadQueued){loadQueued=false; setTimeout(()=>loadData().then(()=>{if(!isInteracting())render();}),60);} }
 }
 async function loadDataInner(){
-  if(!HAS_SUPABASE){ saveDemo(); return; }
+  if(!HAS_SUPABASE){ saveDemo(); processAdminAlarmNotifications(); return; }
   fidelityMigrationMissing = false;
   menjaClubMigrationMissing = false;
   pricingMigrationMissing = false;
@@ -323,16 +517,17 @@ async function loadDataInner(){
   state.products=sortedProducts();
   const realFailed=failed.filter(([t])=>!OPTIONAL_TABLES.has(t)).map(([t])=>t);
   dataLoadError=realFailed.length?('Alcuni dati non sono stati aggiornati ('+realFailed.join(', ')+'). Controlla la connessione e premi Aggiorna.'):'';
+  processAdminAlarmNotifications();
 }
 async function dbInsert(table,row){
   row = {...row};
   if(!HAS_SUPABASE){
     row.id = row.id || uid(); row.created_at = row.created_at || new Date().toISOString();
-    state[table].push(row); saveDemo(); return row;
+    state[table].push(row); if(table==='notifications'&&isAdmin()) rememberAlarmKey(alarmKeyForNotification(row)); saveDemo(); return row;
   }
   const {data,error} = await sb.from(table).insert(row).select().single();
   if(error) throw error;
-  state[table].push(data); return data;
+  state[table].push(data); if(table==='notifications'&&isAdmin()) rememberAlarmKey(alarmKeyForNotification(data)); return data;
 }
 async function dbUpdate(table,id,patch){
   if(!HAS_SUPABASE){
@@ -366,12 +561,17 @@ function dataFingerprint(){
   }).join('|')+'|chat:'+unreadChat()+'|notif:'+unreadNotifications();
 }
 async function init(){
+  installAdminAlarmUnlock();
   window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstallPrompt=e;});
   window.addEventListener('offline',()=>toast('Sei offline: i dati mostrati potrebbero non essere aggiornati e le modifiche richiedono connessione.'));
   window.addEventListener('online',async()=>{toast('Connessione ripristinata.'); if(user&&profile?.approved){await loadData(); if(!isInteracting()) render();}});
   if('serviceWorker' in navigator){
     navigator.serviceWorker.addEventListener('message',e=>{
-      if(e.data?.type==='menja-notification' && profile?.approved){ const target=/^[a-z-]+$/.test(e.data.section||'')?e.data.section:'dashboard'; go(target); }
+      if(e.data?.type==='menja-notification' && profile?.approved){ stopAdminAlarm(true); const target=/^[a-z-]+$/.test(e.data.section||'')?e.data.section:'dashboard'; go(target); }
+      if(e.data?.type==='menja-push-alarm' && isAdmin()){
+        const key=e.data.notificationId?'notification:'+e.data.notificationId:(e.data.tag?'push:'+e.data.tag:'');
+        triggerAdminAlarm({key,title:e.data.title||'Nuova notifica',body:e.data.body||'',section:e.data.section||'dashboard'});
+      }
       if(e.data?.type==='menja-push-subscription-changed') void syncPushSubscription(true);
     });
     navigator.serviceWorker.register('sw.js').then(()=>updatePushButtons()).catch(()=>{});
@@ -398,7 +598,7 @@ async function init(){
     return;
   }
   clearInterval(pollTimer);
-  pollTimer=setInterval(async()=>{ if(user && profile && !profile.approved && !document.hidden && navigator.onLine!==false){ try{await refresh(false);}catch(_){} return; } if(user && profile?.approved && !document.hidden && navigator.onLine!==false) { const before=unreadChat(); const beforeFp=dataFingerprint(); await loadData(); const changed=dataFingerprint()!==beforeFp; if(unreadChat()>before) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); if(changed && !isInteracting()) render(); else if(changed) updateBadges(); } },20000);
+  pollTimer=setInterval(async()=>{ if(user && profile && !profile.approved && !document.hidden && navigator.onLine!==false){ try{await refresh(false);}catch(_){} return; } if(user && profile?.approved && !document.hidden && navigator.onLine!==false) { const before=unreadChat(); const beforeFp=dataFingerprint(); await loadData(); const changed=dataFingerprint()!==beforeFp; if(unreadChat()>before&&!isAdmin()) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); if(changed && !isInteracting()) render(); else if(changed) updateBadges(); } },20000);
 }
 
 function isValidCustomerPhone(value){
@@ -464,6 +664,7 @@ function accountEmail(){ return profile?.email||user?.email||myCustomer()?.email
 function accountRole(){ if(isAdmin()) return 'Amministratore'; if(profile?.role==='admin') return 'Amministratore in attesa'; return myCustomer()?.type==='azienda'||profile?.customer_type==='azienda'?'Cliente azienda':'Cliente privato'; }
 function logoutButton(className='logout-btn',label='Esci / Cambia account'){ return `<button type="button" class="${className}" onclick="logout()" aria-label="Esci e cambia account">${navIcon('logout')}<span>${esc(label)}</span></button>`; }
 async function logout(){
+  stopAdminAlarm(true); alarmBaselineReady=false;
   closeModal();
   lockWarehouseMovements(false);
   try{ await releasePushAssociation(); }catch(err){ console.warn('Scollegamento push',err); }
@@ -614,7 +815,7 @@ function openMoreMenu(){
   openModal(isAdmin()?'Menu Menja i Mut':'La mia area',`<div class="more-profile"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>
   ${logoutButton('logout-btn logout-btn-large')}
   <div class="more-grid">${items.map(([id,label])=>`<button class="more-item ${section===id?'active':''}" data-more-section="${id}">${navIcon(id)}<span>${esc(label)}</span>${navBadge(id)?`<span class="badge">${navBadge(id)}</span>`:''}</button>`).join('')}</div>
-  <div class="more-actions"><button onclick="closeModal();showNotifications()">${navIcon('notifications')}<span>Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</span></button><button onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button></div>`);
+  <div class="more-actions"><button onclick="closeModal();showNotifications()">${navIcon('notifications')}<span>Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</span></button><button onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button>${adminAlarmSettingsButton()}</div>`);
   updatePushButtons();
   document.querySelectorAll('[data-more-section]').forEach(b=>b.onclick=()=>{closeModal();section=b.dataset.moreSection;render();window.scrollTo({top:0,behavior:'smooth'});});
 }
@@ -641,7 +842,7 @@ function render(){
       <p>${isAdmin()?'Amministratore':esc(myCustomer()?.name||profile.full_name||'Cliente')}</p></div>
       <section class="account-card" aria-label="Account collegato"><div class="account-card-head"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>${logoutButton('logout-btn logout-btn-sidebar')}</section>
       <nav class="nav">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" aria-current="${section===id?'page':'false'}">${navIcon(id)}<span>${label}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}${id==='approvals'&&state.profiles.some(p=>!p.approved)?`<span class="badge">${state.profiles.filter(p=>!p.approved).length}</span>`:''}</button>`).join('')}</nav>
-      <div class="form"><button class="sidebar-settings" onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button class="sidebar-settings" data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button></div>
+      <div class="form"><button class="sidebar-settings" onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button class="sidebar-settings" data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button>${isAdmin()?`<button class="sidebar-settings" onclick="openAdminAlarmSettings()">${navIcon('notifications')}<span>Allarme notifiche</span></button>`:''}</div>
       <p class="muted" style="font-size:.82rem">${HAS_SUPABASE?'Dati protetti da Supabase RLS':'Modalità demo locale'}</p>
     </aside>
     <main class="main">
@@ -664,11 +865,19 @@ function setupRealtime(){
   realtimeChannel=sb.channel('menja-live')
     .on('postgres_changes',{event:'INSERT',schema:'public',table:'chat_messages'},async payload=>{
       const m=payload.new;
-      if((isAdmin()&&m.sender_role==='cliente')||(!isAdmin()&&m.sender_role==='admin'&&m.customer_id===profile.customer_id))
+      if(isAdmin()&&m.sender_role==='cliente'){
+        const alreadyReading=!document.hidden&&section==='chat'&&selectedCustomerChat===m.customer_id;
+        if(alreadyReading) rememberAlarmKey('chat:'+m.id);
+        else triggerAdminAlarm({key:'chat:'+m.id,title:'Nuovo messaggio cliente',body:String(m.body||'Hai un nuovo messaggio in chat').slice(0,180),section:'chat'});
+      } else if(!isAdmin()&&m.sender_role==='admin'&&m.customer_id===profile.customer_id) {
         notifyBrowser('Menja i Mut','Nuovo messaggio in chat');
+      }
       await loadData(); if(!isInteracting()) render(); else updateBadges();
     })
-    .on('postgres_changes',{event:'INSERT',schema:'public',table:'notifications'},async payload=>{await loadData(); if(!isInteracting()) render(); else updateBadges();})
+    .on('postgres_changes',{event:'INSERT',schema:'public',table:'notifications'},async payload=>{
+      maybeTriggerAdminAlarmForNotification(payload.new);
+      await loadData(); if(!isInteracting()) render(); else updateBadges();
+    })
     .on('postgres_changes',{event:'*',schema:'public',table:'orders'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_transactions'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_accounts'},async()=>{await loadData(); if(!isInteracting()) render();})
@@ -814,6 +1023,7 @@ function clickableCard({icon='',title,value,sub='',action,label='',cls=''}){
   return `<button type="button" class="card clickable-card ${cls}" onclick="${action}" aria-label="${esc(aria)}">${icon?navIcon(icon):''}<span class="clickable-card-body"><span class="clickable-card-title">${title}</span><span class="kpi">${value}</span>${sub?`<span class="muted clickable-card-sub">${sub}</span>`:''}</span><span class="card-chevron" aria-hidden="true">›</span></button>`;
 }
 function openNotificationSection(sectionName){
+  stopAdminAlarm(true);
   const allowed=isAdmin()
     ? ['dashboard','approvals','customers','products','orders','new-order','production','lots','ingredients','suppliers','warehouse','deliveries','invoices','haccp','fidelity','chat','stats','backup']
     : ['dashboard','new-order','orders','deliveries','invoices','fidelity','chat'];
@@ -993,6 +1203,7 @@ async function saveCustomerPrice(customerId,productId,selection,note=''){
   return dbInsert('customer_product_prices',row);
 }
 async function approveProfile(id,priceSelection=null){
+  alarmOwnActionUntil=Date.now()+15000;
   const p=state.profiles.find(x=>x.id===id); if(!p) return;
   const selection=priceSelection||{product_id:mainProduct()?.id||null,custom_unit_price:null,discount_percent:null,price_note:''};
   if(HAS_SUPABASE&&!pricingMigrationMissing){
@@ -3516,6 +3727,7 @@ function customerAlerts(){
   return `<section class="section customer-alerts"><div class="section-head"><h2>Da controllare</h2><button type="button" class="text-action" onclick="showNotifications()">Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''} <span aria-hidden="true">›</span></button></div><div class="grid">${cards.join('')}</div></section>`;
 }
 async function showNotifications(){
+  stopAdminAlarm(true);
   const rows=state.notifications.filter(n=>isAdmin()?n.recipient_role==='admin':n.recipient_role==='cliente'&&n.recipient_customer_id===profile.customer_id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
   openModal('Notifiche',rows.length?`<p class="muted modal-intro">Tocca una notifica per aprire subito la sezione collegata.</p><div class="alert-list">${rows.map(n=>`<button type="button" class="alert-row notification-row ${n.read_at?'':'unread'}" onclick="openNotificationSection('${/^[a-z-]+$/.test(n.link_section||'')?n.link_section:'dashboard'}')" aria-label="Apri notifica: ${esc(n.title)}">${isMenjaClubNotification(n)?menjaClubLogo('club-logo club-logo-notification',''):navIcon('notifications')}<span class="alert-row-body"><strong>${esc(n.title)}</strong><small>${esc(n.body||'')}</small><small>${fmtDate(n.created_at)} ${fmtTime(n.created_at)} ${n.read_at?'· letta':'· nuova'}</small></span><span class="card-chevron" aria-hidden="true">›</span></button>`).join('')}</div>`:'<div class="empty">Nessuna notifica.</div>');
   await Promise.all(rows.filter(n=>!n.read_at).map(n=>dbUpdate('notifications',n.id,{read_at:new Date().toISOString()}).catch(()=>null))); updateBadges();

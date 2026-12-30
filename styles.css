@@ -1055,3 +1055,12 @@ button:disabled{cursor:wait;opacity:.62}
   .customer-fidelity-actions button{width:100%}
 }
 @media(max-width:380px){.customer-fidelity-stats{grid-template-columns:minmax(0,1fr)}.customer-fidelity-actions{grid-template-columns:minmax(0,1fr)}}
+
+/* Allarme notifiche admin: banner persistente finché Massimo non apre/ferma */
+.admin-alarm-banner{position:fixed;z-index:120;left:50%;top:max(14px,env(safe-area-inset-top));transform:translateX(-50%);width:min(720px,calc(100vw - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px;border:2px solid #f5c542;border-radius:20px;background:linear-gradient(145deg,#3a1608,#171106 68%);color:#fff7e6;box-shadow:0 24px 70px rgba(0,0,0,.62),0 0 0 5px rgba(245,197,66,.16);animation:admin-alarm-pulse 1.55s ease-in-out 2}
+.admin-alarm-copy{display:grid;gap:3px;min-width:0}.admin-alarm-copy strong{font-size:1.16rem;line-height:1.2;overflow-wrap:anywhere}.admin-alarm-copy span{line-height:1.4;overflow-wrap:anywhere}.admin-alarm-copy small{color:#f7df9f;font-weight:750;line-height:1.35}
+.admin-alarm-actions{display:flex;flex:0 0 auto;gap:9px;flex-wrap:wrap;justify-content:flex-end}.admin-alarm-actions button{min-height:52px;padding:11px 16px;border-radius:15px;font-weight:900;white-space:nowrap}
+@keyframes admin-alarm-pulse{0%,100%{box-shadow:0 24px 70px rgba(0,0,0,.62),0 0 0 4px rgba(245,197,66,.14)}50%{box-shadow:0 24px 70px rgba(0,0,0,.62),0 0 0 12px rgba(245,197,66,.34)}}
+.admin-alarm-settings input[type="range"]{width:100%;accent-color:#d4af37;min-height:44px}.admin-alarm-settings .notice{line-height:1.55}
+@media(max-width:680px){.admin-alarm-banner{align-items:stretch;flex-direction:column;padding:15px}.admin-alarm-actions{display:grid;grid-template-columns:1fr 1fr;width:100%}.admin-alarm-actions button{width:100%;white-space:normal}.admin-alarm-actions button:only-child{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){.admin-alarm-banner{animation:none}}

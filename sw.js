@@ -1,5 +1,5 @@
-const CACHE = 'menja-i-mut-v20261230-punti-scheda1';
-const ASSETS = ['./','./index.html','./styles.css?v=20261230-punti-scheda1','./app.js?v=20261230-punti-scheda1','./config.js?v=20261230-punti-scheda1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
+const CACHE = 'menja-i-mut-v20261230-allarme-notifiche1';
+const ASSETS = ['./','./index.html','./styles.css?v=20261230-allarme-notifiche1','./app.js?v=20261230-allarme-notifiche1','./config.js?v=20261230-allarme-notifiche1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => Promise.allSettled(ASSETS.map(a => c.add(a)))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
@@ -11,22 +11,57 @@ self.addEventListener('fetch', e => {
   }).catch(async () => (await caches.match(e.request)) || (e.request.mode==='navigate' ? await caches.match('./index.html') : Response.error())));
 });
 function safeSection(value) { return /^[a-z-]+$/.test(value || '') ? value : 'dashboard'; }
+function alarmType(data) {
+  const text = `${data.title || ''} ${data.body || ''}`.toLowerCase();
+  if (/nuovo ordine/.test(text)) return 'ordine';
+  if (/registrazione|da approvare/.test(text)) return 'registrazione';
+  if (/messaggio|chat/.test(text)) return 'chat';
+  if (/menja club/.test(text)) return 'menja-club';
+  if (/domani|promemoria/.test(text)) return 'promemoria';
+  return safeSection(data.section);
+}
+function isAdminAlarm(data, type) {
+  if (data.alarm === true || data.recipient_role === 'admin' || data.recipientRole === 'admin') return true;
+  return ['ordine','registrazione','chat','menja-club','promemoria'].includes(type) &&
+    /nuovo ordine|registrazione|da approvare|nuovo messaggio cliente|richiesta menja club|ordini domani|promemoria/i.test(`${data.title || ''} ${data.body || ''}`);
+}
 self.addEventListener('push', e => {
   let data = { title: 'Menja i Mut', body: 'Hai un nuovo aggiornamento', section: 'dashboard' };
   try { data = { ...data, ...e.data.json() }; } catch (_) { try { data.body = e.data.text() || data.body; } catch (_) {} }
   const section = safeSection(data.section);
+  const type = alarmType(data);
+  const alarm = isAdminAlarm(data, type);
   const isClub = /menja club|buono compleanno|buono benvenuto/i.test(`${data.title || ''} ${data.body || ''}`);
   const url = new URL(`./index.html#${section}`, self.registration.scope).href;
-  e.waitUntil(self.registration.showNotification(String(data.title || 'Menja i Mut').slice(0, 80), {
-    body: String(data.body || '').slice(0, 240),
-    icon: new URL(isClub ? './assets/menja-club-logo.webp' : './assets/icon-192.png', self.registration.scope).href,
-    badge: new URL(isClub ? './assets/menja-club-logo.webp' : './assets/icon-192.png', self.registration.scope).href,
-    tag: data.tag || `menja-${section}`,
-    renotify: true,
-    timestamp: Number(data.timestamp) || Date.now(),
-    vibrate: [120, 60, 120],
-    data: { url, section }
-  }));
+  const notificationId = String(data.notification_id || data.notificationId || '').trim() ||
+    String(data.tag || '').replace(/^menja-/, '').match(/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i)?.[0] || '';
+  const title = String(data.title || 'Menja i Mut').slice(0, 80);
+  const body = String(data.body || '').slice(0, 240);
+  e.waitUntil((async () => {
+    // Se l'app è aperta, avvisa la pagina: lì parte la sirena WebAudio (2 cicli).
+    // A app chiusa il suono resta quello impostato da Android/Windows per l'app/browser:
+    // il service worker non può bypassare silenzioso o Non disturbare.
+    if (alarm) {
+      const list = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      list.forEach(client => client.postMessage({
+        type: 'menja-push-alarm', title, body, section,
+        tag: `menja-admin-${type}`, notificationId
+      }));
+    }
+    await self.registration.showNotification(title, {
+      body,
+      icon: new URL(isClub ? './assets/menja-club-logo.webp' : './assets/icon-192.png', self.registration.scope).href,
+      badge: new URL(isClub ? './assets/menja-club-logo.webp' : './assets/icon-192.png', self.registration.scope).href,
+      tag: alarm ? `menja-admin-${type}` : (data.tag || `menja-${section}`),
+      renotify: true,
+      requireInteraction: alarm,
+      silent: false,
+      timestamp: Number(data.timestamp) || Date.now(),
+      vibrate: alarm ? [600, 200, 600, 200, 600, 200, 600] : [120, 60, 120],
+      actions: [{ action: 'open', title: 'Apri' }],
+      data: { url, section, notificationId, alarm, type }
+    });
+  })());
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
