@@ -1,5 +1,5 @@
-const CACHE = 'menja-i-mut-v20261230-dati-obbligatori2';
-const ASSETS = ['./','./index.html','./styles.css?v=20261230-dati-obbligatori2','./app.js?v=20261230-dati-obbligatori2','./config.js?v=20261230-dati-obbligatori2','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
+const CACHE = 'menja-i-mut-v20261230-memoria-database1';
+const ASSETS = ['./','./index.html','./styles.css?v=20261230-memoria-database1','./app.js?v=20261230-memoria-database1','./config.js?v=20261230-memoria-database1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => Promise.allSettled(ASSETS.map(a => c.add(a)))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
@@ -17,14 +17,15 @@ function alarmType(data) {
   if (/registrazione|da approvare/.test(text)) return 'registrazione';
   if (/messaggio|chat/.test(text)) return 'chat';
   if (/compleanno/.test(text)) return 'compleanno';
+  if (/memoria database|spazio database/.test(text)) return 'memoria';
   if (/menja club/.test(text)) return 'menja-club';
   if (/domani|promemoria/.test(text)) return 'promemoria';
   return safeSection(data.section);
 }
 function isAdminAlarm(data, type) {
   if (data.alarm === true || data.recipient_role === 'admin' || data.recipientRole === 'admin') return true;
-  return ['ordine','registrazione','chat','menja-club','promemoria','compleanno'].includes(type) &&
-    /nuovo ordine|registrazione|da approvare|nuovo messaggio cliente|richiesta menja club|ordini domani|promemoria|compleanno oggi/i.test(`${data.title || ''} ${data.body || ''}`);
+  return ['ordine','registrazione','chat','menja-club','promemoria','compleanno','memoria'].includes(type) &&
+    /nuovo ordine|registrazione|da approvare|nuovo messaggio cliente|richiesta menja club|ordini domani|promemoria|compleanno oggi|memoria database/i.test(`${data.title || ''} ${data.body || ''}`);
 }
 self.addEventListener('push', e => {
   let data = { title: 'Menja i Mut', body: 'Hai un nuovo aggiornamento', section: 'dashboard' };

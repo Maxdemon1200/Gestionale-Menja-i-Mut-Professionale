@@ -1094,3 +1094,20 @@ button:disabled{cursor:wait;opacity:.62}
 .customer-icon-btn.is-warning{color:#ffd98a;border-color:rgba(251,191,36,.55);background:rgba(146,64,14,.22)}
 .approval-person .missing-data-wrap{justify-self:start}
 @media(max-width:640px){.complete-data-card{padding:18px}.complete-data-card .row.between{display:grid;grid-template-columns:minmax(0,1fr)}.complete-data-card .row.between button{width:100%;min-height:48px}.missing-data-solicit{min-height:38px}}
+
+/* Monitoraggio memoria database */
+.storage-monitor{overflow:hidden}
+.storage-meter{position:relative;height:18px;background:rgba(0,0,0,.55);border:1px solid var(--line);border-radius:999px;margin:16px 0 10px}
+.storage-meter span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#9a742c,var(--gold2),#f7df9f);transition:width .3s ease}
+.storage-warning .storage-meter span{background:linear-gradient(90deg,#b45309,#f59e0b,#fde68a)}
+.storage-danger .storage-meter span{background:linear-gradient(90deg,#991b1b,#ef4444,#fca5a5)}
+.storage-critical .storage-meter span{background:linear-gradient(90deg,#7f1d1d,#dc2626,#fecaca)}
+.storage-meter i{position:absolute;top:-4px;bottom:-4px;width:2px;background:rgba(255,255,255,.75);border-radius:2px}
+.storage-summary{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;margin:8px 0 12px}
+.storage-summary strong{font-size:1.7rem;color:var(--gold2)}
+.storage-tables{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0}
+.storage-tables>div{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:rgba(255,255,255,.03);display:grid;gap:2px;min-width:0}
+.storage-tables span{font-weight:700;overflow-wrap:anywhere}
+.storage-tables small{color:var(--muted)}
+.storage-note{line-height:1.5}
+@media(max-width:560px){.storage-tables{grid-template-columns:1fr 1fr}.storage-summary strong{font-size:1.45rem}}

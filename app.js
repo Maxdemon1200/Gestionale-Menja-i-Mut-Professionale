@@ -12,6 +12,7 @@ let suppliersMigrationMissing = false;
 let orderReminderMigrationMissing = false;
 let auditMigrationMissing = false;
 let dataTruncatedTables = [];
+let databaseStorageStatus=null, databaseStorageLoading=false, databaseStorageError='', databaseStorageFetchedAt=0;
 let loadInFlight=false, loadQueued=false, dataLoadError='', authDraft={}, completeDataDraft=null, completeDataError='';
 let deferredInstallPrompt = null;
 let pushStatus = 'unknown';
@@ -358,6 +359,7 @@ function openAdminAlarmTarget(sectionName='dashboard'){
   go(/^[a-z-]+$/.test(sectionName||'')?sectionName:'dashboard');
 }
 function adminAlarmSettingsButton(){ return isAdmin()?`<button onclick="openAdminAlarmSettings()">${navIcon('notifications')}<span>Allarme notifiche</span></button>`:''; }
+function adminStorageSettingsButton(){ return isAdmin()?`<button onclick="openDatabaseStorageDetails()">${navIcon('warehouse')}<span>Spazio database${databaseStorageStatus&&Number(databaseStorageStatus.percent)>=70?' · '+formatStoragePercent(databaseStorageStatus.percent):''}</span></button>`:''; }
 function openAdminAlarmSettings(){
   if(!isAdmin()) return;
   const settings=adminAlarmSettings();
@@ -607,6 +609,7 @@ async function loadDataInner(){
   const realFailed=failed.filter(([t])=>!OPTIONAL_TABLES.has(t)).map(([t])=>t);
   dataLoadError=realFailed.length?('Alcuni dati non sono stati aggiornati ('+realFailed.join(', ')+'). Controlla la connessione e premi Aggiorna.'):'';
   processAdminAlarmNotifications();
+  if(isAdmin()) void loadDatabaseStorageStatus(false);
 }
 async function dbInsert(table,row){
   row = {...row};
@@ -1064,7 +1067,7 @@ function openMoreMenu(){
   openModal(isAdmin()?'Menu Menja i Mut':'La mia area',`<div class="more-profile"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>
   ${logoutButton('logout-btn logout-btn-large')}
   <div class="more-grid">${items.map(([id,label])=>`<button class="more-item ${section===id?'active':''}" data-more-section="${id}">${navIcon(id)}<span>${esc(label)}</span>${navBadge(id)?`<span class="badge">${navBadge(id)}</span>`:''}</button>`).join('')}</div>
-  <div class="more-actions"><button onclick="closeModal();showNotifications()">${navIcon('notifications')}<span>Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</span></button><button onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button>${adminAlarmSettingsButton()}</div>`,{modalClass:'more-menu-modal'});
+  <div class="more-actions"><button onclick="closeModal();showNotifications()">${navIcon('notifications')}<span>Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</span></button><button onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button>${adminAlarmSettingsButton()}${adminStorageSettingsButton()}</div>`,{modalClass:'more-menu-modal'});
   restoreMoreMenuScroll();
   updatePushButtons();
   document.querySelectorAll('[data-more-section]').forEach(b=>b.onclick=()=>{rememberMoreMenuScroll();closeModal();section=b.dataset.moreSection;render();window.scrollTo({top:0,behavior:'smooth'});});
@@ -1094,7 +1097,7 @@ function render(){
       <p>${isAdmin()?'Amministratore':esc(myCustomer()?.name||profile.full_name||'Cliente')}</p></div>
       <section class="account-card" aria-label="Account collegato"><div class="account-card-head"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>${logoutButton('logout-btn logout-btn-sidebar')}</section>
       <nav class="nav">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" aria-current="${section===id?'page':'false'}">${navIcon(id)}<span>${label}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}${id==='approvals'&&state.profiles.some(p=>!p.approved)?`<span class="badge">${state.profiles.filter(p=>!p.approved).length}</span>`:''}</button>`).join('')}</nav>
-      <div class="form"><button class="sidebar-settings" onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button class="sidebar-settings" data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button>${isAdmin()?`<button class="sidebar-settings" onclick="openAdminAlarmSettings()">${navIcon('notifications')}<span>Allarme notifiche</span></button>`:''}</div>
+      <div class="form"><button class="sidebar-settings" onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button class="sidebar-settings" data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button>${isAdmin()?`<button class="sidebar-settings" onclick="openAdminAlarmSettings()">${navIcon('notifications')}<span>Allarme notifiche</span></button><button class="sidebar-settings" onclick="openDatabaseStorageDetails()">${navIcon('warehouse')}<span>Spazio database${databaseStorageStatus&&Number(databaseStorageStatus.percent)>=70?' · '+formatStoragePercent(databaseStorageStatus.percent):''}</span></button>`:''}</div>
       <p class="muted" style="font-size:.82rem">${HAS_SUPABASE?'Dati protetti da Supabase RLS':'Modalità demo locale'}</p>
     </aside>
     <main class="main">
@@ -1238,6 +1241,73 @@ function adjustQty(delta){
   input.dispatchEvent(new Event('input',{bubbles:true})); input.focus();
 }
 
+/* ---------- Monitoraggio memoria database Supabase ---------- */
+const DATABASE_STORAGE_LIMIT_BYTES=524288000; // riferimento Free: 500 MB
+function formatStorageMb(v){ const n=Number(v); if(!Number.isFinite(n)) return '—'; return n.toLocaleString('it-IT',{minimumFractionDigits:n<10?1:0,maximumFractionDigits:1})+' MB'; }
+function formatStoragePercent(v){ const n=Number(v); if(!Number.isFinite(n)) return '—'; return n.toLocaleString('it-IT',{minimumFractionDigits:n<10?1:0,maximumFractionDigits:1})+'%'; }
+function storageThresholdForPercent(percent){ const n=Number(percent)||0; return n>=95?95:n>=85?85:n>=70?70:0; }
+function storageAdvice(threshold){
+  if(threshold>=95) return 'Intervieni subito: backup completo, archiviazione/pulizia dello storico e valutazione del piano Supabase prima del blocco.';
+  if(threshold>=85) return 'Esporta un backup, archivia o pulisci lo storico non necessario e prepara la paginazione. Piano a pagamento solo se serve davvero.';
+  if(threshold>=70) return 'Controlla le tabelle più grandi e prepara archiviazione/paginazione di notifiche, chat e storico vecchi.';
+  return 'Spazio sotto controllo. Gli avvisi automatici partiranno al 70%, 85% e 95%.';
+}
+function demoDatabaseStorageStatus(){
+  let bytes=0; try{ bytes=new Blob([JSON.stringify(state||{})]).size; }catch(_){ bytes=JSON.stringify(state||{}).length; }
+  const percent=Math.round(bytes*10000/DATABASE_STORAGE_LIMIT_BYTES)/100;
+  const tables=TABLES.map(t=>({table_name:t,total_bytes:JSON.stringify(state[t]||[]).length,estimated_rows:(state[t]||[]).length})).sort((a,b)=>b.total_bytes-a.total_bytes).slice(0,12);
+  return {database_bytes:bytes,public_schema_bytes:bytes,limit_bytes:DATABASE_STORAGE_LIMIT_BYTES,limit_mb:500,used_mb:bytes/1048576,public_schema_mb:bytes/1048576,remaining_mb:Math.max(0,(DATABASE_STORAGE_LIMIT_BYTES-bytes)/1048576),percent,threshold:storageThresholdForPercent(percent),tables,checked_at:new Date().toISOString(),demo:true};
+}
+async function loadDatabaseStorageStatus(force=false){
+  if(!isAdmin()||databaseStorageLoading) return databaseStorageStatus;
+  if(!force&&databaseStorageStatus&&Date.now()-databaseStorageFetchedAt<3600000) return databaseStorageStatus;
+  databaseStorageLoading=true;
+  try{
+    if(!HAS_SUPABASE){ databaseStorageStatus=demoDatabaseStorageStatus(); databaseStorageError=''; }
+    else{
+      const {data,error}=await sb.rpc('admin_database_storage_status',{p_limit_bytes:DATABASE_STORAGE_LIMIT_BYTES});
+      if(error) throw error;
+      databaseStorageStatus=data; databaseStorageError='';
+    }
+    databaseStorageFetchedAt=Date.now();
+  }catch(err){
+    databaseStorageError=/function|schema cache|PGRST202/i.test(err?.message||'')
+      ? 'Monitoraggio memoria da attivare: esegui la migrazione Supabase 20261230_monitoraggio_memoria_database.sql.'
+      : 'Controllo memoria non riuscito: '+(err?.message||err);
+  }finally{
+    databaseStorageLoading=false;
+    if(profile&&isAdmin()&&['dashboard','backup'].includes(section)&&!isInteracting()) render();
+  }
+  return databaseStorageStatus;
+}
+async function refreshDatabaseStorage(){ await loadDatabaseStorageStatus(true); if(databaseStorageError) toast(databaseStorageError); else toast('Spazio database aggiornato: '+formatStoragePercent(databaseStorageStatus?.percent)+'.'); render(); }
+function databaseStorageSection(detailed=false){
+  if(!isAdmin()) return '';
+  const st=databaseStorageStatus;
+  if(!st){
+    return `<section class="section storage-monitor"><div class="section-head"><div><span class="eyebrow">Supabase gratuito</span><h2>Memoria database</h2><p class="muted">${databaseStorageError?esc(databaseStorageError):'Controllo dello spazio in corso…'}</p></div><button onclick="refreshDatabaseStorage()">Controlla ora</button></div></section>`;
+  }
+  const percent=Math.max(0,Number(st.percent)||0), threshold=storageThresholdForPercent(percent);
+  const cls=threshold>=95?'storage-critical':threshold>=85?'storage-danger':threshold>=70?'storage-warning':'storage-ok';
+  const tables=Array.isArray(st.tables)?st.tables:[];
+  const top=tables.slice(0,detailed?12:5);
+  return `<section class="section storage-monitor ${cls}">
+    <div class="section-head"><div><span class="eyebrow">Supabase gratuito · controllo giornaliero</span><h2>Memoria database</h2>
+    <p class="muted"><strong>${formatStorageMb(st.used_mb)} su ${formatStorageMb(st.limit_mb)}</strong> di riferimento Free · restano circa ${formatStorageMb(st.remaining_mb)}</p></div>
+    <div class="row"><button onclick="refreshDatabaseStorage()">Aggiorna</button>${detailed?'':`<button class="primary" onclick="openDatabaseStorageDetails()">Dettagli</button>`}</div></div>
+    <div class="storage-meter" role="meter" aria-label="Memoria database utilizzata" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100,Math.round(percent))}"><span style="width:${Math.min(100,percent)}%"></span><i style="left:70%" title="Avviso 70%"></i><i style="left:85%" title="Avviso 85%"></i><i style="left:95%" title="Avviso 95%"></i></div>
+    <div class="storage-summary"><strong>${formatStoragePercent(percent)}</strong><span>${threshold?('Soglia '+threshold+'% superata'):'Sotto la soglia di avviso del 70%'}</span><span>Avvisi automatici: 70% · 85% · 95%</span></div>
+    <p class="${threshold?'notice error':'muted'}">${esc(storageAdvice(threshold))}</p>
+    ${top.length?`<div class="storage-tables">${top.map(t=>`<div><span>${esc(t.table_name)}</span><strong>${formatStorageMb(Number(t.total_bytes||0)/1048576)}</strong><small>${Number(t.estimated_rows||0).toLocaleString('it-IT')} righe stimate</small></div>`).join('')}</div>`:''}
+    <p class="muted storage-note">Stima rispetto al riferimento Free di 500 MB: il limite reale dipende dal piano Supabase attivo. Il calcolo include tabelle, indici e schemi di sistema/auth; non include file Storage, banda o backup.${st.demo?' In demo è stimato dai dati locali.':''}</p>
+  </section>`;
+}
+async function openDatabaseStorageDetails(){
+  if(!isAdmin()) return;
+  if(!databaseStorageStatus) await loadDatabaseStorageStatus(true);
+  openModal('Spazio database Supabase',databaseStorageSection(true)+`<div class="notice"><strong>Come ti avviso:</strong> controllo automatico ogni giorno alle 08:00 Europe/Rome. Al 70%, 85% e 95% ricevi notifica in Dashboard, push e, ad app aperta, allarme con 2 sirene. Massimo un avviso per soglia al mese, così non ti riempio di notifiche.</div>`);
+}
+
 function viewDashboard(){
   const orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
   const revenue=orders.filter(o=>o.status!=='annullato').reduce((a,o)=>a+Number(o.total||0),0);
@@ -1278,7 +1348,7 @@ function viewDashboard(){
     ${clickableCard({icon:'notifications',title:'Avvisi',value:dashboardAlertItems().filter(i=>Number(i.value)>0).length+unreadNotifications(),sub:'scorte, approvazioni e notifiche',action:'openDashboardAlerts()',label:'Apri avvisi e cose da fare',cls:'kpi-card alert-kpi'})}
     ${clickableCard({icon:'chat',title:'Messaggi non letti',value:unreadChat(),sub:'apri le chat clienti',action:"go('chat')",label:'Apri chat clienti',cls:'kpi-card'})}
   </div>
-  ${birthdaysTodaySection()}${tomorrowOrdersSection()}${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
+  ${databaseStorageSection()}${birthdaysTodaySection()}${tomorrowOrdersSection()}${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
   ${ordersTable(orders.slice(0,8))}</section>`;
 }
 function go(s){ closeSidebar(); section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); }
@@ -1424,7 +1494,8 @@ function dashboardAlertItems(){
     {icon:'lots',title:'Lotti in scadenza',value:expiring,sub:'entro 7 giorni o scaduti',action:"go('lots')"},
     {icon:'ingredients',title:'Ingredienti sotto soglia',value:lowIngredients,sub:'da controllare o riordinare',action:"go('ingredients')"},
     {icon:'invoices',title:'Da incassare',value:euro(unpaidSummary.residual),sub:unpaidSummary.openCount+' ordini/fatture da saldare',action:"goOrdersPaymentFiltered('da_pagare')"},
-    {icon:'fidelity',logo:'menja-club',title:'Menja Club',value:menjaClubRequests().length,sub:'richieste privati da attivare',action:"go('fidelity')"}
+    {icon:'fidelity',logo:'menja-club',title:'Menja Club',value:menjaClubRequests().length,sub:'richieste privati da attivare',action:"go('fidelity')"},
+    {icon:'warehouse',title:'Memoria database',value:databaseStorageStatus&&Number(databaseStorageStatus.percent)>=70?formatStoragePercent(databaseStorageStatus.percent):0,sub:databaseStorageStatus?formatStorageMb(databaseStorageStatus.used_mb)+' su '+formatStorageMb(databaseStorageStatus.limit_mb)+' di riferimento Free · avvisi 70/85/95%':'controllo spazio Supabase in corso',action:'openDatabaseStorageDetails()'}
   ];
 }
 function openDashboardAlerts(){
@@ -3244,7 +3315,7 @@ function viewStats(){
   ${costMarginCards(orders,basesSold)}<section class="section"><h2>Clienti per valore ordini</h2>${table(['Cliente','Tipo','Valore'],Object.entries(byCustomer).sort((a,b)=>b[1]-a[1]).map(([id,v])=>`<tr><td>${esc(customerName(id))}</td><td>${esc(state.customers.find(c=>c.id===id)?.type||'')}</td><td>${euro(v)}</td></tr>`))}</section>`;
 }
 function viewBackup(){
-  return `<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
+  return `${databaseStorageSection(true)}<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
   ${dataTruncatedTables.length?`<div class="notice error">Attenzione: alcune tabelle superano 2.000 righe (${esc(dataTruncatedTables.join(', '))}); l’app mostra le più recenti e il backup JSON potrebbe non essere completo. Usa anche i backup Supabase.</div>`:''}<div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
   <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity e il Menja Club sono visibili solo ai clienti privati e solo per i propri punti, richieste e buoni; le aziende sono bloccate in interfaccia, RLS e funzioni database; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
