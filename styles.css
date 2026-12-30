@@ -1064,3 +1064,14 @@ button:disabled{cursor:wait;opacity:.62}
 .admin-alarm-settings input[type="range"]{width:100%;accent-color:#d4af37;min-height:44px}.admin-alarm-settings .notice{line-height:1.55}
 @media(max-width:680px){.admin-alarm-banner{align-items:stretch;flex-direction:column;padding:15px}.admin-alarm-actions{display:grid;grid-template-columns:1fr 1fr;width:100%}.admin-alarm-actions button{width:100%;white-space:normal}.admin-alarm-actions button:only-child{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){.admin-alarm-banner{animation:none}}
+
+/* Compleanni oggi: solo Menja Club attivi */
+.birthdays-today{border-color:rgba(232,200,119,.45)}
+.birthday-card{display:flex;flex-direction:column;gap:12px}
+.birthday-card-head{display:flex;gap:12px;align-items:flex-start;min-width:0}
+.birthday-card-head>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.birthday-card-head strong{overflow-wrap:anywhere}
+.birthday-card-head span{color:var(--muted2);line-height:1.35;overflow-wrap:anywhere}
+.birthday-cake{font-size:1.7rem;line-height:1;flex:0 0 auto}
+.birthday-actions{flex-wrap:wrap;margin-top:6px}
+.birthday-notification{cursor:default;padding-right:14px}

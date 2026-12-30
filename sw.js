@@ -1,5 +1,5 @@
-const CACHE = 'menja-i-mut-v20261230-allarme-notifiche1';
-const ASSETS = ['./','./index.html','./styles.css?v=20261230-allarme-notifiche1','./app.js?v=20261230-allarme-notifiche1','./config.js?v=20261230-allarme-notifiche1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
+const CACHE = 'menja-i-mut-v20261230-compleanni-club1';
+const ASSETS = ['./','./index.html','./styles.css?v=20261230-compleanni-club1','./app.js?v=20261230-compleanni-club1','./config.js?v=20261230-compleanni-club1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => Promise.allSettled(ASSETS.map(a => c.add(a)))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
@@ -16,14 +16,15 @@ function alarmType(data) {
   if (/nuovo ordine/.test(text)) return 'ordine';
   if (/registrazione|da approvare/.test(text)) return 'registrazione';
   if (/messaggio|chat/.test(text)) return 'chat';
+  if (/compleanno/.test(text)) return 'compleanno';
   if (/menja club/.test(text)) return 'menja-club';
   if (/domani|promemoria/.test(text)) return 'promemoria';
   return safeSection(data.section);
 }
 function isAdminAlarm(data, type) {
   if (data.alarm === true || data.recipient_role === 'admin' || data.recipientRole === 'admin') return true;
-  return ['ordine','registrazione','chat','menja-club','promemoria'].includes(type) &&
-    /nuovo ordine|registrazione|da approvare|nuovo messaggio cliente|richiesta menja club|ordini domani|promemoria/i.test(`${data.title || ''} ${data.body || ''}`);
+  return ['ordine','registrazione','chat','menja-club','promemoria','compleanno'].includes(type) &&
+    /nuovo ordine|registrazione|da approvare|nuovo messaggio cliente|richiesta menja club|ordini domani|promemoria|compleanno oggi/i.test(`${data.title || ''} ${data.body || ''}`);
 }
 self.addEventListener('push', e => {
   let data = { title: 'Menja i Mut', body: 'Hai un nuovo aggiornamento', section: 'dashboard' };
@@ -31,7 +32,7 @@ self.addEventListener('push', e => {
   const section = safeSection(data.section);
   const type = alarmType(data);
   const alarm = isAdminAlarm(data, type);
-  const isClub = /menja club|buono compleanno|buono benvenuto/i.test(`${data.title || ''} ${data.body || ''}`);
+  const isClub = /menja club|buono compleanno|buono benvenuto|compleanno oggi/i.test(`${data.title || ''} ${data.body || ''}`);
   const url = new URL(`./index.html#${section}`, self.registration.scope).href;
   const notificationId = String(data.notification_id || data.notificationId || '').trim() ||
     String(data.tag || '').replace(/^menja-/, '').match(/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i)?.[0] || '';

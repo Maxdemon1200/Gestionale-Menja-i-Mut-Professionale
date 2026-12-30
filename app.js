@@ -138,6 +138,7 @@ function alarmTypeForNotification(n){
   if(/nuovo ordine/.test(text)) return 'ordine';
   if(/registrazione|da approvare/.test(text)) return 'registrazione';
   if(/messaggio|chat/.test(text)) return 'chat';
+  if(/compleanno/.test(text)) return 'compleanno';
   if(/menja club/.test(text)) return 'menja-club';
   if(/domani|promemoria/.test(text)) return 'promemoria';
   return 'generale';
@@ -1011,7 +1012,7 @@ function viewDashboard(){
     ${clickableCard({icon:'notifications',title:'Avvisi',value:dashboardAlertItems().filter(i=>Number(i.value)>0).length+unreadNotifications(),sub:'scorte, approvazioni e notifiche',action:'openDashboardAlerts()',label:'Apri avvisi e cose da fare',cls:'kpi-card alert-kpi'})}
     ${clickableCard({icon:'chat',title:'Messaggi non letti',value:unreadChat(),sub:'apri le chat clienti',action:"go('chat')",label:'Apri chat clienti',cls:'kpi-card'})}
   </div>
-  ${tomorrowOrdersSection()}${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
+  ${birthdaysTodaySection()}${tomorrowOrdersSection()}${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
   ${ordersTable(orders.slice(0,8))}</section>`;
 }
 function go(s){ section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); }
@@ -1058,6 +1059,84 @@ function tomorrowOrdersSection(){
   ${orderReminderMigrationMissing?'<div class="notice error">Per attivare notifica e push automatiche esegui la migrazione Supabase <code>20261227_promemoria_ordini_domani.sql</code>.</div>':''}
   ${rows.length?`<div class="grid">${rows.map(o=>{const qty=state.order_items.filter(i=>i.order_id===o.id).reduce((a,i)=>a+Number(i.quantity||0),0);return clickableCard({icon:'deliveries',title:esc(customerName(o.customer_id)),value:qty+' basi',sub:(o.fulfillment==='consegna'?'Consegna':'Ritiro')+' domani · '+euro(o.total)+' · '+String(o.status).replaceAll('_',' '),action:"goTomorrowOrders()",label:'Apri ordine di domani di '+customerName(o.customer_id),cls:'alert-card'});}).join('')}</div><p class="muted">Totale domani: <strong>${rows.length} ordini · ${bases} basi</strong>.</p>`:'<div class="empty">Nessun ordine per domani.</div>'}</section>`;
 }
+
+/* ---------- Compleanni: solo Menja Club attivi ---------- */
+function romeTodayISO(){
+  try{
+    const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+    const v=Object.fromEntries(parts.map(x=>[x.type,x.value]));
+    return `${v.year}-${v.month}-${v.day}`;
+  }catch(_){ return todayISO(); }
+}
+function birthdayInYearISO(birthDate,year){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(birthDate||'')) return null;
+  const [,m,d]=birthDate.split('-').map(Number);
+  const leap=(year%4===0&&year%100!==0)||year%400===0;
+  const day=(m===2&&d===29&&!leap)?28:d;
+  return `${year}-${String(m).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+}
+function birthdayAge(customer,dateISO=romeTodayISO()){
+  if(!customer?.birth_date) return null;
+  const age=Number(dateISO.slice(0,4))-Number(customer.birth_date.slice(0,4));
+  return age>=0&&age<=120?age:null;
+}
+function birthdayVoucherInfo(customer,dateISO=romeTodayISO()){
+  const membership=menjaClubCurrent(customer.id);
+  const status=menjaClubEffectiveStatus(membership);
+  if(customer.type!=='privato'||status!=='active') return {eligible:false,membership,status,voucher:null,state:'non_spetta',text:'Menja Club non attivo: compleanno e buono non spettano'};
+  const voucher=menjaClubVouchers(customer.id).find(v=>v.membership_id===membership.id&&v.type==='birthday')||null;
+  if(!voucher) return {eligible:true,membership,status,voucher:null,state:'da_creare',text:'Menja Club attivo · buono compleanno verrà creato/verificato'};
+  if(voucher.status==='used') return {eligible:true,membership,status,voucher,state:'usato',text:'Menja Club attivo · buono compleanno già usato'};
+  if(voucher.status==='cancelled'||(voucher.expires_at&&voucher.expires_at<dateISO)) return {eligible:true,membership,status,voucher,state:'scaduto',text:'Menja Club attivo · buono compleanno scaduto il '+fmtDate(voucher.expires_at)};
+  if(voucher.valid_from&&voucher.valid_from>dateISO) return {eligible:true,membership,status,voucher,state:'in_arrivo',text:'Menja Club attivo · buono compleanno dal '+fmtDate(voucher.valid_from)+' al '+fmtDate(voucher.expires_at)};
+  return {eligible:true,membership,status,voucher,state:'disponibile',text:'Menja Club attivo · buono compleanno disponibile: 1 base gratis fino al '+fmtDate(voucher.expires_at)};
+}
+function todayBirthdays(dateISO=romeTodayISO()){
+  if(!isAdmin()) return [];
+  const year=Number(dateISO.slice(0,4));
+  return state.customers
+    .filter(c=>c.type==='privato'&&c.active!==false&&c.birth_date&&birthdayInYearISO(c.birth_date,year)===dateISO)
+    .map(customer=>({customer,age:birthdayAge(customer,dateISO),info:birthdayVoucherInfo(customer,dateISO)}))
+    .filter(x=>x.info.eligible)
+    .sort((a,b)=>String(a.customer.name).localeCompare(String(b.customer.name),'it'));
+}
+function birthdayCardHtml(row){
+  const c=row.customer;
+  return `<article class="card birthday-card"><div class="birthday-card-head"><span class="birthday-cake" aria-hidden="true">🎂</span><div><strong>${esc(c.name)}</strong><span>${row.age!==null?'Compie '+row.age+' anni oggi':'Compleanno oggi'} · ${esc(row.info.text)}</span></div></div><div class="row birthday-actions"><button class="small primary" onclick="openBirthdayCustomer('${c.id}')">Apri cliente</button><button class="small" onclick="openBirthdayChat('${c.id}')">Chat</button><button class="small" onclick="sendBirthdayWishes('${c.id}')">Auguri</button></div></article>`;
+}
+function birthdaysTodaySection(){
+  const rows=todayBirthdays();
+  if(!rows.length) return '';
+  return `<section class="section birthdays-today"><div class="section-head"><div><span class="eyebrow">Solo Menja Club attivi</span><h2>🎂 Compleanni oggi</h2><p class="muted">${fmtDateLong(romeTodayISO())} · avviso automatico dalle 08:00 Europe/Rome</p></div><span class="pill">${rows.length}</span></div><div class="grid">${rows.map(birthdayCardHtml).join('')}</div></section>`;
+}
+function openBirthdayAlerts(){
+  const rows=todayBirthdays();
+  openModal('🎂 Compleanni oggi',rows.length?`<p class="muted modal-intro">Solo clienti privati con <strong>Menja Club attivo</strong>. Agli altri compleanno e buono non spettano e non arriva nessuna notifica.</p><div class="grid">${rows.map(birthdayCardHtml).join('')}</div>`:'<div class="empty">Nessun compleanno oggi tra i clienti Menja Club attivi.</div>');
+}
+async function markBirthdayNotificationRead(customerId){
+  const year=Number(romeTodayISO().slice(0,4));
+  const rows=state.notifications.filter(n=>n.recipient_role==='admin'&&!n.read_at&&(n.birthday_customer_id===customerId||(n.recipient_customer_id===customerId&&/compleanno/i.test(n.title||'')))&&(!n.birthday_year||Number(n.birthday_year)===year));
+  for(const n of rows){ try{ await dbUpdate('notifications',n.id,{read_at:new Date().toISOString()}); }catch(_){} }
+  if(rows.length) updateBadges();
+}
+async function openBirthdayCustomer(customerId){ stopAdminAlarm(true); closeModal(); await markBirthdayNotificationRead(customerId); openCustomer(customerId); }
+async function openBirthdayChat(customerId){ stopAdminAlarm(true); closeModal(); await markBirthdayNotificationRead(customerId); openChat(customerId); }
+async function sendBirthdayWishes(customerId){
+  const row=todayBirthdays().find(x=>x.customer.id===customerId);
+  if(!row) return toast('Compleanno e buono spettano solo ai clienti Menja Club attivi.');
+  const firstName=String(row.customer.name||'').trim().split(/\s+/)[0]||'';
+  const voucherLine=row.info.state==='disponibile'?' Per festeggiare hai il buono compleanno Menja Club: 1 base gratis disponibile nel tuo profilo.':'';
+  const body=`🎂 Buon compleanno${firstName?', '+firstName:''}! Tanti auguri da Menja i Mut — Pizza Lab.${voucherLine}`;
+  const year=romeTodayISO().slice(0,4);
+  const already=state.chat_messages.some(m=>m.customer_id===customerId&&m.sender_role==='admin'&&String(m.created_at||'').startsWith(year)&&/🎂 Buon compleanno/.test(m.body||''));
+  if(already){ toast('Auguri già inviati quest’anno a '+row.customer.name+'.'); return; }
+  if(!confirm('Inviare in chat questi auguri a '+row.customer.name+'?\n\n'+body)) return;
+  selectedCustomerChat=customerId;
+  await sendChat(body);
+  await markBirthdayNotificationRead(customerId);
+  closeModal(); section='chat'; render();
+  toast('Auguri inviati a '+row.customer.name+'.');
+}
 function dashboardAlertItems(){
   const today=todayISO(), soon=addDaysISO(today,7);
   const pending=state.profiles.filter(p=>!p.approved).length;
@@ -1073,6 +1152,7 @@ function dashboardAlertItems(){
     {icon:'orders',title:'Ordini nuovi',value:newOrders,sub:'da confermare',action:"goOrdersFiltered('nuovo')"},
     {icon:'deliveries',title:'Ordini oggi',value:todayOrders,sub:'da preparare o consegnare',action:'goTodayOrders()'},
     {icon:'notifications',title:'Ordini domani',value:tomorrowOrders().length,sub:'promemoria giorno prima alle '+orderReminderSettings().reminder_time,action:'goTomorrowOrders()'},
+    {icon:'fidelity',logo:'menja-club',title:'Compleanni oggi',value:todayBirthdays().length,sub:'solo Menja Club attivi · buono compleanno',action:'openBirthdayAlerts()'},
     {icon:'chat',title:'Messaggi',value:unreadChat(),sub:'non letti',action:"go('chat')"},
     {icon:'haccp',title:'HACCP oggi',value:haccp?haccpPct+'%':'Da aprire',sub:haccp?(haccp.closed?'giornata chiusa':'checklist in corso'):'apri la checklist',action:"go('haccp')"},
     {icon:'lots',title:'Lotti in scadenza',value:expiring,sub:'entro 7 giorni o scaduti',action:"go('lots')"},
@@ -3729,8 +3809,15 @@ function customerAlerts(){
 async function showNotifications(){
   stopAdminAlarm(true);
   const rows=state.notifications.filter(n=>isAdmin()?n.recipient_role==='admin':n.recipient_role==='cliente'&&n.recipient_customer_id===profile.customer_id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
-  openModal('Notifiche',rows.length?`<p class="muted modal-intro">Tocca una notifica per aprire subito la sezione collegata.</p><div class="alert-list">${rows.map(n=>`<button type="button" class="alert-row notification-row ${n.read_at?'':'unread'}" onclick="openNotificationSection('${/^[a-z-]+$/.test(n.link_section||'')?n.link_section:'dashboard'}')" aria-label="Apri notifica: ${esc(n.title)}">${isMenjaClubNotification(n)?menjaClubLogo('club-logo club-logo-notification',''):navIcon('notifications')}<span class="alert-row-body"><strong>${esc(n.title)}</strong><small>${esc(n.body||'')}</small><small>${fmtDate(n.created_at)} ${fmtTime(n.created_at)} ${n.read_at?'· letta':'· nuova'}</small></span><span class="card-chevron" aria-hidden="true">›</span></button>`).join('')}</div>`:'<div class="empty">Nessuna notifica.</div>');
-  await Promise.all(rows.filter(n=>!n.read_at).map(n=>dbUpdate('notifications',n.id,{read_at:new Date().toISOString()}).catch(()=>null))); updateBadges();
+  const isBirthday=n=>isAdmin()&&/compleanno/i.test(n.title||'')&&(n.birthday_customer_id||n.recipient_customer_id);
+  openModal('Notifiche',rows.length?`<p class="muted modal-intro">Tocca una notifica per aprire subito la sezione collegata.</p><div class="alert-list">${rows.map(n=>{
+    if(isBirthday(n)){
+      const customerId=n.birthday_customer_id||n.recipient_customer_id;
+      return `<article class="alert-row notification-row birthday-notification ${n.read_at?'':'unread'}"><span class="birthday-cake" aria-hidden="true">🎂</span><span class="alert-row-body"><strong>${esc(n.title)}</strong><small>${esc(n.body||'')}</small><small>${fmtDate(n.created_at)} ${fmtTime(n.created_at)} ${n.read_at?'· letta':'· nuova'}</small><span class="row birthday-actions"><button type="button" class="small primary" onclick="openBirthdayCustomer('${customerId}')">Apri cliente</button><button type="button" class="small" onclick="openBirthdayChat('${customerId}')">Chat</button><button type="button" class="small" onclick="sendBirthdayWishes('${customerId}')">Auguri</button></span></span></article>`;
+    }
+    return `<button type="button" class="alert-row notification-row ${n.read_at?'':'unread'}" onclick="openNotificationSection('${/^[a-z-]+$/.test(n.link_section||'')?n.link_section:'dashboard'}')" aria-label="Apri notifica: ${esc(n.title)}">${isMenjaClubNotification(n)?menjaClubLogo('club-logo club-logo-notification',''):navIcon('notifications')}<span class="alert-row-body"><strong>${esc(n.title)}</strong><small>${esc(n.body||'')}</small><small>${fmtDate(n.created_at)} ${fmtTime(n.created_at)} ${n.read_at?'· letta':'· nuova'}</small></span><span class="card-chevron" aria-hidden="true">›</span></button>`;
+  }).join('')}</div>`:'<div class="empty">Nessuna notifica.</div>');
+  await Promise.all(rows.filter(n=>!n.read_at&&!isBirthday(n)).map(n=>dbUpdate('notifications',n.id,{read_at:new Date().toISOString()}).catch(()=>null))); updateBadges();
 }
 function repeatOrder(id){
   const order=state.orders.find(o=>o.id===id); if(!order) return;
