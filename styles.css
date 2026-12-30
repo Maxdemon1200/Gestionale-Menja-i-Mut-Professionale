@@ -1023,3 +1023,35 @@ button:disabled{cursor:wait;opacity:.62}
   .customer-icon-btn svg{width:17px;height:17px}
 }
 @media(prefers-reduced-motion:reduce){.customer-compact-row{transition:none}}
+
+/* Punti Fidelity nella scheda cliente (admin) */
+.customer-fidelity{border:1px solid rgba(232,200,119,.3);border-radius:26px;padding:20px;background:radial-gradient(480px 240px at 92% 0%,rgba(232,200,119,.2),transparent 62%),linear-gradient(150deg,rgba(43,33,16,.94),rgba(18,17,15,.98) 62%);box-shadow:0 16px 40px rgba(0,0,0,.22);overflow:hidden}
+.customer-fidelity *{overflow-wrap:normal;word-break:normal;hyphens:none}
+.customer-fidelity-head{display:flex;justify-content:space-between;gap:18px;align-items:flex-start}
+.customer-fidelity-head h2{margin:6px 0 4px;color:var(--cream2)}
+.customer-fidelity-head p{margin:0;max-width:72ch;line-height:1.5}
+.customer-points-orb{flex:0 0 auto}
+.customer-fidelity-stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:16px 0 12px}
+.customer-fidelity-stats>div{min-width:0;padding:13px;border:1px solid rgba(232,200,119,.16);border-radius:16px;background:rgba(0,0,0,.2);display:flex;flex-direction:column;gap:3px}
+.customer-fidelity-stats span{color:var(--muted2);font-size:.76rem;font-weight:850;text-transform:uppercase;letter-spacing:.035em}
+.customer-fidelity-stats strong{color:var(--cream2);font-size:1.08rem;line-height:1.2}
+.customer-fidelity-stats small{color:var(--muted2);line-height:1.35}
+.customer-fidelity-progress{margin:4px 0 14px}
+.customer-fidelity-actions{flex-wrap:wrap}
+.customer-fidelity-actions button{min-height:50px;white-space:normal}
+.customer-fidelity-vouchers,.customer-fidelity-history{margin-top:18px}
+.customer-fidelity-vouchers h3,.customer-fidelity-history h3{color:var(--cream2)}
+.customer-fidelity.is-business{background:linear-gradient(150deg,rgba(36,30,19,.9),rgba(18,17,15,.97) 62%)}
+.danger-text{color:#fda4af;font-weight:800}
+@media(max-width:1240px){.customer-fidelity-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){
+  .customer-fidelity{padding:16px;border-radius:23px}
+  .customer-fidelity-head{gap:12px}
+  .customer-points-orb{width:84px;height:84px}
+  .customer-points-orb strong{font-size:1.55rem}
+  .customer-fidelity-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  .customer-fidelity-stats>div{padding:12px}
+  .customer-fidelity-actions{display:grid;grid-template-columns:1fr 1fr;width:100%}
+  .customer-fidelity-actions button{width:100%}
+}
+@media(max-width:380px){.customer-fidelity-stats{grid-template-columns:minmax(0,1fr)}.customer-fidelity-actions{grid-template-columns:minmax(0,1fr)}}

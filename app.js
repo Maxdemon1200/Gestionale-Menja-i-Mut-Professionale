@@ -1234,6 +1234,7 @@ function viewCustomerDetail(customer){
     <div class="card"><span class="clickable-card-title">Ultimo ordine</span><div class="kpi customer-history-date">${last?fmtDate(last.created_at):'—'}</div><span class="muted">${last?esc(String(last.status||'').replaceAll('_',' '))+' · '+euro(last.total):'nessun ordine'}</span></div>
     <div class="card"><span class="clickable-card-title">Pagamenti</span><div class="kpi customer-history-money">${esc(payments.label)}</div><span class="muted">da incassare in totale ${euro(payments.total)} · incassato ${euro(payments.paid)}${payments.openCount?' · '+payments.openCount+' da saldare':''}</span></div>
   </div>
+  ${customerFidelitySection(customer)}
   <section class="section customer-history-section">
     <div class="section-head"><div><span class="eyebrow">Cronologia completa</span><h2>Storico ordini</h2></div><span class="muted">${filtered.length} di ${orders.length} ordini</span></div>
     <div class="toolbar customer-history-toolbar">
@@ -1908,6 +1909,62 @@ async function sendChat(body){
 function quickChat(text){ sendChat(text); }
 
 /* ---------- Fidelity: esclusivamente clienti privati ---------- */
+function fidelityCustomerStats(customerId){
+  const account=fidelityAccount(customerId);
+  const p=fidelityProgress(customerId);
+  const txs=fidelityTransactions(customerId);
+  const used=txs.filter(t=>['redeem','manual_subtract'].includes(t.type)).reduce((a,t)=>a+Math.abs(Number(t.points||0)),0);
+  const expired=txs.filter(t=>t.type==='expire').reduce((a,t)=>a+Math.abs(Number(t.points||0)),0);
+  const lots=[...(state.fidelity_point_lots||[])].filter(l=>l.customer_id===customerId&&Number(l.points_remaining)>0);
+  const soonLimit=Date.now()+30*864e5;
+  const expiringSoon=lots.filter(l=>l.expires_at&&new Date(l.expires_at).getTime()<=soonLimit)
+    .reduce((a,l)=>a+Number(l.points_remaining||0),0);
+  const nextExpiry=fidelityNextExpiry(customerId);
+  const freeBases=Math.floor(p.balance/p.threshold);
+  const clubVouchersAvailable=menjaClubVouchers(customerId).filter(v=>menjaClubVoucherStatus(v)==='available').length;
+  return {account,p,txs,used,expired,expiringSoon,nextExpiry,freeBases,clubVouchersAvailable,
+    earned:Number(account.lifetime_earned||0),redeemed:Number(account.lifetime_redeemed||0)};
+}
+function customerFidelitySection(customer){
+  if(customer.type!=='privato'){
+    return `<section class="section customer-fidelity is-business" aria-label="Fidelity non applicabile">
+      <div class="customer-fidelity-head"><div><span class="eyebrow">Fidelity e Menja Club</span><h2>Non applicabile alle aziende</h2>
+      <p class="muted">Punti, premi e Menja Club sono riservati esclusivamente ai clienti privati: questa azienda non accumula punti.</p></div>
+      <span class="pill red">Solo privati</span></div></section>`;
+  }
+  const st=fidelityCustomerStats(customer.id);
+  const club=menjaClubCurrent(customer.id);
+  const clubStatus=menjaClubEffectiveStatus(club);
+  const recent=st.txs.slice(0,8);
+  return `<section class="section customer-fidelity" aria-label="Punti Fidelity di ${esc(customer.name)}">
+    ${fidelityMigrationMissing?fidelityMigrationNotice():''}
+    <div class="customer-fidelity-head">
+      <div><span class="eyebrow">Fidelity privati${clubStatus==='active'?' · Menja Club attivo':''}</span>
+      <h2>Punti totalizzati: ${st.p.balance}</h2>
+      <p class="muted">${st.freeBases?`<strong>${st.freeBases} ${st.freeBases===1?'base gratuita disponibile':'basi gratuite disponibili'}</strong> con i punti`:`Mancano ${st.p.missing} punti per ${esc(st.p.settings.reward_description)}`}${st.clubVouchersAvailable?` · ${st.clubVouchersAvailable} ${st.clubVouchersAvailable===1?'buono Menja Club disponibile':'buoni Menja Club disponibili'}`:''}. Puoi aggiornarli da qui anche se il cliente non ha l’app con sé.</p></div>
+      <div class="points-orb customer-points-orb" role="img" aria-label="${st.p.balance} punti Fidelity"><strong>${st.p.balance}</strong><span>punti</span></div>
+    </div>
+    <div class="customer-fidelity-stats">
+      <div><span>Saldo attuale</span><strong>${st.p.balance} punti</strong><small>premio ogni ${st.p.threshold} punti</small></div>
+      <div><span>Punti maturati</span><strong>${st.earned}</strong><small>totale storico</small></div>
+      <div><span>Punti usati</span><strong>${st.used}</strong><small>${st.redeemed} per premi riscattati</small></div>
+      <div><span>In scadenza</span><strong>${st.expiringSoon} punti</strong><small>${st.nextExpiry?`primi ${st.nextExpiry.points_remaining} il ${fmtDate(st.nextExpiry.expires_at)}`:'nessuna scadenza registrata'}</small></div>
+      <div><span>Basi gratuite</span><strong>${st.freeBases}</strong><small>da punti${st.clubVouchersAvailable?` + ${st.clubVouchersAvailable} buoni Club`:''}</small></div>
+      <div><span>Menja Club</span><strong>${esc(menjaClubStatusLabel(clubStatus))}</strong><small>${clubStatus==='active'?(menjaClubDoubleActive(club)?'punti doppi fino al '+fmtDate(club.double_points_until):'scadenza '+fmtDate(club.expires_at)):clubStatus==='requested'?'in attesa di attivazione':'non attivo'}</small></div>
+    </div>
+    <div class="progress customer-fidelity-progress" aria-hidden="true"><span style="width:${st.p.pct}%"></span></div>
+    <div class="row customer-fidelity-actions">
+      <button type="button" class="primary" onclick="fidelityAdjustForm('${customer.id}')">Aggiorna punti</button>
+      <button type="button" ${st.freeBases?'':'disabled'} onclick="fidelityRedeemForm('${customer.id}')">Riscatta premio${st.freeBases?' ('+st.freeBases+' disponibili)':''}</button>
+      ${clubStatus==='requested'&&club?`<button type="button" class="primary" onclick="activateMenjaClubForm('${club.id}')">Attiva Menja Club</button>`:''}
+    </div>
+    ${clubStatus==='active'||menjaClubVouchers(customer.id).length?`<div class="customer-fidelity-vouchers"><h3>Buoni Menja Club</h3>${menjaClubVoucherCards(customer.id,true)}</div>`:''}
+    <div class="customer-fidelity-history"><h3>Storico movimenti punti</h3>
+    ${recent.length?fidelityHistoryTable(customer.id,false):emptyState('Nessun movimento punti','Accrediti, aggiornamenti manuali e riscatti appariranno qui.','','')}
+    ${st.txs.length>recent.length?`<p class="muted">Ultimi ${recent.length} di ${st.txs.length} movimenti. Storico completo in Fidelity privati.</p>`:''}
+    </div>
+  </section>`;
+}
 function fidelityTypeLabel(type){
   return {earn:'Punti ordine',manual_add:'Aggiunta manuale',manual_subtract:'Sottrazione manuale',redeem:'Premio riscattato',expire:'Punti scaduti'}[type]||type;
 }
@@ -2095,14 +2152,14 @@ function viewFidelityAdmin(){
       <div class="row"><button class="primary" onclick="fidelitySettingsForm()">Modifica regole</button><button onclick="expireFidelityNow()">Controlla scadenze</button><button onclick="exportCsv('fidelity')">CSV movimenti</button></div></div>
   </div>
   ${menjaClubAdminSection()}
-  <section class="section"><div class="section-head"><h2>Clienti privati e punti</h2><button class="primary" onclick="fidelityAdjustForm()">+ / − Punti manuali</button></div>
+  <section class="section"><div class="section-head"><h2>Clienti privati e punti</h2><button class="primary" onclick="fidelityAdjustForm()">Aggiorna punti</button></div>
     <div class="toolbar"><input aria-label="Cerca clienti privati" placeholder="Cerca privato, email, telefono…" value="${esc(filters.fidelity)}" oninput="filters.fidelity=this.value;render();restoreFocus(this)"></div>
     ${table(['Cliente privato','Punti','Mancano al premio','Menja Club','Guadagnati','Riscattati','Prossima scadenza','Azioni'],rows.map(c=>{
       const account=fidelityAccount(c.id); const p=fidelityProgress(c.id); const expiry=fidelityNextExpiry(c.id); const club=menjaClubCurrent(c.id); const clubStatus=menjaClubEffectiveStatus(club);
       return `<tr><td><strong>${esc(c.name)}</strong><br><span class="muted">${esc(c.email||c.phone||'')}</span></td><td><strong>${account.points_balance||0}</strong></td>
       <td>${p.rewardAvailable?'<span class="pill green">Premio disponibile</span>':p.missing}</td><td><span class="pill ${clubStatus==='active'?'green':clubStatus==='requested'?'':'red'}">${esc(menjaClubStatusLabel(clubStatus))}</span>${menjaClubDoubleActive(club)?'<br><span class="muted">punti doppi fino al '+fmtDate(club.double_points_until)+'</span>':''}</td><td>${account.lifetime_earned||0}</td><td>${account.lifetime_redeemed||0}</td>
       <td>${expiry?fmtDate(expiry.expires_at)+' · '+expiry.points_remaining+' punti':'—'}</td>
-      <td><button class="small" onclick="fidelityAdjustForm('${c.id}')">Modifica punti</button>
+      <td><button class="small" onclick="fidelityAdjustForm('${c.id}')">Aggiorna punti</button>
       <button class="small primary" ${p.rewardAvailable?'':'disabled'} onclick="fidelityRedeemForm('${c.id}')">Riscatta premio</button>
       <button class="small" onclick="fidelityCustomerHistory('${c.id}')">Storico</button>${clubStatus==='requested'?`<button class="small primary" onclick="activateMenjaClubForm('${club.id}')">Attiva Club</button>`:clubStatus!=='active'?`<button class="small" onclick="activateMenjaClubForCustomerForm('${c.id}')">Attiva Club</button>`:''}</td></tr>`;
     }))}
@@ -2149,17 +2206,87 @@ function fidelityAdjustForm(customerId=''){
   if(!isAdmin()) return;
   const privates=state.customers.filter(c=>c.type==='privato'&&c.active!==false);
   if(!privates.length) return toast('Nessun cliente privato presente.');
-  genericForm('Aggiungi o sottrai punti Fidelity',[
-    {name:'customer_id',label:'Cliente privato',type:'select',options:privates.map(c=>({value:c.id,label:`${c.name} · ${fidelityAccount(c.id).points_balance||0} punti`}))},
-    {name:'points',label:'Punti (+ aggiungi, − sottrai)',type:'number',step:'1',required:true},
-    {name:'reason',label:'Motivazione obbligatoria',type:'textarea',required:true}
-  ],{customer_id:customerId||privates[0].id},async v=>{
-    const points=Math.trunc(Number(v.points));
-    if(!points) throw new Error('Inserisci punti diversi da zero.');
-    if(!String(v.reason||'').trim()) throw new Error('Motivazione obbligatoria.');
-    await fidelityManualAdjust(v.customer_id,points,v.reason.trim());
-    toast('Movimento Fidelity registrato.');
-  });
+  const selectedId=privates.some(c=>c.id===customerId)?customerId:privates[0].id;
+  const idempotencyKey='manual-ui:'+uid();
+  openModal('Aggiorna punti Fidelity',`
+    <p class="muted">Usalo anche quando il cliente non ha l’app con sé: il nuovo saldo sarà subito visibile nella sua scheda e nella sua Fidelity.</p>
+    <form id="fidelityAdjustForm" class="form-grid">
+      <label class="full">Cliente privato<select name="customer_id" ${customerId?'disabled':''}>${privates.map(c=>`<option value="${c.id}" ${c.id===selectedId?'selected':''}>${esc(c.name)} · ${fidelityAccount(c.id).points_balance||0} punti</option>`).join('')}</select></label>
+      <label>Operazione<select name="mode">
+        <option value="add">Aggiungi punti</option>
+        <option value="subtract">Togli punti</option>
+        <option value="set">Imposta saldo totale</option>
+      </select></label>
+      <label><span id="fidelityPointsLabel">Punti da aggiungere</span><input name="points" type="number" step="1" min="0" required inputmode="numeric" placeholder="Es. 5"></label>
+      <label class="full">Motivo obbligatorio<textarea name="reason" rows="3" required placeholder="Es. 5 basi ritirate in negozio, cliente senza app"></textarea></label>
+      <div class="full notice" id="fidelityAdjustPreview" aria-live="polite"></div>
+      <div class="full row"><button class="primary" id="fidelityAdjustSubmit">Controlla e conferma</button><button type="button" onclick="closeModal()">Annulla</button></div>
+    </form>`);
+  const form=$('#fidelityAdjustForm');
+  const read=()=>{
+    const id=customerId||form.elements.customer_id.value;
+    const customer=state.customers.find(c=>c.id===id);
+    const balance=Number(fidelityAccount(id).points_balance||0);
+    const mode=form.elements.mode.value;
+    const raw=form.elements.points.value;
+    const points=raw===''?null:Math.trunc(Number(raw));
+    const reason=form.elements.reason.value.trim();
+    const delta=points===null?null:mode==='add'?points:mode==='subtract'?-points:points-balance;
+    const newBalance=delta===null?null:balance+delta;
+    return {id,customer,balance,mode,points,reason,delta,newBalance};
+  };
+  const validate=v=>{
+    if(!v.customer||v.customer.type!=='privato') return 'Cliente privato non valido.';
+    if(v.points===null||!Number.isFinite(v.points)) return 'Inserisci i punti.';
+    if(v.mode!=='set'&&v.points<=0) return 'Inserisci punti maggiori di zero.';
+    if(v.mode==='set'&&v.points<0) return 'Il saldo non può essere negativo.';
+    if(v.points>100000) return 'Quantità punti troppo alta.';
+    if(v.delta===0) return 'Il saldo è già '+v.balance+' punti: nessuna modifica da registrare.';
+    if(v.newBalance<0) return 'Punti insufficienti: saldo attuale '+v.balance+'.';
+    if(!v.reason) return 'Il motivo è obbligatorio.';
+    return '';
+  };
+  const preview=()=>{
+    const v=read();
+    $('#fidelityPointsLabel').textContent=v.mode==='add'?'Punti da aggiungere':v.mode==='subtract'?'Punti da togliere':'Nuovo saldo totale';
+    const err=validate(v);
+    $('#fidelityAdjustPreview').innerHTML=v.points===null
+      ? `<strong>${esc(v.customer?.name||'Cliente')}</strong> · saldo attuale <strong>${v.balance} punti</strong>`
+      : `<strong>${esc(v.customer?.name||'Cliente')}</strong> · saldo attuale <strong>${v.balance}</strong> → nuovo saldo <strong>${v.newBalance} punti</strong> (${v.delta>0?'+':''}${v.delta})${err?`<br><span class="danger-text">${esc(err)}</span>`:''}`;
+    return v;
+  };
+  form.addEventListener('input',preview);
+  form.addEventListener('change',preview);
+  preview();
+  let confirming=false, submitting=false;
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(submitting) return;
+    const v=preview();
+    const err=validate(v);
+    if(err) return toast(err);
+    const submit=$('#fidelityAdjustSubmit');
+    if(!confirming){
+      confirming=true;
+      submit.textContent=`Conferma: ${v.balance} → ${v.newBalance} punti`;
+      $('#fidelityAdjustPreview').innerHTML=`<strong>Confermi l’aggiornamento?</strong><br>${esc(v.customer.name)}: ${v.balance} → <strong>${v.newBalance} punti</strong> (${v.delta>0?'+':''}${v.delta})<br>Motivo: ${esc(v.reason)}<br><span class="muted">Premi di nuovo per salvare una sola volta. Per correggere, modifica i campi.</span>`;
+      submit.focus();
+      return;
+    }
+    submitting=true;
+    submit.disabled=true; submit.textContent='Salvataggio…';
+    try{
+      await fidelityManualAdjust(v.id,v.mode,v.points,v.reason,idempotencyKey);
+      closeModal(); render();
+      toast(`Punti aggiornati: ${v.customer.name} ora ha ${v.newBalance} punti.`);
+    }catch(err2){
+      submitting=false; confirming=false;
+      submit.disabled=false; submit.textContent='Controlla e conferma';
+      toast(friendlyError(err2));
+    }
+  };
+  // Any edit after the confirmation step requires confirming again.
+  form.addEventListener('input',()=>{ if(confirming&&!submitting){ confirming=false; const b=$('#fidelityAdjustSubmit'); if(b) b.textContent='Controlla e conferma'; } });
 }
 function fidelityRedeemForm(customerId){
   if(!isAdmin()) return;
@@ -2411,16 +2538,42 @@ function demoActivateMenjaClub(membershipId,v){
   return membership;
 }
 
-async function fidelityManualAdjust(customerId,points,reason){
+async function fidelityManualAdjust(customerId,modeOrPoints,pointsOrReason,reasonArg=null,idempotencyKey=null){
+  // Compatibilità: vecchia chiamata (customerId, puntiConSegno, motivo).
+  let mode, points, reason;
+  if(typeof modeOrPoints==='number'){
+    mode=modeOrPoints>0?'add':'subtract'; points=Math.abs(modeOrPoints); reason=pointsOrReason;
+  } else { mode=modeOrPoints; points=pointsOrReason; reason=reasonArg; }
+  reason=String(reason||'').trim();
+  points=Math.trunc(Number(points));
+  if(!['add','subtract','set'].includes(mode)) throw new Error('Operazione punti non valida.');
+  if(!reason) throw new Error('Motivo obbligatorio.');
+  if(mode==='set'?points<0:points<=0) throw new Error('Quantità punti non valida.');
+  const customer=state.customers.find(c=>c.id===customerId);
+  if(customer?.type!=='privato') throw new Error('Fidelity disponibile solo per clienti privati.');
   if(fidelityMigrationMissing) throw new Error('Esegui prima la migrazione Fidelity su Supabase.');
+  const key=idempotencyKey||('manual-ui:'+uid());
   if(HAS_SUPABASE){
-    const {error}=await sb.rpc('admin_adjust_fidelity_points',{p_customer_id:customerId,p_points:points,p_reason:reason});
-    if(error) throw error;
+    const {error}=await sb.rpc('admin_update_fidelity_points',{
+      p_customer_id:customerId,p_mode:mode,p_points:points,p_reason:reason,p_idempotency_key:key});
+    if(!error){ await loadData(); return; }
+    const missingRpc=/admin_update_fidelity_points|PGRST202|function .* does not exist|could not find/i.test(error.message||error.code||'');
+    if(!missingRpc) throw error;
+    // Migrazione punti-scheda non ancora eseguita: usa la RPC esistente con la variazione.
+    const balance=Number(fidelityAccount(customerId).points_balance||0);
+    const delta=mode==='add'?points:mode==='subtract'?-points:points-balance;
+    if(!delta) throw new Error('Il saldo è già '+balance+' punti.');
+    const {error:fallbackError}=await sb.rpc('admin_adjust_fidelity_points',{p_customer_id:customerId,p_points:delta,p_reason:reason});
+    if(fallbackError) throw fallbackError;
     await loadData(); return;
   }
+  if(state.fidelity_transactions.some(t=>t.idempotency_key===key)) return; // anti-doppio demo
   demoExpireFidelity(customerId);
-  if(points>0) demoFidelityAdd(customerId,points,'manual_add',reason,null);
-  else demoFidelityConsume(customerId,Math.abs(points),'manual_subtract',reason);
+  const balance=Number(fidelityAccount(customerId).points_balance||0);
+  const delta=mode==='add'?points:mode==='subtract'?-points:points-balance;
+  if(!delta) throw new Error('Il saldo è già '+balance+' punti.');
+  if(delta>0) demoFidelityAdd(customerId,delta,'manual_add',reason,null,key);
+  else demoFidelityConsume(customerId,Math.abs(delta),'manual_subtract',reason,key);
   saveDemo();
 }
 async function fidelityRedeem(customerId,reason){
@@ -2471,7 +2624,7 @@ function demoFidelityAdd(customerId,points,type,reason,orderId=null,idempotencyK
   state.fidelity_point_lots.push({id:uid(),customer_id:customerId,source_transaction_id:tx.id,order_id:orderId,points_initial:points,points_remaining:points,expires_at:expiresAt,created_at:tx.created_at});
   return tx;
 }
-function demoFidelityConsume(customerId,points,type,reason,rewardDescription=null){
+function demoFidelityConsume(customerId,points,type,reason,rewardDescription=null,idempotencyKey=null){
   const account=demoEnsureFidelityAccount(customerId);
   if(Number(account.points_balance||0)<points) throw new Error('Punti insufficienti.');
   let remaining=points;
@@ -2484,7 +2637,7 @@ function demoFidelityConsume(customerId,points,type,reason,rewardDescription=nul
   }
   if(remaining) throw new Error('Saldo punti incoerente.');
   account.points_balance=Number(account.points_balance)-points;
-  const tx={id:uid(),customer_id:customerId,order_id:null,type,points:-points,balance_after:account.points_balance,reason,reward_description:rewardDescription,idempotency_key:'demo:'+uid(),created_by:profile?.id||null,created_at:new Date().toISOString()};
+  const tx={id:uid(),customer_id:customerId,order_id:null,type,points:-points,balance_after:account.points_balance,reason,reward_description:rewardDescription,idempotency_key:idempotencyKey||('demo:'+uid()),created_by:profile?.id||null,created_at:new Date().toISOString()};
   state.fidelity_transactions.push(tx);
   return tx;
 }
