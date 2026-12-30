@@ -12,7 +12,7 @@ let suppliersMigrationMissing = false;
 let orderReminderMigrationMissing = false;
 let auditMigrationMissing = false;
 let dataTruncatedTables = [];
-let loadInFlight=false, loadQueued=false, dataLoadError='', authDraft={};
+let loadInFlight=false, loadQueued=false, dataLoadError='', authDraft={}, completeDataDraft=null, completeDataError='';
 let deferredInstallPrompt = null;
 let pushStatus = 'unknown';
 let pushBusy = false;
@@ -27,6 +27,94 @@ let alarmOwnActionUntil = 0;
 let alarmSeenIds = new Set();
 try { alarmSeenIds = new Set(JSON.parse(localStorage.getItem('menja-admin-alarm-seen-v1') || '[]').slice(-300)); } catch (_) {}
 let lastFocusedElement = null;
+/* Posizione scroll menu: la sidebar viene ricreata a ogni render, quindi la
+   posizione va ricordata e ripristinata, altrimenti torna sempre in alto. */
+const SIDEBAR_SCROLL_KEY='menja-sidebar-scroll-v1';
+const MORE_MENU_SCROLL_KEY='menja-more-menu-scroll-v1';
+function readStoredScroll(key){
+  try{ const n=Number(sessionStorage.getItem(key)); return Number.isFinite(n)&&n>0?n:0; }catch(_){ return 0; }
+}
+function storeScroll(key,value){
+  try{ sessionStorage.setItem(key,String(Math.max(0,Math.round(Number(value)||0)))); }catch(_){}
+}
+let sidebarScrollTop=readStoredScroll(SIDEBAR_SCROLL_KEY);
+let sidebarWasOpen=false;
+let moreMenuScrollTop=readStoredScroll(MORE_MENU_SCROLL_KEY);
+function rememberSidebarScroll(keepOpenState=true){
+  const el=document.getElementById('sidebar');
+  if(!el) return;
+  sidebarScrollTop=el.scrollTop;
+  if(keepOpenState) sidebarWasOpen=el.classList.contains('open');
+  storeScroll(SIDEBAR_SCROLL_KEY,sidebarScrollTop);
+}
+function closeSidebar(){
+  rememberSidebarScroll();
+  sidebarWasOpen=false;
+  document.getElementById('sidebar')?.classList.remove('open');
+}
+function bindSidebarScroll(el){
+  if(!el||el.dataset.scrollBound==='1') return;
+  el.dataset.scrollBound='1';
+  el.addEventListener('scroll',()=>{
+    sidebarScrollTop=el.scrollTop;
+    storeScroll(SIDEBAR_SCROLL_KEY,sidebarScrollTop);
+  },{passive:true});
+}
+/* Ripristina esattamente dove Massimo ha lasciato il menu. La voce attiva
+   viene riportata in vista solo se è fuori dall'area visibile, con il minimo
+   spostamento possibile: mai un ritorno in alto. */
+function restoreSidebarScroll(){
+  const el=document.getElementById('sidebar');
+  if(!el) return;
+  if(sidebarWasOpen) el.classList.add('open');
+  bindSidebarScroll(el);
+  const apply=()=>{
+    const max=Math.max(0,el.scrollHeight-el.clientHeight);
+    let target=Math.min(Math.max(0,sidebarScrollTop||0),max);
+    const active=el.querySelector('.nav button.active');
+    if(active&&el.clientHeight>0){
+      const pad=10;
+      const top=active.getBoundingClientRect().top-el.getBoundingClientRect().top+el.scrollTop;
+      const bottom=top+active.offsetHeight;
+      if(top<target+pad) target=Math.max(0,top-pad);
+      else if(bottom>target+el.clientHeight-pad) target=Math.min(max,bottom-el.clientHeight+pad);
+    }
+    el.scrollTop=target;
+    sidebarScrollTop=el.scrollTop;
+    storeScroll(SIDEBAR_SCROLL_KEY,sidebarScrollTop);
+    return el.scrollTop;
+  };
+  const applied=apply();
+  /* Logo/font possono cambiare l'altezza subito dopo: riapplica solo se
+     nel frattempo Massimo non ha già scrollato di nuovo. */
+  requestAnimationFrame(()=>{ if(el.isConnected&&Math.abs(el.scrollTop-applied)<2) apply(); });
+}
+function rememberMoreMenuScroll(){
+  const modal=document.querySelector('.modal.more-menu-modal');
+  if(!modal) return;
+  moreMenuScrollTop=modal.scrollTop;
+  storeScroll(MORE_MENU_SCROLL_KEY,moreMenuScrollTop);
+}
+function restoreMoreMenuScroll(){
+  const modal=document.querySelector('.modal.more-menu-modal');
+  if(!modal) return;
+  const apply=()=>{
+    const max=Math.max(0,modal.scrollHeight-modal.clientHeight);
+    modal.scrollTop=Math.min(Math.max(0,moreMenuScrollTop||0),max);
+    moreMenuScrollTop=modal.scrollTop;
+    storeScroll(MORE_MENU_SCROLL_KEY,moreMenuScrollTop);
+    return modal.scrollTop;
+  };
+  const applied=apply();
+  requestAnimationFrame(()=>{ if(modal.isConnected&&Math.abs(modal.scrollTop-applied)<2) apply(); });
+  if(modal.dataset.scrollBound!=='1'){
+    modal.dataset.scrollBound='1';
+    modal.addEventListener('scroll',()=>{
+      moreMenuScrollTop=modal.scrollTop;
+      storeScroll(MORE_MENU_SCROLL_KEY,moreMenuScrollTop);
+    },{passive:true});
+  }
+}
 const WAREHOUSE_MOVEMENTS_SALT = 'menja-i-mut-magazzino-v1';
 const WAREHOUSE_MOVEMENTS_HASH = 'c18bc338f9f5f90e6311172d51515b7195767d1330bc1146b092e708a80c96ab';
 let warehouseMovementsUnlocked = sessionStorage.getItem('menja-warehouse-movements-unlocked') === '1';
@@ -612,7 +700,167 @@ function isValidCustomerPhone(value){
 function isValidCustomerEmail(value){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value||'').trim());}
 function isValidBirthDate(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return false;const d=new Date(value+'T12:00:00'),now=new Date();if(Number.isNaN(d))return false;let age=now.getFullYear()-d.getFullYear();const m=now.getMonth()-d.getMonth();if(m<0||(m===0&&now.getDate()<d.getDate()))age--;return age>=14&&age<=110;}
 function birthDateLimits(){const n=new Date(),f=d=>d.toISOString().slice(0,10);return{min:f(new Date(n.getFullYear()-110,n.getMonth(),n.getDate())),max:f(new Date(n.getFullYear()-14,n.getMonth(),n.getDate()))};}
-function renderAuth(mode='login',error=''){
+
+/* ---------- Completamento obbligatorio dati clienti già registrati ---------- */
+function customerDataType(profileRow,customer){ return customer?.type||profileRow?.customer_type||'privato'; }
+function customerDataValues(profileRow,customer){
+  return {
+    email:String(customer?.email||profileRow?.contact_email||profileRow?.email||'').trim().toLowerCase(),
+    phone:String(customer?.phone||profileRow?.phone||'').trim(),
+    birth_date:customer?.birth_date||profileRow?.birth_date||''
+  };
+}
+function missingCustomerData(profileRow,customer){
+  if(!profileRow&&!customer) return [];
+  if(profileRow?.role==='admin') return [];
+  const type=customerDataType(profileRow,customer);
+  const missing=[];
+  const emailOk=customer?isValidCustomerEmail(customer.email):isValidCustomerEmail(profileRow?.contact_email||profileRow?.email);
+  if(!emailOk) missing.push({key:'email',label:'email'});
+  const phoneOk=customer&&profileRow
+    ? isValidCustomerPhone(customer.phone)&&isValidCustomerPhone(profileRow.phone)
+    : isValidCustomerPhone(customer?.phone||profileRow?.phone);
+  if(!phoneOk) missing.push({key:'phone',label:'telefono'});
+  if(type==='privato'){
+    const birthOk=customer&&profileRow
+      ? isValidBirthDate(customer.birth_date)&&isValidBirthDate(profileRow.birth_date)
+      : isValidBirthDate(customer?.birth_date||profileRow?.birth_date);
+    if(!birthOk) missing.push({key:'birth_date',label:'data di nascita'});
+  }
+  if(profileRow?.approved&&profileRow.role==='cliente'&&!customer) missing.push({key:'customer_link',label:'collegamento scheda cliente'});
+  return missing;
+}
+function missingCustomerDataLabels(profileRow,customer){ return missingCustomerData(profileRow,customer).map(x=>x.label); }
+function linkedProfileForCustomer(customerId){
+  return state.profiles.find(p=>p.role==='cliente'&&p.customer_id===customerId)||null;
+}
+function customerEmailDiffersFromAccount(profileRow,customer){
+  const account=String(profileRow?.email||'').trim().toLowerCase();
+  const contact=String(customer?.email||profileRow?.contact_email||'').trim().toLowerCase();
+  return Boolean(account&&contact&&account!==contact);
+}
+function missingDataBadge(profileRow,customer,{solicit=false}={}){
+  const missing=missingCustomerDataLabels(profileRow,customer);
+  const differs=customerEmailDiffersFromAccount(profileRow,customer);
+  if(!missing.length&&!differs) return '';
+  const parts=[];
+  if(missing.length) parts.push(`<span class="pill missing-data-badge" title="Dati obbligatori mancanti: ${esc(missing.join(', '))}">⚠ Dati mancanti: ${esc(missing.join(', '))}</span>`);
+  if(differs) parts.push(`<span class="pill amber" title="Email di contatto diversa dall'email di accesso: il login resta ${esc(profileRow.email)}">Email contatto diversa</span>`);
+  if(solicit&&customer&&missing.length) parts.push(`<button type="button" class="small missing-data-solicit" onclick="solicitMissingData('${customer.id}')">Sollecita in chat</button>`);
+  return `<span class="missing-data-wrap">${parts.join('')}</span>`;
+}
+function needsCustomerDataCompletion(){
+  if(!profile||profile.role==='admin') return false;
+  return missingCustomerData(profile,myCustomer()).length>0;
+}
+function renderCompleteCustomerData(){
+  sidebarWasOpen=false;
+  const customer=myCustomer();
+  const type=customerDataType(profile,customer);
+  const values={...customerDataValues(profile,customer),...(completeDataDraft||{})};
+  const missing=missingCustomerDataLabels(profile,customer);
+  const accountEmail=String(profile.email||user?.email||'').trim().toLowerCase();
+  const differs=values.email&&accountEmail&&values.email!==accountEmail;
+  app.innerHTML=`<main class="auth-wrap complete-data-wrap"><section class="auth-card complete-data-card">
+    <div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut"><span class="eyebrow">Un ultimo passaggio</span><h1>Completa i tuoi dati</h1>
+    <p>Per usare la tua area e ordinare servono alcuni dati obbligatori${missing.length?`: <strong>${esc(missing.join(', '))}</strong>`:''}.</p></div>
+    ${completeDataError?`<div class="notice error" role="alert">${esc(completeDataError)}</div>`:''}
+    <div class="notice"><strong>${type==='privato'?'Cliente privato':'Cliente azienda'}.</strong> Email e telefono sono obbligatori per tutti${type==='privato'?' e per i privati serve anche la data di nascita, per Fidelity, Menja Club e buono compleanno':'; per le aziende la data di nascita non serve'}. I dati già presenti sono precompilati: controllali e salva.</div>
+    <form id="completeDataForm" class="form" novalidate>
+      <label>Email obbligatoria<input name="email" type="email" required autocomplete="email" inputmode="email" maxlength="180" placeholder="nome@email.it" value="${esc(values.email||'')}"><small class="muted">Email di accesso attuale: ${esc(accountEmail||'—')}. Se inserisci un'email diversa la useremo come email di contatto: <strong>il login non cambia</strong> e Menja i Mut verrà avvisata.</small></label>
+      <div class="notice warning" id="completeEmailDiffers" ${differs?'':'hidden'}><strong>Email diversa da quella di accesso.</strong> Continuerai ad accedere con ${esc(accountEmail)}; la nuova email sarà salvata come contatto.</div>
+      <label>Telefono obbligatorio<input name="phone" type="tel" required autocomplete="tel" inputmode="tel" maxlength="30" placeholder="Es. 333 1234567 oppure +39 333 1234567" value="${esc(values.phone||'')}"></label>
+      ${type==='privato'?`<label>Data di nascita obbligatoria<span class="date-picker-row"><input name="birth_date" type="date" lang="it-IT" required autocomplete="bday" min="${birthDateLimits().min}" max="${birthDateLimits().max}" value="${esc(values.birth_date||'')}"><button type="button" class="calendar-btn" id="completeBirthCalendarBtn">📅 Calendario</button></span><small class="muted">La vedono solo Menja i Mut e tu.</small></label>`:''}
+      <button class="primary" type="submit">Salva e continua</button>
+    </form>
+    <div class="row between" style="margin-top:14px"><button class="ghost" type="button" onclick="enableNotifications()"><span data-push-label>Attiva notifiche push</span></button>${logoutButton('logout-btn')}</div>
+  </section></main>`;
+  updatePushButtons();
+  const form=$('#completeDataForm');
+  const remember=()=>{ completeDataDraft={email:form.email.value.trim().toLowerCase(),phone:form.phone.value.trim(),birth_date:type==='privato'?form.birth_date.value:''};
+    const warn=$('#completeEmailDiffers'); if(warn) warn.hidden=!(completeDataDraft.email&&accountEmail&&completeDataDraft.email!==accountEmail); };
+  form.addEventListener('input',remember);
+  const birthBtn=$('#completeBirthCalendarBtn');
+  if(birthBtn) birthBtn.onclick=()=>{form.birth_date.focus();try{form.birth_date.showPicker?.()}catch(_){}};
+  form.onsubmit=async e=>{
+    e.preventDefault(); remember();
+    const draft={...completeDataDraft};
+    const fail=msg=>{completeDataError=msg;renderCompleteCustomerData();};
+    if(!isValidCustomerEmail(draft.email)) return fail('Inserisci un indirizzo email valido: è obbligatorio.');
+    if(!isValidCustomerPhone(draft.phone)) return fail('Inserisci un numero di telefono valido: è obbligatorio. Esempio: 333 1234567 oppure +39 333 1234567.');
+    if(type==='privato'&&!isValidBirthDate(draft.birth_date)) return fail('Inserisci la data di nascita dal calendario: è obbligatoria per i privati.');
+    if(draft.email!==accountEmail&&!confirm('Hai inserito un’email diversa da quella di accesso.\n\nAccesso: '+accountEmail+'\nEmail di contatto: '+draft.email+'\n\nIl login resterà con l’email attuale. Confermi?')) return;
+    const btn=form.querySelector('button[type=submit]'); btn.disabled=true; btn.textContent='Salvataggio…';
+    try{
+      let result=null;
+      if(HAS_SUPABASE){
+        const {data,error}=await sb.rpc('complete_my_customer_data',{p_email:draft.email,p_phone:draft.phone,p_birth_date:type==='privato'?draft.birth_date:null});
+        if(error){
+          if(/function|schema cache|PGRST202/i.test(error.message||'')) throw new Error('Completamento dati non ancora attivo sul database: Menja i Mut deve eseguire la migrazione 20261230_completamento_dati_clienti.sql.');
+          throw error;
+        }
+        result=data;
+        await refresh(false);
+      }else{
+        result=demoCompleteCustomerData(draft,type);
+        saveDemo();
+      }
+      completeDataDraft=null; completeDataError='';
+      toast(result?.email_differs?'Dati salvati. Email di contatto diversa dal login: Menja i Mut è stata avvisata.':'Dati completati: ora puoi usare la tua area.');
+      render();
+    }catch(err){ fail(friendlyError(err)); }
+  };
+}
+function demoCompleteCustomerData(draft,type){
+  const accountEmail=String(profile.email||'').trim().toLowerCase();
+  let customer=myCustomer();
+  if(profile.approved&&!customer){
+    customer=state.customers.find(c=>c.type===type&&!state.profiles.some(p=>p.id!==profile.id&&p.approved&&p.customer_id===c.id)&&
+      (String(c.email||'').toLowerCase()===draft.email||normalizeCustomerPhone(c.phone)===normalizeCustomerPhone(draft.phone)))||null;
+    if(!customer){
+      customer={id:uid(),name:profile.full_name||draft.email,type,email:draft.email,phone:draft.phone,delivery_address:profile.delivery_address||'',address:profile.delivery_address||'',vat_number:profile.vat_number||'',birth_date:type==='privato'?draft.birth_date:null,active:true,created_at:new Date().toISOString()};
+      state.customers.push(customer);
+    }
+    profile.customer_id=customer.id;
+  }
+  profile.phone=draft.phone;
+  profile.contact_email=draft.email;
+  profile.birth_date=type==='privato'?draft.birth_date:null;
+  if(customer){
+    customer.email=draft.email; customer.phone=draft.phone;
+    customer.birth_date=type==='privato'?draft.birth_date:null;
+  }
+  return {email_differs:draft.email!==accountEmail,customer_id:customer?.id||null};
+}
+async function solicitMissingData(customerId){
+  if(!isAdmin()) return;
+  const customer=state.customers.find(c=>c.id===customerId); if(!customer) return;
+  const profileRow=linkedProfileForCustomer(customerId);
+  const missing=missingCustomerDataLabels(profileRow,customer);
+  if(!missing.length) return toast('Dati già completi per '+customer.name+'.');
+  const body='Ciao '+customer.name+', per completare la tua area Menja i Mut mancano questi dati obbligatori: '+missing.join(', ')+'. Al prossimo accesso l’app ti chiederà di inserirli prima di ordinare. Grazie!';
+  const recent=state.chat_messages.some(m=>m.customer_id===customerId&&m.sender_role==='admin'&&m.body===body&&Date.now()-new Date(m.created_at).getTime()<864e5);
+  if(recent&&!confirm('Hai già sollecitato '+customer.name+' nelle ultime 24 ore. Vuoi inviare di nuovo il messaggio in chat?')) return;
+  if(!recent&&!confirm('Inviare in chat a '+customer.name+' il sollecito per: '+missing.join(', ')+'?')) return;
+  try{
+    alarmOwnActionUntil=Date.now()+15000;
+    const message=await dbInsert('chat_messages',{customer_id:customerId,sender_profile_id:profile.id,sender_role:'admin',body});
+    const notification={recipient_role:'cliente',recipient_customer_id:customerId,title:'Completa i tuoi dati',body:'Mancano: '+missing.join(', ')+'. Apri l’app e completali per ordinare.',link_section:'dashboard'};
+    if(!HAS_SUPABASE) await dbInsert('notifications',notification);
+    else{
+      try{ await dbInsert('notifications',{...notification,source_message_id:message.id}); }
+      catch(notificationError){
+        if(/source_message_id|column/i.test(notificationError.message||'')) await dbInsert('notifications',notification);
+        else if(!/duplicate|unique/i.test(notificationError.message||'')) console.warn('Notifica sollecito dati',notificationError.message);
+      }
+    }
+    if(HAS_SUPABASE) await loadData();
+    toast('Sollecito inviato in chat a '+customer.name+'.');
+    render();
+  }catch(err){ toast(friendlyError(err)); }
+}
+
+function renderAuth(mode='login',error=''){ sidebarWasOpen=false;
   app.innerHTML = `<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><span class="eyebrow">Pizza Lab · Alghero</span><h1>Benvenuto in Menja i Mut</h1><p>Ordina le tue basi precotte, segui ogni ordine e parla direttamente con noi.</p><div class="auth-perks"><span>Base Ø 30 cm</span><span>Pronta da condire</span><span>Area personale sicura</span></div></div>
     ${!HAS_SUPABASE?'<div class="notice"><strong>Modalità demo locale:</strong> Supabase non è ancora configurato in config.js. I dati restano solo in questo browser.</div>':''}
     ${error?`<div class="notice error">${esc(error)}</div>`:''}
@@ -816,9 +1064,10 @@ function openMoreMenu(){
   openModal(isAdmin()?'Menu Menja i Mut':'La mia area',`<div class="more-profile"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>
   ${logoutButton('logout-btn logout-btn-large')}
   <div class="more-grid">${items.map(([id,label])=>`<button class="more-item ${section===id?'active':''}" data-more-section="${id}">${navIcon(id)}<span>${esc(label)}</span>${navBadge(id)?`<span class="badge">${navBadge(id)}</span>`:''}</button>`).join('')}</div>
-  <div class="more-actions"><button onclick="closeModal();showNotifications()">${navIcon('notifications')}<span>Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</span></button><button onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button>${adminAlarmSettingsButton()}</div>`);
+  <div class="more-actions"><button onclick="closeModal();showNotifications()">${navIcon('notifications')}<span>Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</span></button><button onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button>${adminAlarmSettingsButton()}</div>`,{modalClass:'more-menu-modal'});
+  restoreMoreMenuScroll();
   updatePushButtons();
-  document.querySelectorAll('[data-more-section]').forEach(b=>b.onclick=()=>{closeModal();section=b.dataset.moreSection;render();window.scrollTo({top:0,behavior:'smooth'});});
+  document.querySelectorAll('[data-more-section]').forEach(b=>b.onclick=()=>{rememberMoreMenuScroll();closeModal();section=b.dataset.moreSection;render();window.scrollTo({top:0,behavior:'smooth'});});
 }
 function enhanceResponsiveTables(root=document){
   root.querySelectorAll('table').forEach(table=>{
@@ -828,7 +1077,9 @@ function enhanceResponsiveTables(root=document){
 }
 function updateBadges(){ document.querySelectorAll('[data-section=chat] .badge').forEach(b=>b.textContent=unreadChat()); }
 function render(){
+  rememberSidebarScroll();
   if(!profile) return renderAuth();
+  if(needsCustomerDataCompletion()) return renderCompleteCustomerData();
   if(!profile.approved){
     app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut"><span class="eyebrow">Grazie per la registrazione</span><h1>Account in attesa di approvazione</h1></div><p class="muted">La registrazione è stata ricevuta. Menja i Mut deve approvare il tuo account prima che tu possa vedere catalogo, ordini e chat.</p>
     <div class="row"><button class="primary" onclick="refresh()">Controlla approvazione</button><button onclick="enableNotifications()"><span data-push-label>Attiva notifiche push</span></button>${logoutButton('logout-btn')}</div><p class="muted">Attiva le push ora: ti avviseremo quando l’account sarà approvato.</p><p class="muted">Se sei stato appena approvato, premi “Controlla approvazione” senza registrarti di nuovo.</p></section></main>`; return;
@@ -837,7 +1088,7 @@ function render(){
   const allowedSections=new Set([...items.map(i=>i[0]),...(isAdmin()?['new-order']:[])]);
   if(!allowedSections.has(section)) section='dashboard';
   app.innerHTML=`<div class="layout ${isAdmin()?'admin-app':'customer-app'}">
-    <button class="sidebar-scrim" aria-label="Chiudi menu" onclick="document.getElementById('sidebar').classList.remove('open')"></button>
+    <button class="sidebar-scrim" aria-label="Chiudi menu" onclick="closeSidebar()"></button>
     <aside class="sidebar" id="sidebar">
       <div class="brand"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><h2>Menja i Mut — Pizza Lab</h2>
       <p>${isAdmin()?'Amministratore':esc(myCustomer()?.name||profile.full_name||'Cliente')}</p></div>
@@ -854,7 +1105,8 @@ function render(){
       <div class="row desktop-actions"><button class="pill" onclick="showNotifications()" aria-label="Apri notifiche">${unreadNotifications()} notifiche</button><button onclick="refresh()">Aggiorna</button></div></div>
       ${dataLoadError?`<div class="notice error" role="alert" style="margin-bottom:14px">${esc(dataLoadError)} <button class="small" onclick="refresh()">Aggiorna ora</button></div>`:``}<div id="content">${renderSection()}</div>
     </main>${bottomNav(items)}</div>`;
-  document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{section=b.dataset.section;render();window.scrollTo({top:0,behavior:'smooth'});});
+  restoreSidebarScroll();
+  document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{closeSidebar();section=b.dataset.section;render();window.scrollTo({top:0,behavior:'smooth'});});
   enhanceResponsiveTables();
   bindDatePickers(app);
   updatePushButtons();
@@ -966,6 +1218,20 @@ function customerOrderCards(orders){
       <div class="order-actions"><button class="primary" onclick="orderDetails('${o.id}')">Dettagli</button><button onclick="printOrder('${o.id}')">Conferma</button>${o.status!=='annullato'?`<button onclick="repeatOrder('${o.id}')">Ripeti ordine</button>`:''}${o.status==='nuovo'?`<button class="danger" onclick="cancelOwnOrder('${o.id}')">Annulla</button>`:''}</div>
     </article>`;}).join('')}</div>`;
 }
+function minimumOrderQuantity(customerOrType){
+  const type=typeof customerOrType==='string'?customerOrType:customerOrType?.type;
+  return type==='azienda'?50:2;
+}
+function minimumOrderMessage(customerOrType){
+  return minimumOrderQuantity(customerOrType)===50?'Ordine minimo aziende: 50 basi.':'Ordine minimo privati: 2 basi. Non è possibile ordinare 1 sola base.';
+}
+function validateOrderMinimum(customer,quantities){
+  const list=Array.isArray(quantities)?quantities:[quantities];
+  const total=list.reduce((sum,q)=>sum+(Number(q)||0),0);
+  const minimum=minimumOrderQuantity(customer);
+  if(total<minimum) throw new Error(minimumOrderMessage(customer));
+  return total;
+}
 function adjustQty(delta){
   const input=document.querySelector('#orderForm [name=quantity]'); if(!input) return;
   const min=Number(input.min||1); const step=min>=50?10:1; input.value=Math.max(min,(Number(input.value)||min)+delta*step);
@@ -989,7 +1255,7 @@ function viewDashboard(){
       <h2>${greeting}${firstName?', '+esc(firstName):''}</h2>
       <p>${customer?.type==='azienda'?'Le tue basi artigianali, senza impasto e senza pensieri: ordina, segui la consegna e scrivici quando vuoi.':'La base è pronta. Tu pensa solo a condirla, infornarla e mangiare.'}</p>
       <div class="hero-actions"><button class="primary big-btn" onclick="go('new-order')">Nuovo ordine</button><button class="glass-btn big-btn" onclick="go('chat')">Chat con noi${unreadChat()?' · '+unreadChat()+' nuovi':''}</button></div>
-      <div class="hero-facts"><span><strong>${esc(heroProduct?.format||'Ø 30 cm')}</strong> ${esc(heroProduct?.name||'base classica')}</span><span><strong>${euro(heroPrice.unit)}${customer?.type==='azienda'?' + IVA':''}</strong> ${heroPrice.hasCustom?'il tuo prezzo personalizzato · ':''}${customer?.type==='azienda'?'minimo 50 · consegna':'ritiro'}</span><span><strong>4–8 min</strong> in forno</span></div></div>
+      <div class="hero-facts"><span><strong>${esc(heroProduct?.format||'Ø 30 cm')}</strong> ${esc(heroProduct?.name||'base classica')}</span><span><strong>${euro(heroPrice.unit)}${customer?.type==='azienda'?' + IVA':''}</strong> ${heroPrice.hasCustom?'il tuo prezzo personalizzato · ':''}${customer?.type==='azienda'?'minimo 50 · consegna':'minimo 2 · ritiro'}</span><span><strong>4–8 min</strong> in forno</span></div></div>
       <div class="hero-logo"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"></div>
     </section>
     <div class="quick-actions" aria-label="Azioni rapide">
@@ -1015,7 +1281,7 @@ function viewDashboard(){
   ${birthdaysTodaySection()}${tomorrowOrdersSection()}${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
   ${ordersTable(orders.slice(0,8))}</section>`;
 }
-function go(s){ section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); }
+function go(s){ closeSidebar(); section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); }
 function goOrdersFiltered(status='tutti',query='',payment='tutti'){ filters.orderStatus=status; filters.orders=query; filters.orderPayment=payment; go('orders'); }
 function goOrdersPaymentFiltered(payment='da_pagare'){ goOrdersFiltered('tutti','',payment); }
 function goTodayOrders(){ goOrdersFiltered('tutti',todayISO()); }
@@ -1208,7 +1474,7 @@ function approvalPriceFields(p){
     linkHtml=`<input type="hidden" name="link_mode" value="auto"><input type="hidden" name="existing_customer_id" value="">`;
   }
   return `<form class="approval-form" data-approval-form="${p.id}">
-    <div class="approval-person"><div><strong>${esc(p.full_name||'—')}</strong><span>${esc(p.email)}</span><span>${esc(p.phone||'Telefono non indicato')} · ${esc(type)} · registrato ${fmtDate(p.created_at)}</span>${p.delivery_address?`<span>Consegna: ${esc(p.delivery_address)}</span>`:''}${p.vat_number?`<span>P. IVA / CF: ${esc(p.vat_number)}</span>`:''}${p.customer_type==='privato'?`<span>Data di nascita: ${p.birth_date?esc(fmtDate(p.birth_date)):'non indicata'}</span>`:''}</div>${existing?'<span class="pill">Scheda cliente già presente</span>':''}</div>
+    <div class="approval-person"><div><strong>${esc(p.full_name||'—')}</strong><span>${esc(p.email)}</span><span>${esc(p.phone||'Telefono non indicato')} · ${esc(type)} · registrato ${fmtDate(p.created_at)}</span>${p.delivery_address?`<span>Consegna: ${esc(p.delivery_address)}</span>`:''}${p.vat_number?`<span>P. IVA / CF: ${esc(p.vat_number)}</span>`:''}${p.customer_type==='privato'?`<span>Data di nascita: ${p.birth_date?esc(fmtDate(p.birth_date)):'non indicata'}</span>`:''}</div>${existing?'<span class="pill">Scheda cliente già presente</span>':''}${missingDataBadge(p,existing||null,{solicit:Boolean(p.customer_id)})}</div>
     ${linkHtml}
     ${existing&&p.birth_date&&existing.birth_date&&existing.birth_date!==p.birth_date?`<div class="notice approval-link warning"><strong>Conflitto data di nascita</strong><span>In archivio: ${esc(fmtDate(existing.birth_date))} · In registrazione: ${esc(fmtDate(p.birth_date))}. Non la sovrascrivo: resta quella in archivio, puoi correggerla dalla scheda cliente.</span></div>`:''}
     <div class="form-grid approval-price-grid">
@@ -1227,7 +1493,7 @@ function viewApprovals(){
   return `<div class="notice">Approva solo clienti conosciuti. In questa fase puoi già impostare uno <strong>sconto o prezzo personalizzato</strong> valido solo per quel cliente. Listino standard: aziende <strong>3,00 € + IVA</strong>, privati <strong>3,50 €</strong>.</div>
   ${pricingMigrationMissing?'<div class="notice error">Per salvare prezzi personalizzati esegui la migrazione Supabase <code>20261227_prezzi_personalizzati_clienti.sql</code>.</div>':''}
   <section class="section"><h2>Registrazioni da approvare</h2>${pending.length?`<div class="approval-list">${pending.map(approvalPriceFields).join('')}</div>`:'<div class="empty">Nessuna registrazione in attesa.</div>'}</section>
-  <section class="section"><h2>Utenti approvati</h2>${table(['Nome','Email','Ruolo','Cliente collegato','Prezzo base'],state.profiles.filter(p=>p.approved).map(p=>{const c=state.customers.find(x=>x.id===p.customer_id);return `<tr><td>${esc(p.full_name||'—')}</td><td>${esc(p.email)}</td><td>${esc(p.role)}</td><td>${esc(customerName(p.customer_id))}</td><td>${c?priceBadge(c,mainProduct()):'—'}</td></tr>`;}))}</section>`;
+  <section class="section"><h2>Utenti approvati</h2>${table(['Nome','Email','Ruolo','Cliente collegato','Dati obbligatori','Prezzo base'],state.profiles.filter(p=>p.approved).map(p=>{const c=state.customers.find(x=>x.id===p.customer_id);const badge=p.role==='admin'?'<span class="muted">Admin: nessun blocco</span>':(missingDataBadge(p,c,{solicit:Boolean(c)})||'<span class="pill green">Completi</span>');return `<tr><td>${esc(p.full_name||'—')}</td><td>${esc(p.email)}${p.contact_email&&p.contact_email!==p.email?`<br><span class="muted">contatto: ${esc(p.contact_email)}</span>`:''}</td><td>${esc(p.role)}</td><td>${esc(customerName(p.customer_id))}</td><td>${badge}</td><td>${c?priceBadge(c,mainProduct()):'—'}</td></tr>`;}))}</section>`;
 }
 function bindApprovals(){
   document.querySelectorAll('[data-approval-form]').forEach(form=>{
@@ -1511,6 +1777,7 @@ function viewCustomerDetail(customer){
   const statusOptions=['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'];
   return `<div class="section-head customer-detail-head"><div><span class="eyebrow">Scheda cliente · storico ordini</span><h2>${esc(customer.name)}</h2><p class="muted">${esc(customer.type)}${customer.active===false?' · non attivo':''}${customer.contact_name?' · '+esc(customer.contact_name):''}</p></div>
     <div class="row customer-detail-actions"><button onclick="closeCustomer()">‹ Tutti i clienti</button><button class="primary" onclick="newOrderForCustomer('${customer.id}')" ${customer.active===false?'disabled':''}>+ Nuovo ordine</button></div></div>
+  ${missingCustomerDataLabels(linkedProfileForCustomer(customer.id),customer).length||customerEmailDiffersFromAccount(linkedProfileForCustomer(customer.id),customer)?`<div class="notice warning customer-missing-data"><strong>Dati obbligatori da completare</strong><span>Al prossimo accesso il cliente dovrà inserirli prima di ordinare/usare l’area.</span>${missingDataBadge(linkedProfileForCustomer(customer.id),customer,{solicit:true})}</div>`:''}
   <section class="customer-profile-card">
     <div><span>Telefono</span><strong>${esc(customer.phone||'—')}</strong></div>
     <div><span>Email</span><strong>${esc(customer.email||'—')}</strong></div>
@@ -1591,6 +1858,7 @@ function viewCustomers(){
           <strong>${esc(c.name)}</strong>
           <span class="customer-type-pill">${esc(c.type)}</span>
           <span class="customer-state-text">${active?'Attivo':'Non attivo'}</span>
+          ${missingDataBadge(linkedProfileForCustomer(c.id),c)}
         </button>
         <span class="customer-compact-cell customer-phone" title="${esc(c.phone||'Telefono non indicato')}">${esc(c.phone||'—')}</span>
         <span class="customer-compact-cell customer-email" title="${esc(c.email||'Email non indicata')}">${esc(c.email||'—')}</span>
@@ -1602,6 +1870,7 @@ function viewCustomers(){
         ${customerCompactAction('order','Nuovo ordine per '+c.name,`newOrderForCustomer('${c.id}')`)}
         ${customerCompactAction('price','Prezzo o sconto di '+c.name,`customerPriceForm('${c.id}')`)}
         ${customerCompactAction('edit','Modifica '+c.name,`customerForm('${c.id}')`)}
+        ${missingCustomerDataLabels(linkedProfileForCustomer(c.id),c).length?customerCompactAction('chat','Sollecita dati mancanti a '+c.name,`solicitMissingData('${c.id}')`,'is-warning'):''}
         ${customerCompactAction('chat','Chat con '+c.name,`openChat('${c.id}')`)}
         ${customerCompactAction('power',(active?'Disattiva ':'Riattiva ')+c.name,`toggleCustomer('${c.id}')`,active?'':'is-primary')}
       </div>
@@ -1660,7 +1929,7 @@ function customerPriceForm(customerId){
   };
 }
 function viewProducts(){
-  return `<div class="notice">Listino standard: aziende <strong>3,00 € + IVA</strong>, minimo 50 basi e consegna; privati <strong>3,50 €</strong>, ritiro. In Approvazioni o Clienti puoi impostare un prezzo/sconto diverso per il singolo cliente.</div>
+  return `<div class="notice">Listino standard: aziende <strong>3,00 € + IVA</strong>, minimo 50 basi e consegna; privati <strong>3,50 €</strong>, minimo 2 basi, ritiro. In Approvazioni o Clienti puoi impostare un prezzo/sconto diverso per il singolo cliente.</div>
   <section class="section"><div class="section-head"><h2>Prodotti</h2>${isAdmin()?'<button class="primary" onclick="productForm()">+ Prodotto</button>':''}</div>
   ${table(['Prodotto','Formato','Peso','Aziende','Privati','IVA','Shelf life','Azioni'],sortedProducts().map(p=>`<tr><td><strong>${esc(p.name)}</strong>${p.active===false?' <span class="pill">Non attivo</span>':''}<br><span class="muted">${esc(p.sku||'')}</span></td><td>${esc(p.format||'—')}</td><td>${esc(p.weight_g||'—')} g</td><td>${euro(standardUnitPrice('azienda',p))} + IVA</td><td>${euro(standardUnitPrice('privato',p))}</td><td>${esc(p.vat_rate)}%</td><td>${esc(p.shelf_life_days)} giorni</td><td>${isAdmin()?`<button class="small" onclick="productForm('${p.id}')">Modifica</button>`:''}</td></tr>`))}</section>`;
 }
@@ -1688,13 +1957,13 @@ function viewNewOrder(){
   const initialPrice=effectivePrice(customer,product);
   return `<section class="order-layout">
   <aside class="order-showcase"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><span class="eyebrow" id="showcaseProductName">${esc(product?.name||'Base pizza precotta classica')} · ${esc(product?.format||'Ø 30 cm')}</span><h2>Pronta da condire, fatta ad Alghero.</h2><p>Apri la busta, aggiungi sugo e mozzarella, un filo d’olio sul cornicione e inforna a 220–250°C per 4–8 minuti.</p>
-  <div class="showcase-price"><strong id="showcasePrice">${euro(initialPrice.unit)}${type==='azienda'?' + IVA':''}</strong><span id="showcasePriceNote">${initialPrice.hasCustom?'il tuo prezzo personalizzato · ':''}${type==='azienda'?'a base · minimo 50 · consegna':'a base · ritiro'}</span></div>
+  <div class="showcase-price"><strong id="showcasePrice">${euro(initialPrice.unit)}${type==='azienda'?' + IVA':''}</strong><span id="showcasePriceNote">${initialPrice.hasCustom?'il tuo prezzo personalizzato · ':''}${type==='azienda'?'a base · minimo 50 · consegna':'a base · minimo 2 · ritiro'}</span></div>
   <ol class="mini-steps"><li><span>1</span>Scegli quantità e data</li><li><span>2</span>Confermiamo l’ordine</li><li><span>3</span>${type==='azienda'?'Consegniamo in azienda':'Ritiri le tue basi'}</li></ol></aside>
-  <div class="card order-form-card"><span class="eyebrow">${isAdmin()?'Ordine manuale':type==='azienda'?'Ordine azienda':'Ordine privato'}</span><h3>Nuovo ordine</h3><p class="muted" id="orderPriceSummary">${esc(priceSummary(customer,product))}${type==='azienda'?' · minimo 50 basi, consegna.':' · ritiro.'}</p>
+  <div class="card order-form-card"><span class="eyebrow">${isAdmin()?'Ordine manuale':type==='azienda'?'Ordine azienda':'Ordine privato'}</span><h3>Nuovo ordine</h3><p class="muted" id="orderPriceSummary">${esc(priceSummary(customer,product))}${type==='azienda'?' · minimo 50 basi, consegna.':' · minimo 2 basi, ritiro.'}</p>
   <form id="orderForm" class="form-grid">
     ${isAdmin()?`<label>Cliente<select name="customer_id" required>${state.customers.filter(c=>c.active!==false).map(c=>`<option value="${c.id}" ${customer?.id===c.id?'selected':''}>${esc(c.name)} (${esc(c.type)}) · ${euro(effectivePrice(c,product).unit)}${c.type==='azienda'?' + IVA':''}</option>`).join('')}</select></label>`:''}
     <label class="full">Prodotto<select name="product_id" required>${sortedProducts(true).map(p=>`<option value="${p.id}" ${product?.id===p.id?'selected':''}>${esc(p.name)} ${esc(p.format||'')}</option>`).join('')}</select></label>
-    <label>Quantità basi<span class="qty-stepper"><button type="button" aria-label="Diminuisci quantità" onclick="adjustQty(-1)">−</button><input name="quantity" type="number" inputmode="numeric" step="1" min="${type==='azienda'?50:1}" value="${type==='azienda'?50:2}" required><button type="button" aria-label="Aumenta quantità" onclick="adjustQty(1)">+</button></span><small id="quantityHint">${type==='azienda'?'Ordine minimo 50 basi':'Consigliate almeno 2 basi'}</small></label>
+    <label>Quantità basi<span class="qty-stepper"><button type="button" aria-label="Diminuisci quantità" onclick="adjustQty(-1)">−</button><input name="quantity" type="number" inputmode="numeric" step="1" min="${type==='azienda'?50:2}" value="${type==='azienda'?50:2}" required><button type="button" aria-label="Aumenta quantità" onclick="adjustQty(1)">+</button></span><small id="quantityHint">${type==='azienda'?'Ordine minimo 50 basi':'Ordine minimo 2 basi: non puoi scegliere 1'}</small></label>
     ${datePickerField({name:'requested_date',label:'Data di '+(type==='azienda'?'consegna':'ritiro'),value:todayISO(),min:todayISO(),required:true,hint:'sceglila dal calendario, senza scriverla'})}
     ${isAdmin()?`<label>Fascia oraria interna <small>(facoltativa, non visibile al cliente)</small><input name="time_slot" placeholder="es. 10:00–12:00"></label>`:''}
     <label>Modalità<select name="fulfillment"><option value="${type==='azienda'?'consegna':'ritiro'}">${type==='azienda'?'Consegna':'Ritiro'}</option>${isAdmin()?'<option value="consegna">Consegna</option><option value="ritiro">Ritiro</option>':''}</select></label>
@@ -1714,11 +1983,11 @@ function bindNewOrder(){
       if(sim) sim.innerHTML=`<strong>Simulazione non disponibile</strong><span>${!customer?'Seleziona o approva prima un cliente.':'Nessun prodotto attivo: controlla Prodotti e listini.'}</span>`;
       return null;
     }
-    const minQty=customer.type==='azienda'?50:1;
+    const minQty=minimumOrderQuantity(customer);
     form.quantity.min=minQty;
     if(!Number.isFinite(Number(form.quantity.value))||Number(form.quantity.value)<minQty) form.quantity.value=minQty;
     const qty=Number(form.quantity.value||0);
-    const hint=$('#quantityHint'); if(hint) hint.textContent=customer.type==='azienda'?'Ordine minimo 50 basi':'Consigliate almeno 2 basi';
+    const hint=$('#quantityHint'); if(hint) hint.textContent=customer.type==='azienda'?'Ordine minimo 50 basi':'Ordine minimo 2 basi: non puoi scegliere 1';
     if(!isAdmin()) form.fulfillment.value=customer.type==='azienda'?'consegna':'ritiro';
     else if(!form.dataset.fulfillmentTouched) form.fulfillment.value=customer.type==='azienda'?'consegna':'ritiro';
     const notesLabel=$('#orderNotesLabel'); if(notesLabel) notesLabel.textContent=form.fulfillment.value==='consegna'?'Indirizzo di consegna / note':'Note per il ritiro';
@@ -1729,11 +1998,11 @@ function bindNewOrder(){
     const vat=customer.type==='azienda'?roundMoney(subtotal*Number(product.vat_rate||0)/100):0;
     const total=roundMoney(subtotal+vat);
     $('#orderTotal').textContent=`${euro(total)}${customer.type==='azienda'?' IVA inclusa':''}`;
-    const summary=$('#orderPriceSummary'); if(summary) summary.textContent=priceSummary(customer,product)+(customer.type==='azienda'?' · minimo 50 basi, consegna.':' · ritiro, nessuna fascia oraria da scegliere.');
+    const summary=$('#orderPriceSummary'); if(summary) summary.textContent=priceSummary(customer,product)+(customer.type==='azienda'?' · minimo 50 basi, consegna.':' · minimo 2 basi, ritiro, nessuna fascia oraria da scegliere.');
     const showcaseName=$('#showcaseProductName'); if(showcaseName) showcaseName.textContent=`${product.name} · ${product.format||''}`.trim();
     const showcase=$('#showcasePrice'); if(showcase) showcase.textContent=euro(unit)+(customer.type==='azienda'?' + IVA':'');
-    const showcaseNote=$('#showcasePriceNote'); if(showcaseNote) showcaseNote.textContent=(price.hasCustom?'prezzo personalizzato · ':'')+(customer.type==='azienda'?'a base · minimo 50 · consegna':'a base · ritiro');
-    if(sim) sim.innerHTML=`<strong>Simulazione ordine</strong><span>${esc(customer.name)} · ${qty} × ${esc(product.name)} a ${euro(unit)}${customer.type==='azienda'?' + IVA':''}${price.hasCustom?' · prezzo personalizzato (listino '+euro(price.list)+(customer.type==='azienda'?' + IVA':'')+')':' · listino standard'}</span><span>Subtotale ${euro(subtotal)}${customer.type==='azienda'?' · IVA '+euro(vat):''} · <b>Totale ${euro(total)}</b></span><span>${form.fulfillment.value==='consegna'?'Consegna':'Ritiro'} · ${fmtDate(form.requested_date.value)}${isAdmin()?'':' · nessuna fascia oraria richiesta'}</span>`;
+    const showcaseNote=$('#showcasePriceNote'); if(showcaseNote) showcaseNote.textContent=(price.hasCustom?'prezzo personalizzato · ':'')+(customer.type==='azienda'?'a base · minimo 50 · consegna':'a base · minimo 2 · ritiro');
+    if(sim) sim.innerHTML=`<strong>Simulazione ordine</strong><span>${esc(customer.name)} · ${qty} × ${esc(product.name)} a ${euro(unit)}${customer.type==='azienda'?' + IVA':''}${price.hasCustom?' · prezzo personalizzato (listino '+euro(price.list)+(customer.type==='azienda'?' + IVA':'')+')':' · listino standard'}</span><span>Subtotale ${euro(subtotal)}${customer.type==='azienda'?' · IVA '+euro(vat):''} · <b>Totale ${euro(total)}</b></span><span>${form.fulfillment.value==='consegna'?'Consegna':'Ritiro'} · ${fmtDate(form.requested_date.value)}${isAdmin()?'':' · nessuna fascia oraria richiesta'} · ordine minimo ${minQty} basi</span>`;
     return {customer,product,qty,price,unit,subtotal,vat,total};
   };
   form.oninput=update;
@@ -1753,7 +2022,7 @@ function bindNewOrder(){
       const product=state.products.find(p=>p.id===form.product_id.value);
       const qty=Number(form.quantity.value);
       if(!customer||!product) throw new Error('Cliente o prodotto mancante.');
-      if(!Number.isInteger(qty)||qty<1) throw new Error('Inserisci una quantità intera valida.'); if(customer.type==='azienda'&&qty<50) throw new Error('Ordine minimo aziende: 50 basi.'); if(!form.requested_date.value) throw new Error('Scegli la data dal calendario.'); if(form.requested_date.value<todayISO()) throw new Error('La data scelta non può essere passata: scegline una dal calendario.'); if(form.fulfillment.value==='consegna'&&customer.type==='azienda'&&!(customer.delivery_address||customer.address||form.notes.value.trim())) throw new Error('Inserisci indirizzo di consegna nelle note o nella scheda cliente.'); const submitBtn=form.querySelector('button.primary'); submitBtn.disabled=true; submitBtn.textContent='Invio in corso…';
+      if(!Number.isInteger(qty)||qty<1) throw new Error('Inserisci una quantità intera valida.'); validateOrderMinimum(customer,[qty]); if(!form.requested_date.value) throw new Error('Scegli la data dal calendario.'); if(form.requested_date.value<todayISO()) throw new Error('La data scelta non può essere passata: scegline una dal calendario.'); if(form.fulfillment.value==='consegna'&&customer.type==='azienda'&&!(customer.delivery_address||customer.address||form.notes.value.trim())) throw new Error('Inserisci indirizzo di consegna nelle note o nella scheda cliente.'); const submitBtn=form.querySelector('button.primary'); submitBtn.disabled=true; submitBtn.textContent='Invio in corso…';
       const fulfillment=customer.type==='privato'&&!isAdmin()?'ritiro':form.fulfillment.value;
       const price=effectivePrice(customer,product); const unit=price.unit;
       const subtotal=roundMoney(qty*unit), vat=customer.type==='azienda'?roundMoney(subtotal*Number(product.vat_rate||0)/100):0;
@@ -2164,7 +2433,7 @@ function viewChat(){
         const mine=isAdmin()?m.sender_role==='admin':m.sender_role==='cliente';
         return `<div class="bubble ${mine?'me':'other'}">${esc(m.body)}<time>${fmtDate(m.created_at)} ${fmtTime(m.created_at)} ${mine?(m.read_at?'✓✓':'✓'):''}</time></div>`;
       }).join('')||'<div class="empty">Scrivi il primo messaggio.</div>'}</div>
-      ${isAdmin()?`<div class="row" style="padding:8px 12px;background:#202c33"><button class="small" onclick="quickChat('Il tuo ordine è pronto.')">Ordine pronto</button><button class="small" onclick="quickChat('La consegna è in arrivo.')">Consegna in arrivo</button><button class="small" onclick="quickChat('Ti ricordo gentilmente il pagamento in scadenza. Grazie!')">Promemoria pagamento</button></div>`:''}
+      ${isAdmin()?`<div class="row" style="padding:8px 12px;background:#202c33"><button class="small" onclick="quickChat('Il tuo ordine è pronto.')">Ordine pronto</button><button class="small" onclick="quickChat('La consegna è in arrivo.')">Consegna in arrivo</button><button class="small" onclick="quickChat('Ti ricordo gentilmente il pagamento in scadenza. Grazie!')">Promemoria pagamento</button>${missingCustomerDataLabels(linkedProfileForCustomer(selectedCustomerChat),state.customers.find(c=>c.id===selectedCustomerChat)).length?`<button class="small" onclick="solicitMissingData('${selectedCustomerChat}')">Sollecita dati mancanti</button>`:''}</div>`:''}
       <form class="composer" id="chatForm"><textarea id="chatBody" placeholder="Scrivi un messaggio" maxlength="2000" required></textarea><button aria-label="Invia">➤</button></form>
     </section></div>`;
 }
@@ -2991,16 +3260,16 @@ async function importBackup(e){
 }
 
 /* ---------- Modali e form ---------- */
-function openModal(title,html){
+function openModal(title,html,options={}){
   closeModal();
   lastFocusedElement=document.activeElement;
   document.body.classList.add('modal-open');
-  document.body.insertAdjacentHTML('beforeend',`<div class="modal-backdrop" id="modalBackdrop"><section class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="row between"><h2>${esc(title)}</h2><button aria-label="Chiudi" onclick="closeModal()">✕</button></div>${html}</section></div>`);
+  document.body.insertAdjacentHTML('beforeend',`<div class="modal-backdrop" id="modalBackdrop"><section class="modal ${esc(options.modalClass||'')}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="row between"><h2>${esc(title)}</h2><button aria-label="Chiudi" onclick="closeModal()">✕</button></div>${html}</section></div>`);
   enhanceResponsiveTables(document.getElementById('modalBackdrop'));
   bindDatePickers(document.getElementById('modalBackdrop'));
   const modal=$('.modal');
   const focusables=()=>[...modal.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])')].filter(el=>el.offsetParent!==null);
-  (modal.querySelector('input,select,textarea')||focusables()[0])?.focus();
+  (modal.querySelector('input,select,textarea')||focusables()[0])?.focus({preventScroll:true});
   $('#modalBackdrop').addEventListener('click',e=>{if(e.target.id==='modalBackdrop')closeModal();});
   document.onkeydown=e=>{
     if(e.key==='Escape') closeModal();
@@ -3013,11 +3282,12 @@ function openModal(title,html){
   };
 }
 function closeModal(){
+  rememberMoreMenuScroll();
   const existed=Boolean($('#modalBackdrop'));
   $('#modalBackdrop')?.remove();
   document.body.classList.remove('modal-open');
   document.onkeydown=null;
-  if(existed&&lastFocusedElement?.isConnected) lastFocusedElement.focus?.();
+  if(existed&&lastFocusedElement?.isConnected) lastFocusedElement.focus?.({preventScroll:true});
   lastFocusedElement=null;
 }
 function genericForm(title,fields,initial,onSubmit){
@@ -3833,10 +4103,11 @@ function repeatOrder(id){
     const form=$('#orderForm'); if(!form) return;
     if(isAdmin()&&form.customer_id) form.customer_id.value=order.customer_id;
     if(form.product_id) form.product_id.value=item.product_id;
-    if(form.quantity) form.quantity.value=item.quantity;
+    const repeatedQty=Math.max(minimumOrderQuantity(customer),Number(item.quantity)||0);
+    if(form.quantity) form.quantity.value=repeatedQty;
     if(form.notes) form.notes.value=order.notes||'';
     form.dispatchEvent(new Event('input',{bubbles:true}));
-    toast('Ordine precedente copiato: controlla data e quantità, poi invia.');
+    toast(repeatedQty>Number(item.quantity)?`Ordine precedente copiato e portato al minimo di ${repeatedQty} basi: controlla data, poi invia.`:'Ordine precedente copiato: controlla data e quantità, poi invia.');
   },0);
 }
 

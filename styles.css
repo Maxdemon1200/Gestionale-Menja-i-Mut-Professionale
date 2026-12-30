@@ -1075,3 +1075,22 @@ button:disabled{cursor:wait;opacity:.62}
 .birthday-cake{font-size:1.7rem;line-height:1;flex:0 0 auto}
 .birthday-actions{flex-wrap:wrap;margin-top:6px}
 .birthday-notification{cursor:default;padding-right:14px}
+
+/* Menu sinistro: resta dove Massimo lo lascia, senza tornare in alto */
+.sidebar{scroll-behavior:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.modal.more-menu-modal{scroll-behavior:auto;overscroll-behavior:contain}
+
+/* Completamento obbligatorio dati clienti già registrati */
+.complete-data-card{max-width:620px}
+.complete-data-card .notice{margin:14px 0;line-height:1.5}
+.complete-data-card .notice.warning{border-color:rgba(251,191,36,.55);background:rgba(146,64,14,.18);color:#fef3c7}
+.complete-data-card label small{display:block;margin-top:6px;line-height:1.45;overflow-wrap:anywhere}
+.missing-data-wrap{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.missing-data-badge{background:#3a2a10;color:#ffd98a;border:1px solid rgba(251,191,36,.55);white-space:normal;line-height:1.25;overflow-wrap:anywhere}
+.missing-data-solicit{white-space:nowrap}
+.customer-missing-data{display:grid;gap:8px;margin:0 0 14px;border-color:rgba(251,191,36,.55);background:rgba(146,64,14,.16);color:#fef3c7;line-height:1.45}
+.customer-compact-name .missing-data-wrap{flex:1 1 auto}
+.customer-compact-name .missing-data-badge{font-size:.68rem;padding:2px 7px}
+.customer-icon-btn.is-warning{color:#ffd98a;border-color:rgba(251,191,36,.55);background:rgba(146,64,14,.22)}
+.approval-person .missing-data-wrap{justify-self:start}
+@media(max-width:640px){.complete-data-card{padding:18px}.complete-data-card .row.between{display:grid;grid-template-columns:minmax(0,1fr)}.complete-data-card .row.between button{width:100%;min-height:48px}.missing-data-solicit{min-height:38px}}
