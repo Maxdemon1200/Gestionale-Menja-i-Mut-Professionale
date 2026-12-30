@@ -79,7 +79,7 @@ declare
   account_email text;
   clean_email text := lower(trim(coalesce(p_email,'')));
   clean_phone text := trim(coalesce(p_phone,''));
-  customer_type text;
+  v_customer_type text;
   email_differs boolean := false;
   duplicate_warning boolean := false;
   candidate_count int := 0;
@@ -110,10 +110,10 @@ begin
   if profile_row.customer_id is not null then
     select * into customer_row from public.customers where id=profile_row.customer_id for update;
   end if;
-  customer_type := coalesce(customer_row.type, profile_row.customer_type, 'privato');
-  if customer_type not in ('privato','azienda') then customer_type := 'privato'; end if;
+  v_customer_type := coalesce(customer_row.type, profile_row.customer_type, 'privato');
+  if v_customer_type not in ('privato','azienda') then v_customer_type := 'privato'; end if;
 
-  if customer_type='privato' then
+  if v_customer_type='privato' then
     if not public.is_valid_customer_birth_date(p_birth_date) then
       raise exception 'Inserisci la data di nascita: è obbligatoria per i privati.';
     end if;
@@ -127,7 +127,7 @@ begin
   if profile_row.approved and customer_row.id is null then
     select count(*) into candidate_count
     from public.customers c
-    where c.type=customer_type
+    where c.type=v_customer_type
       and not exists (
         select 1 from public.profiles p
         where p.customer_id=c.id and p.id<>profile_row.id
@@ -143,7 +143,7 @@ begin
     if candidate_count=1 then
       select c.* into customer_row
       from public.customers c
-      where c.type=customer_type
+      where c.type=v_customer_type
         and not exists (
           select 1 from public.profiles p
           where p.customer_id=c.id and p.id<>profile_row.id
@@ -174,7 +174,7 @@ begin
       insert into public.customers(
         name,type,email,phone,delivery_address,address,vat_number,birth_date,active
       ) values (
-        coalesce(nullif(profile_row.full_name,''),clean_email),customer_type,clean_email,clean_phone,
+        coalesce(nullif(profile_row.full_name,''),clean_email),v_customer_type,clean_email,clean_phone,
         coalesce(profile_row.delivery_address,''),coalesce(profile_row.delivery_address,''),
         coalesce(profile_row.vat_number,''),p_birth_date,true
       ) returning * into customer_row;
@@ -202,13 +202,13 @@ begin
     ) into duplicate_warning;
   end if;
 
-  update public.profiles
+  update public.profiles as profile_to_update
      set phone=clean_phone,
          contact_email=clean_email,
          birth_date=p_birth_date,
-         customer_type=customer_type,
-         customer_id=coalesce(customer_row.id, customer_id)
-   where id=profile_row.id;
+         customer_type=v_customer_type,
+         customer_id=coalesce(customer_row.id, profile_to_update.customer_id)
+   where profile_to_update.id=profile_row.id;
 
   if customer_row.id is not null then
     update public.customers
@@ -218,7 +218,7 @@ begin
      where id=customer_row.id
      returning * into customer_row;
 
-    if customer_type='privato' and to_regclass('public.fidelity_accounts') is not null then
+    if v_customer_type='privato' and to_regclass('public.fidelity_accounts') is not null then
       insert into public.fidelity_accounts(customer_id,points_balance,lifetime_earned,lifetime_redeemed)
       values(customer_row.id,0,0,0)
       on conflict (customer_id) do nothing;
@@ -246,7 +246,7 @@ begin
   return jsonb_build_object(
     'complete',true,
     'customer_id',customer_row.id,
-    'customer_type',customer_type,
+    'customer_type',v_customer_type,
     'email',clean_email,
     'account_email',account_email,
     'email_differs',email_differs,
