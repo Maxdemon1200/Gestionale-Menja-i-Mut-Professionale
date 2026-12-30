@@ -945,3 +945,5 @@ button:disabled{cursor:wait;opacity:.62}
   .fidelity-strip .points-orb{grid-column:1;justify-self:start}
   .club-admin-title{align-items:flex-start}
 }
+.approval-link{display:grid;gap:5px;margin:0 0 14px}.approval-link.success{border-color:rgba(134,239,172,.45);background:rgba(21,128,61,.16);color:#dcfce7}.approval-link.warning{border-color:rgba(251,191,36,.5);background:rgba(146,64,14,.18);color:#fef3c7}.approval-link span{overflow-wrap:anywhere}.approval-choice{display:flex!important;align-items:center;gap:9px;font-weight:700}.approval-choice input{width:20px;height:20px;accent-color:#d4af37}
+.date-picker-row{display:flex;gap:8px;align-items:stretch}.date-picker-row input{flex:1;min-width:0}.calendar-btn{white-space:nowrap}

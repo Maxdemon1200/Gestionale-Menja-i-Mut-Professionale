@@ -400,14 +400,26 @@ async function init(){
   clearInterval(pollTimer);
   pollTimer=setInterval(async()=>{ if(user && profile && !profile.approved && !document.hidden && navigator.onLine!==false){ try{await refresh(false);}catch(_){} return; } if(user && profile?.approved && !document.hidden && navigator.onLine!==false) { const before=unreadChat(); const beforeFp=dataFingerprint(); await loadData(); const changed=dataFingerprint()!==beforeFp; if(unreadChat()>before) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); if(changed && !isInteracting()) render(); else if(changed) updateBadges(); } },20000);
 }
+
+function isValidCustomerPhone(value){
+  const raw=String(value||'').trim(); const digits=raw.replace(/\D/g,'');
+  if(!/^\+?[0-9][0-9 .()/-]*$/.test(raw)) return false;
+  if(raw.startsWith('+')) return digits.length>=8&&digits.length<=15&&!digits.startsWith('0');
+  if(digits.startsWith('0039')) return digits.slice(4).length>=9&&digits.slice(4).length<=11;
+  return /^[03]/.test(digits)&&digits.length>=9&&digits.length<=11;
+}
+function isValidCustomerEmail(value){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value||'').trim());}
+function isValidBirthDate(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return false;const d=new Date(value+'T12:00:00'),now=new Date();if(Number.isNaN(d))return false;let age=now.getFullYear()-d.getFullYear();const m=now.getMonth()-d.getMonth();if(m<0||(m===0&&now.getDate()<d.getDate()))age--;return age>=14&&age<=110;}
+function birthDateLimits(){const n=new Date(),f=d=>d.toISOString().slice(0,10);return{min:f(new Date(n.getFullYear()-110,n.getMonth(),n.getDate())),max:f(new Date(n.getFullYear()-14,n.getMonth(),n.getDate()))};}
 function renderAuth(mode='login',error=''){
   app.innerHTML = `<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><span class="eyebrow">Pizza Lab · Alghero</span><h1>Benvenuto in Menja i Mut</h1><p>Ordina le tue basi precotte, segui ogni ordine e parla direttamente con noi.</p><div class="auth-perks"><span>Base Ø 30 cm</span><span>Pronta da condire</span><span>Area personale sicura</span></div></div>
     ${!HAS_SUPABASE?'<div class="notice"><strong>Modalità demo locale:</strong> Supabase non è ancora configurato in config.js. I dati restano solo in questo browser.</div>':''}
     ${error?`<div class="notice error">${esc(error)}</div>`:''}
     <form id="authForm" class="form">
-      ${mode==='register'?`<label>Nome / ragione sociale<input name="full_name" required autocomplete="name" maxlength="120" value="${esc(authDraft.full_name||'')}"></label><label>Telefono<input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="30" required value="${esc(authDraft.phone||'')}"></label><label>Indirizzo di consegna<input name="delivery_address" autocomplete="street-address" maxlength="180" placeholder="Via, numero civico, città" value="${esc(authDraft.delivery_address||'')}"></label><label>P. IVA / Codice fiscale<input name="vat_number" autocomplete="off" maxlength="32" placeholder="Facoltativo, utile per fattura" value="${esc(authDraft.vat_number||'')}"></label>
-      <label>Tipo cliente<select name="customer_type"><option value="azienda">Azienda</option><option value="privato">Privato</option></select></label>`:''}
-      <label>Email<input name="email" type="email" required autocomplete="email" inputmode="email" value="${esc(authDraft.email||'')}"></label>
+      ${mode==='register'?`<label>Nome / ragione sociale<input name="full_name" required autocomplete="name" maxlength="120" value="${esc(authDraft.full_name||'')}"></label><label>Telefono obbligatorio<input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="30" required placeholder="Es. 333 1234567 oppure +39 333 1234567" title="Inserisci un numero valido, anche con prefisso internazionale" value="${esc(authDraft.phone||'')}"></label><label>Indirizzo di consegna<input name="delivery_address" autocomplete="street-address" maxlength="180" placeholder="Via, numero civico, città" value="${esc(authDraft.delivery_address||'')}"></label><label>P. IVA / Codice fiscale<input name="vat_number" autocomplete="off" maxlength="32" placeholder="Facoltativo, utile per fattura" value="${esc(authDraft.vat_number||'')}"></label>
+      <label>Tipo cliente<select name="customer_type" id="customerType"><option value="azienda" ${authDraft.customer_type==='azienda'?'selected':''}>Azienda</option><option value="privato" ${authDraft.customer_type!=='azienda'?'selected':''}>Privato</option></select></label>
+      <div id="birthDateField"><label>Data di nascita obbligatoria per privati<span class="date-picker-row"><input name="birth_date" type="date" lang="it-IT" autocomplete="bday" min="${birthDateLimits().min}" max="${birthDateLimits().max}" value="${esc(authDraft.birth_date||'')}"><button type="button" class="calendar-btn" id="birthCalendarBtn">📅 Calendario</button></span><small class="muted">Serve per Fidelity, Menja Club e buono compleanno. La vedono solo Menja i Mut e tu.</small></label></div>`:''}
+      <label>Email obbligatoria<input name="email" type="email" required placeholder="nome@email.it" title="Inserisci un indirizzo email valido" autocomplete="email" inputmode="email" value="${esc(authDraft.email||'')}"></label>
       <label>Password<input name="password" type="password" required minlength="${mode==='register'?8:6}" autocomplete="${mode==='register'?'new-password':'current-password'}"></label>
       <button class="primary">${mode==='register'?'Registrati':'Accedi'}</button>
     </form>
@@ -416,7 +428,8 @@ function renderAuth(mode='login',error=''){
     </div>
     ${!HAS_SUPABASE?`<div class="row" style="margin-top:12px"><button id="demoAdmin">Demo amministratore</button><button id="demoClient">Demo azienda</button><button id="demoPrivate">Demo privato</button></div>`:''}
   </section></main>`;
-  $('#switchAuth').onclick=()=>renderAuth(mode==='register'?'login':'register'); const rp=$('#resetPassword'); if(rp) rp.onclick=async()=>{const email=$('#authForm [name=email]').value.trim(); if(!email) return renderAuth('login','Inserisci prima la tua email.'); const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.href.split('#')[0]}); if(error) renderAuth('login',friendlyError(error)); else toast('Email di recupero inviata. Controlla anche lo spam.');};
+  $('#switchAuth').onclick=()=>renderAuth(mode==='register'?'login':'register');
+  if(mode==='register'){const typeSel=$('#customerType'),birthWrap=$('#birthDateField'),birthInput=birthWrap?.querySelector('input');const syncBirth=()=>{const priv=typeSel.value==='privato';birthWrap.style.display=priv?'':'none';birthInput.required=priv;if(!priv)birthInput.value='';};typeSel.onchange=syncBirth;syncBirth();$('#birthCalendarBtn').onclick=()=>{birthInput.focus();try{birthInput.showPicker?.()}catch(_){}};} const rp=$('#resetPassword'); if(rp) rp.onclick=async()=>{const email=$('#authForm [name=email]').value.trim(); if(!email) return renderAuth('login','Inserisci prima la tua email.'); const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.href.split('#')[0]}); if(error) renderAuth('login',friendlyError(error)); else toast('Email di recupero inviata. Controlla anche lo spam.');};
   if(!HAS_SUPABASE){
     $('#demoAdmin').onclick=()=>{profile=state.profiles.find(p=>p.role==='admin');user={id:profile.id,email:profile.email};localStorage.setItem('menja-demo-profile',profile.id);render();};
     $('#demoClient').onclick=()=>{profile=state.profiles.find(p=>p.customer_type==='azienda'&&p.approved);user={id:profile.id,email:profile.email};localStorage.setItem('menja-demo-profile',profile.id);render();};
@@ -424,12 +437,12 @@ function renderAuth(mode='login',error=''){
   }
   $('#authForm').onsubmit=async e=>{
     e.preventDefault(); const f=new FormData(e.target);
-    authDraft={full_name:f.get('full_name')||'',phone:f.get('phone')||'',delivery_address:f.get('delivery_address')||'',vat_number:f.get('vat_number')||'',email:f.get('email')||''};
+    authDraft={full_name:f.get('full_name')||'',phone:String(f.get('phone')||'').trim(),delivery_address:f.get('delivery_address')||'',vat_number:f.get('vat_number')||'',customer_type:f.get('customer_type')||'privato',birth_date:f.get('customer_type')==='privato'?(f.get('birth_date')||''):'' ,email:String(f.get('email')||'').trim().toLowerCase()}; if(mode==='register'&&!isValidCustomerEmail(authDraft.email)){renderAuth('register','Inserisci un indirizzo email valido: è obbligatorio per registrarti.');return;} if(mode==='register'&&authDraft.customer_type==='privato'&&!isValidBirthDate(authDraft.birth_date)){renderAuth('register','Inserisci la data di nascita dal calendario: è obbligatoria per i privati e serve per Fidelity, Menja Club e buono compleanno.');return;} if(mode==='register'&&!isValidCustomerPhone(authDraft.phone)){renderAuth('register','Inserisci un numero di telefono valido: è obbligatorio per tutti, privati e aziende. Esempio: 333 1234567 oppure +39 333 1234567.');return;}
     const submitBtn=e.target.querySelector('button.primary'); if(submitBtn){if(submitBtn.disabled)return; submitBtn.disabled=true; submitBtn.textContent='Attendi…';}
     try{
       if(HAS_SUPABASE){
         if(mode==='register'){
-          const {error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{data:{full_name:f.get('full_name'),customer_type:f.get('customer_type'),phone:f.get('phone'),delivery_address:f.get('delivery_address'),vat_number:f.get('vat_number')},emailRedirectTo:location.href.split('#')[0]}});
+          const {error}=await sb.auth.signUp({email:authDraft.email,password:f.get('password'),options:{data:{full_name:f.get('full_name'),customer_type:f.get('customer_type'),phone:authDraft.phone,delivery_address:f.get('delivery_address'),vat_number:f.get('vat_number'),birth_date:authDraft.birth_date||null},emailRedirectTo:location.href.split('#')[0]}});
           if(error) throw error;
           toast('Registrazione inviata. Attendi approvazione e conferma email se attiva.');
           renderAuth('login');
@@ -439,7 +452,7 @@ function renderAuth(mode='login',error=''){
         }
       } else {
         if(mode==='register'){
-          const p={id:uid(),email:f.get('email'),full_name:f.get('full_name'),phone:f.get('phone'),delivery_address:f.get('delivery_address'),vat_number:f.get('vat_number'),role:'cliente',customer_type:f.get('customer_type'),approved:false,customer_id:null};
+          const p={id:uid(),email:authDraft.email,full_name:f.get('full_name'),phone:authDraft.phone,delivery_address:f.get('delivery_address'),vat_number:f.get('vat_number'),birth_date:authDraft.birth_date||null,role:'cliente',customer_type:f.get('customer_type'),approved:false,customer_id:null};
           state.profiles.push(p); saveDemo(); toast('Registrazione demo inviata: entra come admin demo per approvarla.'); renderAuth('login');
         } else renderAuth('login','In demo usa i pulsanti Demo amministratore / Demo cliente.');
       }
@@ -864,14 +877,50 @@ function openDashboardAlerts(){
   openModal('Avvisi e cose da fare',`<p class="muted modal-intro">Tocca un avviso per andare subito alla sezione collegata.</p><div class="alert-list">${items.map(item=>`<button type="button" class="alert-row" onclick="closeModal();${item.action}" aria-label="Apri ${esc(item.title)}">${item.logo==='menja-club'?menjaClubLogo('club-logo club-logo-alert',''):navIcon(item.icon)}<span class="alert-row-body"><strong>${item.title}</strong><small>${item.sub}</small></span><span class="alert-row-value">${item.value}</span><span class="card-chevron" aria-hidden="true">›</span></button>`).join('')}
   <button type="button" class="alert-row" onclick="closeModal();showNotifications()" aria-label="Apri centro notifiche">${navIcon('notifications')}<span class="alert-row-body"><strong>Centro notifiche</strong><small>messaggi e aggiornamenti ricevuti</small></span><span class="alert-row-value">${unreadNotifications()}</span><span class="card-chevron" aria-hidden="true">›</span></button></div>`);
 }
+
+function normalizeCustomerName(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\b(srl|spa|snc|sas|scarl|ditta|impresa)\b/g,' ').replace(/\s+/g,' ').trim();}
+function normalizeCustomerPhone(v){let d=String(v||'').replace(/\D/g,''); if(d.startsWith('0039'))d=d.slice(4); else if(d.startsWith('39')&&d.length>10)d=d.slice(2); return d;}
+function registrationMatches(p){
+  const name=normalizeCustomerName(p.full_name),phone=normalizeCustomerPhone(p.phone),email=String(p.email||'').trim().toLowerCase(),type=p.customer_type||'privato';
+  const rows=state.customers.map(c=>{
+    const nameMatch=!!name&&(normalizeCustomerName(c.name)===name||normalizeCustomerName(c.contact_name)===name);
+    const phoneMatch=!!phone&&normalizeCustomerPhone(c.phone)===phone;
+    const emailMatch=!!email&&String(c.email||'').trim().toLowerCase()===email;
+    const linked=state.profiles.some(x=>x.id!==p.id&&x.approved&&x.role==='cliente'&&x.customer_id===c.id);
+    return {customer:c,nameMatch,phoneMatch,emailMatch,linked,exact:nameMatch&&phoneMatch&&c.type===type};
+  }).filter(x=>x.nameMatch||x.phoneMatch||x.emailMatch);
+  const exact=rows.filter(x=>x.exact&&!x.linked);
+  return {rows,exact,possible:rows.filter(x=>!exact.includes(x))};
+}
+function matchReason(x){return [x.nameMatch?'nome e cognome coincidenti':null,x.phoneMatch?'telefono coincidente':null,x.emailMatch?'email coincidente':null].filter(Boolean).join(' · ');}
 function approvalPriceFields(p){
   const products=sortedProducts(true);
   const product=mainProduct();
-  const existing=state.customers.find(c=>c.email&&p.email&&c.email.toLowerCase()===p.email.toLowerCase());
+  const matches=registrationMatches(p);
+  const auto=matches.exact.length===1?matches.exact[0]:null;
+  const already=p.customer_id?state.customers.find(c=>c.id===p.customer_id):null;
+  const existing=already||auto?.customer||null;
   const record=existing&&product?customerPriceRecord(existing.id,product.id):null;
-  const type=p.customer_type||existing?.type||'privato';
+  const type=existing?.type||p.customer_type||'privato';
+  let linkHtml='';
+  if(already){
+    linkHtml=`<div class="notice approval-link"><strong>Account già collegato</strong><span>${esc(already.name)} · ${esc(already.phone||'telefono non indicato')} · ${esc(already.email||'email non indicata')}</span><span>Approvando, storico ordini, prezzi, Fidelity, Menja Club e chat restano su questa scheda.</span></div><input type="hidden" name="link_mode" value="existing"><input type="hidden" name="existing_customer_id" value="${already.id}">`;
+  }else if(auto){
+    linkHtml=`<div class="notice approval-link success"><strong>Cliente già in archivio: collegamento automatico</strong><span>${esc(auto.customer.name)} · ${esc(auto.customer.phone||'')} · ${esc(auto.customer.email||'email non indicata')}</span><span>Coincidono: ${esc(matchReason(auto))}. Non verrà creato un doppione; verranno completati solo i dati mancanti.</span></div><input type="hidden" name="link_mode" value="auto"><input type="hidden" name="existing_customer_id" value="${auto.customer.id}">`;
+  }else if(matches.rows.length){
+    const options=matches.rows.map(x=>`<option value="${x.customer.id}" ${x.linked?'disabled':''}>${esc(x.customer.name)} — ${esc(x.customer.phone||'senza telefono')} — ${esc(x.customer.email||'senza email')}${x.linked?' (già collegato a un altro account)':''}</option>`).join('');
+    const details=matches.rows.map(x=>`<span><strong>${esc(x.customer.name)}</strong>: ${esc(matchReason(x))}${x.customer.type!==(p.customer_type||'privato')?' · tipo diverso':''}${x.linked?' · già collegato a un altro account':''}</span>`).join('');
+    linkHtml=`<div class="notice approval-link warning"><strong>Possibile duplicato: scegli tu</strong>${details}<span>Non collego automaticamente perché non coincidono insieme nome, telefono e tipo cliente.</span>
+      <label class="approval-choice"><input type="radio" name="link_mode" value="existing" required> Collega a cliente esistente</label>
+      <select name="existing_customer_id" aria-label="Cliente esistente da collegare">${options}</select>
+      <label class="approval-choice"><input type="radio" name="link_mode" value="new" required> Crea un nuovo cliente</label></div>`;
+  }else{
+    linkHtml=`<input type="hidden" name="link_mode" value="auto"><input type="hidden" name="existing_customer_id" value="">`;
+  }
   return `<form class="approval-form" data-approval-form="${p.id}">
-    <div class="approval-person"><div><strong>${esc(p.full_name||'—')}</strong><span>${esc(p.email)}</span><span>${esc(p.phone||'Telefono non indicato')} · ${esc(type)} · registrato ${fmtDate(p.created_at)}</span>${p.delivery_address?`<span>Consegna: ${esc(p.delivery_address)}</span>`:''}${p.vat_number?`<span>P. IVA / CF: ${esc(p.vat_number)}</span>`:''}</div>${existing?'<span class="pill">Scheda cliente già presente</span>':''}</div>
+    <div class="approval-person"><div><strong>${esc(p.full_name||'—')}</strong><span>${esc(p.email)}</span><span>${esc(p.phone||'Telefono non indicato')} · ${esc(type)} · registrato ${fmtDate(p.created_at)}</span>${p.delivery_address?`<span>Consegna: ${esc(p.delivery_address)}</span>`:''}${p.vat_number?`<span>P. IVA / CF: ${esc(p.vat_number)}</span>`:''}${p.customer_type==='privato'?`<span>Data di nascita: ${p.birth_date?esc(fmtDate(p.birth_date)):'non indicata'}</span>`:''}</div>${existing?'<span class="pill">Scheda cliente già presente</span>':''}</div>
+    ${linkHtml}
+    ${existing&&p.birth_date&&existing.birth_date&&existing.birth_date!==p.birth_date?`<div class="notice approval-link warning"><strong>Conflitto data di nascita</strong><span>In archivio: ${esc(fmtDate(existing.birth_date))} · In registrazione: ${esc(fmtDate(p.birth_date))}. Non la sovrascrivo: resta quella in archivio, puoi correggerla dalla scheda cliente.</span></div>`:''}
     <div class="form-grid approval-price-grid">
       <label>Prodotto<select name="product_id">${products.map(x=>`<option value="${x.id}" ${product?.id===x.id?'selected':''}>${esc(x.name)} ${esc(x.format||'')}</option>`).join('')}</select></label>
       <label>Prezzo personalizzato €<input name="custom_unit_price" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Vuoto = listino" value="${record?.custom_unit_price??''}"></label>
@@ -908,7 +957,8 @@ function bindApprovals(){
           if(discount!==null&&!Number.isNaN(discount)) form.custom_unit_price.value=String(roundMoney(list*(1-discount/100)));
         }
         if(source==='product'){
-          const existing=state.customers.find(c=>c.email&&profileRow?.email&&c.email.toLowerCase()===profileRow.email.toLowerCase());
+          const chosenId=form.existing_customer_id?.value||'';
+          const existing=chosenId?state.customers.find(c=>c.id===chosenId):null;
           const record=existing?customerPriceRecord(existing.id,product.id):null;
           form.custom_unit_price.value=record?.custom_unit_price??'';
           form.discount_percent.value=record?.discount_percent??'';
@@ -917,7 +967,7 @@ function bindApprovals(){
       }catch{}
       form.querySelector('[data-price-preview]').innerHTML=pricePreviewHtml(type,product,form.custom_unit_price.value,form.discount_percent.value);
     };
-    form.product_id.onchange=()=>update('product');
+    form.product_id.onchange=()=>update('product'); if(form.existing_customer_id) form.existing_customer_id.onchange=()=>update('product'); form.querySelectorAll('[name=link_mode]').forEach(r=>r.onchange=()=>update('product'));
     form.custom_unit_price.oninput=()=>update('custom');
     form.discount_percent.oninput=()=>update('discount');
     form.onsubmit=async e=>{
@@ -926,7 +976,7 @@ function bindApprovals(){
       try{
         const product=state.products.find(p=>p.id===form.product_id.value);
         const sel=normalizedPriceSelection(standardUnitPrice(type,product),form.custom_unit_price.value,form.discount_percent.value);
-        await approveProfile(profileRow.id,{product_id:product?.id||null,...sel,price_note:form.price_note.value.trim()});
+        const linkMode=form.querySelector('[name=link_mode]:checked')?.value||form.link_mode?.value||'auto'; await approveProfile(profileRow.id,{product_id:product?.id||null,...sel,price_note:form.price_note.value.trim(),link_mode:linkMode,existing_customer_id:form.existing_customer_id?.value||null});
       }catch(err){ toast(friendlyError(err)); btn.disabled=false; btn.textContent='Approva con questo prezzo'; }
     };
     update();
@@ -951,20 +1001,43 @@ async function approveProfile(id,priceSelection=null){
       p_product_id:selection.product_id||null,
       p_custom_unit_price:selection.custom_unit_price,
       p_discount_percent:selection.discount_percent,
-      p_price_note:selection.price_note||null
+      p_price_note:selection.price_note||null,
+      p_link_mode:selection.link_mode||'auto',
+      p_existing_customer_id:selection.existing_customer_id||null
     });
     if(error&&!/function|schema cache|PGRST202/i.test(error.message||'')) throw error;
     if(!error){ await loadData(); toast(selection.custom_unit_price===null?'Cliente approvato al listino standard.':'Cliente approvato con prezzo personalizzato.'); render(); return; }
   }
   if(pricingMigrationMissing&&(selection.custom_unit_price!==null||selection.discount_percent!==null)) throw new Error('Esegui prima la migrazione prezzi personalizzati su Supabase.');
-  let customer=state.customers.find(c=>c.email && c.email.toLowerCase()===p.email.toLowerCase());
-  if(!customer) customer=await dbInsert('customers',{name:p.full_name||p.email,type:p.customer_type||'privato',email:p.email,phone:p.phone||'',delivery_address:p.delivery_address||'',vat_number:p.vat_number||'',active:true});
-  else await dbUpdate('customers',customer.id,{name:p.full_name||customer.name,type:p.customer_type||customer.type,phone:p.phone||customer.phone||'',delivery_address:p.delivery_address||customer.delivery_address||'',vat_number:p.vat_number||customer.vat_number||'',active:true});
+  const matches=registrationMatches(p);
+  let customer=p.customer_id?state.customers.find(c=>c.id===p.customer_id):null;
+  if(!customer&&(selection.link_mode||'auto')==='auto'){
+    if(matches.exact.length===1) customer=matches.exact[0].customer;
+    else if(matches.rows.length) throw new Error('Possibile duplicato: scegli se collegare a un cliente esistente o crearne uno nuovo.');
+  }
+  if(!customer&&selection.link_mode==='existing'){
+    const chosen=matches.rows.find(x=>x.customer.id===selection.existing_customer_id);
+    if(!chosen) throw new Error('Seleziona un cliente esistente coincidente per nome, telefono o email.');
+    if(chosen.linked) throw new Error('Cliente già collegato a un altro account approvato.');
+    customer=chosen.customer;
+  }
+  if(customer&&state.profiles.some(x=>x.id!==id&&x.approved&&x.role==='cliente'&&x.customer_id===customer.id)) throw new Error('Cliente già collegato a un altro account approvato.');
+  if(!customer) customer=await dbInsert('customers',{name:p.full_name||p.email,type:p.customer_type||'privato',email:p.email,phone:p.phone||'',delivery_address:p.delivery_address||'',address:p.delivery_address||'',vat_number:p.vat_number||'',birth_date:p.customer_type==='privato'?(p.birth_date||null):null,active:true});
+  else customer=await dbUpdate('customers',customer.id,{
+    email:customer.email||p.email,
+    phone:customer.phone||p.phone||'',
+    delivery_address:customer.delivery_address||p.delivery_address||'',
+    address:customer.address||p.delivery_address||'',
+    vat_number:customer.vat_number||p.vat_number||'',
+    contact_name:customer.type==='azienda'?(customer.contact_name||p.full_name||''):customer.contact_name,
+    birth_date:customer.type==='privato'?(customer.birth_date||p.birth_date||null):null,
+    active:true
+  });
   if(selection.product_id){
     if(pricingMigrationMissing&&(selection.custom_unit_price!==null||selection.discount_percent!==null)) throw new Error('Esegui prima la migrazione prezzi personalizzati su Supabase.');
     await saveCustomerPrice(customer.id,selection.product_id,selection,selection.price_note);
   }
-  await dbUpdate('profiles',id,{approved:true,customer_id:customer.id,role:'cliente'});
+  await dbUpdate('profiles',id,{approved:true,customer_id:customer.id,role:'cliente',customer_type:customer.type});
   if(customer.type==='privato' && !state.fidelity_accounts.some(a=>a.customer_id===customer.id)){
     try{ await dbInsert('fidelity_accounts',{customer_id:customer.id,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}); }catch(e){ console.warn('Fidelity account non creato',e.message); }
   }
