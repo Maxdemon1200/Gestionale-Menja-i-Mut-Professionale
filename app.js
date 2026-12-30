@@ -23,7 +23,7 @@ const WAREHOUSE_MOVEMENTS_HASH = 'c18bc338f9f5f90e6311172d51515b7195767d1330bc11
 let warehouseMovementsUnlocked = sessionStorage.getItem('menja-warehouse-movements-unlocked') === '1';
 let warehouseMovementsError = '';
 let state = Object.fromEntries(TABLES.map(t => [t, []]));
-let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, selectedCustomerId = null, pendingOrderCustomerId = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',orderPayment:'tutti',fidelity:'',ingredients:'',suppliers:'',customerHistory:'',customerHistoryStatus:'tutti',customerHistoryPeriod:'tutti',customerHistoryPayment:'tutti'};
+let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, selectedCustomerId = null, pendingOrderCustomerId = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',orderPayment:'tutti',fidelity:'',ingredients:'',suppliers:'',customerHistory:'',customerHistoryStatus:'tutti',customerHistoryPeriod:'tutti',customerHistoryPayment:'tutti',customerType:'tutti',customerStatus:'tutti'};
 const app = document.getElementById('app');
 const $ = (s, r=document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -471,7 +471,7 @@ async function logout(){
   if(realtimeChannel){ try{ await sb.removeChannel(realtimeChannel); }catch(_){} realtimeChannel=null; }
   localStorage.removeItem('menja-demo-profile');
   user=null; profile=null; section='dashboard'; selectedCustomerChat=null;
-  filters={orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:'',suppliers:'',customerHistory:'',customerHistoryStatus:'tutti',customerHistoryPeriod:'tutti'}; selectedCustomerId=null; pendingOrderCustomerId=null;
+  filters={orders:'',customers:'',chat:'',orderStatus:'tutti',fidelity:'',ingredients:'',suppliers:'',customerHistory:'',customerHistoryStatus:'tutti',customerHistoryPeriod:'tutti',customerType:'tutti',customerStatus:'tutti'}; selectedCustomerId=null; pendingOrderCustomerId=null;
   state=Object.fromEntries(TABLES.map(t=>[t,[]])); lastDataFingerprint='';
   renderAuth(); toast('Sei uscito. Ora puoi accedere con un altro account.');
 }
@@ -1258,21 +1258,74 @@ function viewCustomerDetail(customer){
       emptyState('Nessun ordine ancora','Quando questo cliente ordinerà, qui troverai tutto lo storico completo.')}
   </section>`;
 }
+function customerCompactIcon(name){
+  const paths={
+    history:'<path d="M4 5.5h16M4 12h16M4 18.5h10"/><path d="m16.5 16.5 2 2 3.5-4"/>',
+    order:'<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',
+    price:'<path d="M4 4h7l9 9-7 7-9-9z"/><circle cx="8.5" cy="8.5" r="1.6"/>',
+    edit:'<path d="m4 20 4.2-1L20 7.2a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="m14.8 6.4 3 3"/>',
+    chat:'<path d="M4 5.5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/>',
+    power:'<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>'
+  };
+  return `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${paths[name]||''}</svg>`;
+}
+function customerCompactAction(icon,label,onclick,cls=''){
+  return `<button type="button" class="customer-icon-btn ${cls}" onclick="${onclick}" title="${esc(label)}" aria-label="${esc(label)}">${customerCompactIcon(icon)}</button>`;
+}
 function viewCustomers(){
   if(!isAdmin()) return '<div class="card">Sezione riservata all’amministratore.</div>';
   const selected=selectedCustomerId?state.customers.find(c=>c.id===selectedCustomerId):null;
   if(selected) return viewCustomerDetail(selected);
   if(selectedCustomerId) selectedCustomerId=null;
-  const q=filters.customers.toLowerCase(); const rows=state.customers.filter(c=>!q||JSON.stringify(c).toLowerCase().includes(q));
-  return `<div class="section-head"><h2>Clienti</h2><button class="primary" onclick="customerForm()">+ Cliente</button></div><div class="toolbar"><input aria-label="Cerca clienti" placeholder="Cerca nome, telefono, email, città…" value="${esc(filters.customers)}" oninput="filters.customers=this.value;render();restoreFocus(this)"></div>
+  const q=filters.customers.trim().toLowerCase();
+  const rows=state.customers.filter(c=>
+    (filters.customerType==='tutti'||c.type===filters.customerType)&&
+    (filters.customerStatus==='tutti'||(filters.customerStatus==='attivo'?c.active!==false:c.active===false))&&
+    (!q||JSON.stringify(c).toLowerCase().includes(q)));
+  const product=mainProduct();
+  const rowHtml=rows.map(c=>{
+    const orders=customerOrderRows(c.id);
+    const valid=orders.filter(o=>o.status!=='annullato');
+    const spent=valid.reduce((a,o)=>a+Number(o.total||0),0);
+    const last=orders[0];
+    const price=effectivePrice(c,product);
+    const active=c.active!==false;
+    const secondary=[c.contact_name&&c.contact_name!==c.name?'Referente: '+c.contact_name:'',c.delivery_address||c.address||'',c.vat_number?'P. IVA/CF: '+c.vat_number:'',c.birth_date?'Nascita: '+fmtDate(c.birth_date):''].filter(Boolean).join(' · ');
+    const historyText=`${orders.length} ordini · ${euro(spent)} · ultimo ${last?fmtDate(last.created_at):'—'}`;
+    return `<article class="customer-compact-row ${active?'':'is-inactive'}" aria-label="${esc(c.name)}, ${esc(c.type)}, ${active?'attivo':'non attivo'}">
+      <div class="customer-compact-main">
+        <button type="button" class="customer-compact-name" onclick="openCustomer('${c.id}')" title="${esc(secondary||'Apri scheda cliente')}" aria-label="Apri scheda e storico ordini di ${esc(c.name)}">
+          <span class="customer-status-dot" aria-hidden="true"></span>
+          <strong>${esc(c.name)}</strong>
+          <span class="customer-type-pill">${esc(c.type)}</span>
+          <span class="customer-state-text">${active?'Attivo':'Non attivo'}</span>
+        </button>
+        <span class="customer-compact-cell customer-phone" title="${esc(c.phone||'Telefono non indicato')}">${esc(c.phone||'—')}</span>
+        <span class="customer-compact-cell customer-email" title="${esc(c.email||'Email non indicata')}">${esc(c.email||'—')}</span>
+        <span class="customer-compact-cell customer-price ${price.hasCustom?'is-custom':''}" title="${esc(priceSummary(c,product))}">${euro(price.unit)}${priceVatSuffix(c)}${price.hasCustom?'<small>speciale</small>':''}</span>
+        <button type="button" class="customer-compact-history" onclick="openCustomer('${c.id}')" title="Apri storico ordini di ${esc(c.name)}" aria-label="Storico ordini di ${esc(c.name)}: ${esc(historyText)}"><strong>${orders.length} ordini</strong><span>${euro(spent)} · ultimo ${last?fmtDate(last.created_at):'—'}</span></button>
+      </div>
+      <div class="customer-compact-actions" aria-label="Azioni per ${esc(c.name)}">
+        ${customerCompactAction('history','Storico ordini di '+c.name,`openCustomer('${c.id}')`,'is-primary')}
+        ${customerCompactAction('order','Nuovo ordine per '+c.name,`newOrderForCustomer('${c.id}')`)}
+        ${customerCompactAction('price','Prezzo o sconto di '+c.name,`customerPriceForm('${c.id}')`)}
+        ${customerCompactAction('edit','Modifica '+c.name,`customerForm('${c.id}')`)}
+        ${customerCompactAction('chat','Chat con '+c.name,`openChat('${c.id}')`)}
+        ${customerCompactAction('power',(active?'Disattiva ':'Riattiva ')+c.name,`toggleCustomer('${c.id}')`,active?'':'is-primary')}
+      </div>
+    </article>`;
+  }).join('');
+  return `<div class="section-head customers-head"><div><h2>Clienti</h2><p class="muted">${rows.length} di ${state.customers.length} clienti · una riga per cliente</p></div><button class="primary" onclick="customerForm()">+ Cliente</button></div>
+  <div class="toolbar customers-toolbar">
+    <input aria-label="Cerca clienti" placeholder="Cerca nome, telefono, email, città…" value="${esc(filters.customers)}" oninput="filters.customers=this.value;render();restoreFocus(this)">
+    <select aria-label="Filtro tipo cliente" onchange="filters.customerType=this.value;render()"><option value="tutti" ${filters.customerType==='tutti'?'selected':''}>Privati e aziende</option><option value="privato" ${filters.customerType==='privato'?'selected':''}>Solo privati</option><option value="azienda" ${filters.customerType==='azienda'?'selected':''}>Solo aziende</option></select>
+    <select aria-label="Filtro stato cliente" onchange="filters.customerStatus=this.value;render()"><option value="tutti" ${filters.customerStatus==='tutti'?'selected':''}>Attivi e non attivi</option><option value="attivo" ${filters.customerStatus==='attivo'?'selected':''}>Solo attivi</option><option value="non_attivo" ${filters.customerStatus==='non_attivo'?'selected':''}>Solo non attivi</option></select>
+  </div>
   ${pricingMigrationMissing?'<div class="notice error">Prezzi personalizzati non ancora attivi sul database: esegui la migrazione Supabase dedicata.</div>':''}
-  ${table(['Cliente','Tipo','Referente','Telefono','Email','Prezzo base','Storico ordini','Azioni'],rows.map(c=>{
-    const orders=customerOrderRows(c.id); const valid=orders.filter(o=>o.status!=='annullato');
-    const spent=valid.reduce((a,o)=>a+Number(o.total||0),0); const last=orders[0];
-    return `<tr><td><button type="button" class="customer-name-link" onclick="openCustomer('${c.id}')" aria-label="Apri scheda e storico ordini di ${esc(c.name)}"><strong>${esc(c.name)}</strong><span>Apri scheda ›</span></button></td><td>${esc(c.type)}</td><td>${esc(c.contact_name||'—')}</td><td>${esc(c.phone||'—')}</td><td>${esc(c.email||'—')}</td><td>${priceBadge(c,mainProduct())}</td>
-    <td><strong>${orders.length} ordini</strong><br><span class="muted">${euro(spent)} · ultimo ${last?fmtDate(last.created_at):'—'}</span></td>
-    <td><button class="small primary" onclick="openCustomer('${c.id}')">Storico ordini</button> <button class="small" onclick="customerPriceForm('${c.id}')">Prezzo / sconto</button> <button class="small" onclick="customerForm('${c.id}')">Modifica</button> <button class="small" onclick="openChat('${c.id}')">Chat</button> <button class="small" onclick="toggleCustomer('${c.id}')">${c.active===false?'Riattiva':'Disattiva'}</button></td></tr>`;
-  }))}`;
+  <section class="customers-compact" aria-label="Elenco clienti compatto">
+    <div class="customer-compact-header" aria-hidden="true"><span>Cliente · tipo · stato</span><span>Telefono</span><span>Email</span><span>Prezzo</span><span>Storico / totale</span><span>Azioni</span></div>
+    ${rows.length?rowHtml:'<div class="empty">Nessun cliente trovato con ricerca e filtri scelti.</div>'}
+  </section>`;
 }
 function customerPriceForm(customerId){
   const customer=state.customers.find(c=>c.id===customerId); if(!customer) return;
