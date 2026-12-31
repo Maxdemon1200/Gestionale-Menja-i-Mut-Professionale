@@ -490,7 +490,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-produzione5`.
+Versione frontend/cache: `20261231-produzione6`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -764,3 +764,8 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Acqua/sale/olio/lievito collegabili all'ingrediente corrispondente (menu nel calcolatore), selezionabili Usa/Non usato con lotti; gli altri ingredienti ricetta/extra (es. busta/assorbitore) restano per base come prima.
 - Parametri, output, blend e collegamenti salvati sulla produzione (`productions.dough_calculation`) e riaperti in Modifica/Completa; impostazioni per prodotto salvate (`product_dough_settings`, pulsante "Salva calcolo per prodotto / fabbisogno" e a ogni salvataggio produzione) e usate dal **fabbisogno MRP** quando impostate. Fallback localStorage senza migrazione.
 - Backend: migrazione idempotente `supabase/migrations/20261231_produzione_calcolatore_impasto.sql` (colonna `dough_calculation`, tabella `product_dough_settings` RLS solo admin; stessa logica in `supabase/schema.sql`), da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione.
+
+### Correzione indicatore migrazione calcolatore 31/12/2026 (versione 20261231-produzione6)
+- Corretto falso avviso “Migrazione calcolatore non ancora eseguita” quando `product_dough_settings` e `productions.dough_calculation` sono già attivi: la query impostazioni ordinava anche per `id`, colonna assente perché la chiave primaria è `product_id`.
+- Il caricamento non richiede più l’ordinamento secondario per `id` su `product_dough_settings`; l’indicatore si attiva solo per errori specifici di tabella/colonna mancante (codici PostgREST/Postgres), non per RLS, rete o altri errori di query.
+- Salvataggi impostazioni/produzione riprovano anche con indicatore precedente e lo azzerano al successo; se manca una sola tra `selected_ingredients` e `dough_calculation`, viene salvata l’altra. Nessuna nuova migrazione.

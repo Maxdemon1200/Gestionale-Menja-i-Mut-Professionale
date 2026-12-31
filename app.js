@@ -208,6 +208,14 @@ function bindDatePickers(root=document){
 }
 function isInteracting(){ return Boolean(document.querySelector('.modal-backdrop')) || ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName); }
 function friendlyError(e){ const m=String(e?.message||e||'Errore imprevisto'); if(/row-level security|permission denied/i.test(m)) return 'Operazione non consentita dai permessi. Aggiorna la pagina o contatta Menja i Mut.'; if(/duplicate key|unique/i.test(m)) return 'Dato già presente: controlla codice o lotto.'; if(/fetch|network/i.test(m)) return 'Connessione assente o instabile: riprova.'; return m; }
+function isMissingSchemaObject(error,names=[]){
+  const code=String(error?.code||''), text=`${error?.message||''} ${error?.details||''} ${error?.hint||''}`.toLowerCase();
+  const named=!names.length||names.some(n=>text.includes(String(n).toLowerCase()));
+  if(!named) return false;
+  return ['PGRST204','PGRST205','42P01','42703'].includes(code)
+    || /(could not find|does not exist|not found).*(table|column|relation|schema cache)/i.test(text)
+    || /(table|column|relation).*(could not find|does not exist|not found)/i.test(text);
+}
 function uid(){ return crypto.randomUUID ? crypto.randomUUID() : 'id-'+Date.now()+'-'+Math.random().toString(16).slice(2); }
 let toastTimer=null; function toast(msg){ const t=$('#toast'); t.textContent=msg; t.hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.hidden=true,5200); }
 function isAdmin(){ return profile?.role === 'admin' && profile?.approved; }
@@ -609,11 +617,11 @@ function mergeRows(table,rows){
   else if(['orders','chat_messages','notifications','fidelity_transactions','deliveries','invoices','payments'].includes(table)) state[table]=sortNewest(state[table]);
   return rows||[];
 }
-async function fetchRows(table,{limit=PAGE_SIZE,order=['created_at',false],apply=null,cursor=null}={}){
+async function fetchRows(table,{limit=PAGE_SIZE,order=['created_at',false],apply=null,cursor=null,secondaryOrder=true}={}){
   let query=sb.from(table).select('*');
   if(apply) query=apply(query);
   query=applyCursor(query,cursor);
-  if(order){ query=query.order(order[0],{ascending:order[1],nullsFirst:false}); if(table!=='fidelity_accounts') query=query.order('id',{ascending:order[1]}); }
+  if(order){ query=query.order(order[0],{ascending:order[1],nullsFirst:false}); if(secondaryOrder&&table!=='fidelity_accounts') query=query.order('id',{ascending:order[1]}); }
   const {data,error}=await query.limit(limit);
   if(error) throw error;
   return data||[];
@@ -668,7 +676,7 @@ async function loadDataInner(){
     fidelity_accounts:{limit:1000,order:['updated_at',false]},fidelity_transactions:{limit:PAGE_SIZE},
     fidelity_point_lots:{limit:500,order:['expires_at',true],apply:q=>q.gt('points_remaining',0)},
     menja_club_memberships:{limit:500},menja_club_vouchers:{limit:500,order:['valid_from',true]},
-    order_reminder_settings:{limit:1,order:null},mrp_settings:{limit:1,order:null},product_recipe_items:{limit:1000,order:['updated_at',false]},product_dough_settings:{limit:200,order:['updated_at',false]},supplier_orders:{limit:200},supplier_order_items:{limit:1000},supplier_order_receipts:{limit:1000}
+    order_reminder_settings:{limit:1,order:null},mrp_settings:{limit:1,order:null},product_recipe_items:{limit:1000,order:['updated_at',false]},product_dough_settings:{limit:200,order:['updated_at',false],secondaryOrder:false},supplier_orders:{limit:200},supplier_order_items:{limit:1000},supplier_order_receipts:{limit:1000}
   };
   if(warehouseMovementsUnlocked) specs.stock_movements={limit:100,order:['movement_date',false]};
   const failed=[];
@@ -680,7 +688,7 @@ async function loadDataInner(){
         if(table==='suppliers') suppliersMigrationMissing=true;
         else if(table==='customer_product_prices') pricingMigrationMissing=true;
         else if(table==='order_reminder_settings') orderReminderMigrationMissing=true;
-        else if(table==='product_dough_settings') doughMigrationMissing=true;
+        else if(table==='product_dough_settings') doughMigrationMissing=isMissingSchemaObject(error,['product_dough_settings']);
         else if(['mrp_settings','product_recipe_items','supplier_orders','supplier_order_items','supplier_order_receipts'].includes(table)) mrpMigrationMissing=true;
         else if(table.startsWith('menja_club_')) menjaClubMigrationMissing=true;
         else fidelityMigrationMissing=true;
@@ -2714,13 +2722,14 @@ async function doughSaveSettings(){
   const dough=doughEnsure(), productId=prodDraft.product_id;
   const settings={enabled:!!dough.enabled,weight_g:Number(dough.weight_g),hydration:Number(dough.hydration),salt_g_l:Number(dough.salt_g_l),leavening_hours:Number(dough.leavening_hours),fridge_hours:Number(dough.fridge_hours),pan:!!dough.pan,temperature:Number(dough.temperature),oil_g_l:Number(dough.oil_g_l),blend:dough.blend,roles:dough.roles,roleSelected:dough.roleSelected};
   const store=doughStore(); store[productId]=settings; localStorage.setItem('menja-dough-settings',JSON.stringify(store));
-  if(HAS_SUPABASE&&!doughMigrationMissing){
+  if(HAS_SUPABASE){
     try{
       const {error}=await sb.from('product_dough_settings').upsert({product_id:productId,settings,updated_at:new Date().toISOString()});
       if(error) throw error;
+      doughMigrationMissing=false;
       const rows=(state.product_dough_settings||[]).filter(r=>r.product_id!==productId);
       rows.push({product_id:productId,settings,updated_at:new Date().toISOString()}); state.product_dough_settings=rows;
-    }catch(e){ doughMigrationMissing=/product_dough_settings|schema cache|does not exist/i.test(e.message||''); if(doughMigrationMissing) toast('Calcolo salvato sul dispositivo. Esegui la migrazione calcolatore impasto per sincronizzarlo e usarlo nel fabbisogno.'); }
+    }catch(e){ doughMigrationMissing=isMissingSchemaObject(e,['product_dough_settings']); toast(doughMigrationMissing?'Calcolo salvato sul dispositivo. Esegui la migrazione calcolatore impasto per sincronizzarlo e usarlo nel fabbisogno.':'Calcolo salvato sul dispositivo; sincronizzazione non riuscita: '+friendlyError(e)); }
   }
   return settings;
 }
@@ -3010,7 +3019,19 @@ async function prodSave(status){
   const notes=[d.notes,phaseNote?('Fasi: '+phaseNote):''].filter(Boolean).join('\n');
   try{
     const id=await saveProduction(d.id,{product_id:d.product_id,planned_quantity:qty,produced_quantity:produced,waste_quantity:waste,production_date:d.date,responsible:d.responsible||'',status,notes});
-    if(id){ try{ await dbUpdate('productions',id,{selected_ingredients:prodSelectionPayload(),dough_calculation:doughPayload()}); }catch(e){ if(/selected_ingredients|dough_calculation|column|schema cache/i.test(e.message||'')){ doughMigrationMissing=true; toast('Produzione salvata. Esegui la migrazione calcolatore impasto per salvare parametri e selezione sul server.'); } else throw e; } }
+    if(id){
+      const payload={selected_ingredients:prodSelectionPayload(),dough_calculation:doughPayload()};
+      try{ await dbUpdate('productions',id,payload); doughMigrationMissing=false; }
+      catch(e){
+        const missingDough=isMissingSchemaObject(e,['dough_calculation']);
+        const missingSelected=isMissingSchemaObject(e,['selected_ingredients']);
+        if(!missingDough&&!missingSelected) throw e;
+        doughMigrationMissing=missingDough;
+        const retry={...(missingSelected?{}:{selected_ingredients:payload.selected_ingredients}),...(missingDough?{}:{dough_calculation:payload.dough_calculation})};
+        if(Object.keys(retry).length) await dbUpdate('productions',id,retry);
+        toast(missingDough?'Produzione salvata. Esegui la migrazione calcolatore impasto per salvare i parametri sul server.':'Produzione salvata. Esegui la migrazione ingredienti selezionati per salvare la selezione sul server.');
+      }
+    }
     await doughSaveSettings();
     let missing=[];
     if(willConsume&&id) missing=await prodConsume(id,recipe,produced);
