@@ -2764,6 +2764,15 @@ function prodBlendPercent(ingId,val){
   const dough=doughEnsure(); const cur=dough.blend[ingId]||{selected:true,percent:0};
   cur.selected=true; cur.percent=Math.max(0,Number(String(val).replace(',','.'))||0); dough.blend[ingId]=cur; render();
 }
+function prodUi(){ if(!prodDraft)prodDraftInit(); if(!prodDraft.ui)prodDraft.ui={s1:true,s2:false,s3:true,s4:false,unused:false}; return prodDraft.ui; }
+function prodSectionToggle(k){ const ui=prodUi(); ui[k]=!ui[k]; render(); }
+function prodBlendEqual(){
+  const dough=doughEnsure(); const ids=Object.entries(dough.blend||{}).filter(([,x])=>x.selected).map(([id])=>id);
+  if(!ids.length) return toast('Seleziona almeno una farina.');
+  const each=Math.floor(10000/ids.length)/100; let assigned=0;
+  ids.forEach((id,i)=>{ const val=i===ids.length-1?Math.round((100-assigned)*100)/100:each; dough.blend[id].percent=val; assigned=Math.round((assigned+val)*100)/100; });
+  render();
+}
 function prodAddFlour(){
   const ingId=document.getElementById('prod-add-flour')?.value; if(!ingId) return toast('Scegli la farina da aggiungere al blend.');
   const dough=doughEnsure(); dough.blend[ingId]={selected:true,percent:dough.blend[ingId]?.percent||0}; render();
@@ -2842,7 +2851,7 @@ function prodSelectionPayload(){
 function prodDraftInit(){
   const prod=sortedProducts(true)[0]||sortedProducts()[0];
   const last=[...state.productions].sort((a,b)=>String(b.production_date).localeCompare(String(a.production_date)))[0];
-  prodDraft={id:null,product_id:prod?.id||'',qty:last?.planned_quantity||100,waste:0,date:todayISO(),responsible:last?.responsible||'',notes:'',phase:null,phases:{},consume:true,lotSelections:{},ingredientSelection:prodSelectionInit(prod?.id||''),dough:doughInit(prod?.id||'',doughSavedSettings(prod?.id||''))};
+  prodDraft={id:null,product_id:prod?.id||'',qty:last?.planned_quantity||100,waste:0,date:todayISO(),responsible:last?.responsible||'',notes:'',phase:null,phases:{},consume:true,ui:{s1:true,s2:false,s3:true,s4:false,unused:false},lotSelections:{},ingredientSelection:prodSelectionInit(prod?.id||''),dough:doughInit(prod?.id||'',doughSavedSettings(prod?.id||''))};
   return prodDraft;
 }
 function prodSet(k,v){ if(!prodDraft)prodDraftInit(); if(k==='product_id'&&v!==prodDraft.product_id){prodDraft.ingredientSelection=prodSelectionInit(v);prodDraft.lotSelections={};prodDraft.dough=doughInit(v,doughSavedSettings(v));} prodDraft[k]=v; render(); }
@@ -3084,14 +3093,21 @@ function viewProduction(){
   const expiry=addDaysISO(d.date,Number(product?.shelf_life_days||40));
   const phases=['Impasto','Lievitazione','Forno','Confezionamento'];
   const existingByLot={}; if(d.id) for(const u of state.production_ingredient_usages.filter(u=>u.production_id===d.id)){const cur=existingByLot[u.ingredient_lot_id]||{used:0,lost:0};cur.used=prodRound(cur.used+Number(u.quantity_used||0));cur.lost=prodRound(cur.lost+Number(u.quantity_lost||0));existingByLot[u.ingredient_lot_id]=cur;}
-  const ingRows=candidates.length?candidates.map(r=>{
-    if(!r.selected) return `<div class="prod-ing-wrap unused"><div class="prod-ing unused"><span class="prod-dot" aria-hidden="true"></span>
-      <div><strong>${esc(r.ing.name)}</strong>${r.extra?' <span class="prod-mode manual">Extra</span>':''}<small>${r.doughRole==='flour'?`Blend farine ${fmtQty(r.blendPercent)}% · `:r.doughRole&&!r.roleLinked?`Alternativa ${DOUGH_ROLE_LABELS[r.doughRole]} in magazzino: tocca Usa per collegarla al calcolo · `:''}Non usato in questo lotto: ignorato in calcolo, lotti, scarico e tracciabilità.</small></div>
+  const ui=prodUi();
+  const plans=candidates.filter(r=>r.selected).map(r=>({r,sel:prodSelection(r,prodNeed(r,produced),existingByLot)}));
+  const exceptionPlans=plans.filter(({sel})=>sel.missing>0||sel.excess>0||sel.overAvail.length);
+  const lostPlans=plans.filter(({sel})=>sel.totalLost>0);
+  const doughProblem=dough.enabled&&(doughErrs.length||blendTotal!==100);
+  const open1=ui.s1, open2=ui.s2||doughProblem, open3=ui.s3||exceptionPlans.length>0, open4=ui.s4||!!d.phase;
+  const sectionHead=(num,key,open,title,summary,badge='')=>`<button type="button" class="prod-step-head" aria-expanded="${open}" onclick="prodSectionToggle('${key}')"><span class="prod-step-num">${num}</span><span class="prod-step-title"><strong>${title}</strong><small>${summary}</small></span>${badge?`<span class="prod-step-badge">${badge}</span>`:''}<span class="prod-step-chevron" aria-hidden="true">${open?'⌃':'⌄'}</span></button>`;
+  const ingRows=candidates.map(r=>{
+    if(!r.selected) return `<div class="prod-ing-wrap unused"><div class="prod-ing unused compact"><span class="prod-dot" aria-hidden="true"></span>
+      <div class="prod-ing-main"><strong>${esc(r.ing.name)}</strong>${r.extra?' <span class="prod-mode manual">Extra</span>':''}<small>${r.doughRole==='flour'?`Farina · ${fmtQty(r.blendPercent)}% · `:r.doughRole&&!r.roleLinked?`Alternativa ${DOUGH_ROLE_LABELS[r.doughRole]} · `:''}ignorato</small></div>
       <button type="button" class="prod-use-toggle off" aria-pressed="false" onclick="prodIngredientToggle('${r.ing.id}')">○ Non usato</button></div></div>`;
     const need=prodNeed(r,produced), sel=prodSelection(r,need,existingByLot);
     const ok=sel.missing<=0&&!sel.overAvail.length, low=!ok&&sel.totalUsed>0; const step=prodLotStepSize(r.ing.unit);
     const supplier=ingredientSupplierName(r.ing);
-    const chosen=sel.picks.length?sel.picks.map(x=>`lotto ${esc(x.lot.supplier_lot_code)}: usati ${fmtQty(x.used)}${x.lost?` · persi ${fmtQty(x.lost)}`:''} ${esc(r.ing.unit||'')}${x.lot.expiry_date?' · scad. '+fmtDate(x.lot.expiry_date):''}`).join('<br>'):'nessun lotto selezionato';
+    const chosen=sel.picks.length?sel.picks.map(x=>`${esc(x.lot.supplier_lot_code)} ${fmtQty(x.used)}${x.lost?` (+${fmtQty(x.lost)} persi)`:''}`).join(' · '):'nessun lotto';
     const already=d.id?state.production_ingredient_usages.filter(u=>u.production_id===d.id&&r.allLots.some(l=>l.id===u.ingredient_lot_id)):[];
     const lotRows=r.allLots.length?r.allLots.map(lot=>{
       const expired=lot.expiry_date&&lot.expiry_date<todayISO(), empty=Number(lot.quantity_available)<=0&&!sel.picks.some(x=>x.lot.id===lot.id);
@@ -3117,19 +3133,21 @@ function viewProduction(){
         <p class="prod-lot-stock ${over?'warn':''}">Scarico magazzino da questo lotto: <strong>${fmtQty(stock)} ${esc(r.ing.unit||'')}</strong> = usati ${fmtQty(used)} + persi ${fmtQty(lost)}${over?' · oltre giacenza!':''}</p>
       </div>`;}).join(''):'<p class="muted">Nessun lotto fornitore registrato.</p>';
     return `<div class="prod-ing-wrap ${ok?'ok':low?'low':'missing'}">
-      <div class="prod-ing ${ok?'ok':low?'low':'missing'}"><span class="prod-dot" aria-hidden="true"></span>
-        <div><strong>${esc(r.ing.name)}</strong>${r.extra?' <span class="prod-mode manual">Extra</span>':''} <span class="prod-mode ${sel.manual?'manual':''}">${sel.manual?'Lotti scelti da te':'Automatico FEFO'}</span><small>${chosen}</small>
-        ${r.doughRole==='flour'?`<label class="prod-per">Percentuale nel blend <input inputmode="decimal" type="number" min="0" max="100" step="0.01" value="${r.blendPercent||''}" placeholder="0" onchange="prodBlendPercent('${r.ing.id}',this.value)"> % della farina totale</label>`
-        :r.doughRole?`<p class="prod-per">Dal calcolatore impasto: <strong>${fmtQty(r.needTotal)} ${esc(r.ing.unit||'')}</strong> per ${Math.trunc(Number(d.qty)||0)} panielli</p>`
-        :`<label class="prod-per">Quantità per base <input inputmode="decimal" type="number" min="0" step="0.001" value="${r.per||''}" placeholder="0" onchange="prodIngredientPer('${r.ing.id}',this.value)"> ${esc(r.ing.unit||'')}/base${r.per>0?'':' · lascia 0 e scrivi i kg nei lotti'}</label>`}
-        ${sel.missing>0?`<small class="prod-warn">Mancano ${fmtQty(sel.missing)} ${esc(r.ing.unit||'')} usati (i persi non contano nella ricetta)</small>`:''}
-        ${sel.excess>0?`<small class="prod-warn">Eccesso usati ${fmtQty(sel.excess)} ${esc(r.ing.unit||'')}</small>`:''}
-        ${sel.totalLost>0?`<small>Persi/buttati: ${fmtQty(sel.totalLost)} ${esc(r.ing.unit||'')} · scarico magazzino totale ${fmtQty(sel.totalStock)}</small>`:''}
-        ${sel.overAvail.length?'<small class="prod-warn">Usati + persi oltre giacenza, oppure lotto scaduto usato in produzione</small>':''}
-        ${already.length?`<small>Già scaricato: ${already.map(u=>{const l=r.allLots.find(x=>x.id===u.ingredient_lot_id);return esc(l?.supplier_lot_code||'lotto')+' usati '+fmtQty(u.quantity_used)+(Number(u.quantity_lost||0)?' · persi '+fmtQty(u.quantity_lost):'')}).join(', ')} ${esc(r.ing.unit||'')} (non verrà scaricato due volte)</small>`:''}</div>
-        <div class="prod-ing-qty"><button type="button" class="prod-use-toggle on" aria-pressed="true" onclick="prodIngredientToggle('${r.ing.id}')">✓ Usa</button><strong>${fmtQty(sel.totalUsed)} / ${fmtQty(sel.need)} ${esc(r.ing.unit||'')}</strong><small>usati / necessari · persi ${fmtQty(sel.totalLost)} · scarico ${fmtQty(sel.totalStock)} · disp. ${fmtQty(r.avail)}</small>
-        <button type="button" class="small prod-choose" onclick="prodLotToggleOpen('${r.ing.id}')">${sel.open?'Chiudi lotti':'Scegli lotti'}</button></div></div>
+      <div class="prod-ing compact ${ok?'ok':low?'low':'missing'}"><span class="prod-dot" aria-hidden="true"></span>
+        <div class="prod-ing-main"><strong>${esc(r.ing.name)}</strong>${r.extra?' <span class="prod-mode manual">Extra</span>':''} <span class="prod-mode ${sel.manual?'manual':''}">${sel.manual?'Manuale':'FEFO auto'}</span>
+        <small class="prod-lot-summary">${chosen} ${esc(r.ing.unit||'')}</small>
+        ${r.doughRole==='flour'?`<div class="prod-blend-quick"><label><input aria-label="Percentuale ${esc(r.ing.name)}" inputmode="decimal" type="number" min="0" max="100" step="0.01" value="${r.blendPercent||''}" placeholder="0" onchange="prodBlendPercent('${r.ing.id}',this.value)">%</label>${[0,25,50,75,100].map(v=>`<button type="button" class="${Number(r.blendPercent)===v?'active':''}" onclick="prodBlendPercent('${r.ing.id}',${v})">${v}</button>`).join('')}</div>`
+        :r.doughRole?`<small>Calcolo: <strong>${fmtQty(r.needTotal)} ${esc(r.ing.unit||'')}</strong></small>`
+        :`<small>${fmtQty(r.per)} ${esc(r.ing.unit||'')}/base</small>`}
+        ${sel.missing>0?`<small class="prod-warn">⚠ Mancano ${fmtQty(sel.missing)} ${esc(r.ing.unit||'')}</small>`:''}
+        ${sel.excess>0?`<small class="prod-warn">⚠ Eccesso ${fmtQty(sel.excess)} ${esc(r.ing.unit||'')}</small>`:''}
+        ${sel.totalLost>0?`<small>Persi ${fmtQty(sel.totalLost)} · scarico ${fmtQty(sel.totalStock)} ${esc(r.ing.unit||'')}</small>`:''}
+        ${sel.overAvail.length?'<small class="prod-warn">⚠ Oltre giacenza o lotto scaduto</small>':''}
+        ${already.length?`<small>Già scaricato: ${already.map(u=>{const l=r.allLots.find(x=>x.id===u.ingredient_lot_id);return esc(l?.supplier_lot_code||'lotto')+' '+fmtQty(u.quantity_used)+(Number(u.quantity_lost||0)?' · persi '+fmtQty(u.quantity_lost):'')}).join(', ')} ${esc(r.ing.unit||'')}</small>`:''}</div>
+        <div class="prod-ing-qty"><button type="button" class="prod-use-toggle on" aria-pressed="true" onclick="prodIngredientToggle('${r.ing.id}')">✓ Usa</button><strong>${fmtQty(sel.totalUsed)} / ${fmtQty(sel.need)} ${esc(r.ing.unit||'')}</strong><small>disp. ${fmtQty(r.avail)}</small>
+        <button type="button" class="small prod-choose" aria-expanded="${sel.open}" onclick="prodLotToggleOpen('${r.ing.id}')">${sel.open?'Chiudi':'Modifica lotti'}</button></div></div>
       ${sel.open?`<div class="prod-lot-picker">
+        ${!r.doughRole?`<label class="prod-per">Quantità per base <input inputmode="decimal" type="number" min="0" step="0.001" value="${r.per||''}" placeholder="0" onchange="prodIngredientPer('${r.ing.id}',this.value)"> ${esc(r.ing.unit||'')}/base${r.per>0?'':' · oppure scrivi i kg nei lotti'}</label>`:''}
         <div class="prod-lot-tools">
           ${sel.manual?`<button type="button" class="small" onclick="prodLotRedistribute('${r.ing.id}')">Ripartisci automaticamente</button><button type="button" class="small" onclick="prodLotAuto('${r.ing.id}')">Torna automatico FEFO</button>`
                       :`<button type="button" class="small primary" onclick="prodLotManual('${r.ing.id}')">Scegli io i lotti</button><span class="muted">Oppure tocca direttamente un campo kg: diventa manuale subito. Automatico usa prima i lotti in scadenza.</span>`}
@@ -3138,24 +3156,42 @@ function viewProduction(){
         <p class="prod-lot-total ${sel.missing>0||sel.excess>0||sel.overAvail.length?'warn':'ok'}">Usati in produzione <strong>${fmtQty(sel.totalUsed)} ${esc(r.ing.unit||'')}</strong> su <strong>${fmtQty(sel.need)} ${esc(r.ing.unit||'')}</strong> necessari${sel.missing>0?` · mancano ${fmtQty(sel.missing)} usati`:sel.excess>0?` · eccesso usati ${fmtQty(sel.excess)}`:' · quantità esatta ✓'}<br>Persi/buttati <strong>${fmtQty(sel.totalLost)} ${esc(r.ing.unit||'')}</strong> · Scarico magazzino <strong>${fmtQty(sel.totalStock)} ${esc(r.ing.unit||'')}</strong> (usati + persi)</p>
       </div>`:''}
     </div>`;
-  }).join(''):'<p class="muted">Nessun ingrediente attivo in magazzino: registralo prima in Ingredienti e comparirà qui automaticamente.</p>';
+  });
+  const selectedRows=candidates.map((r,i)=>r.selected?ingRows[i]:'').join('');
+  const unusedRows=candidates.map((r,i)=>!r.selected?ingRows[i]:'').join('');
+  const unusedCount=candidates.length-selectedCount;
   const history=[...state.productions].map(p=>{
     const lot=state.lots.find(l=>l.production_id===p.id);
     return `<article class="prod-card"><div><strong>${esc(productName(p.product_id))}</strong> <span class="muted">${fmtDate(p.production_date)}</span><br><small>Lotto ${esc(lot?.code||'—')} · scad. ${fmtDate(lot?.expiry_date)} · disp. ${lot?.quantity_available??0} · prodotte ${p.produced_quantity||0}/${p.planned_quantity}${p.waste_quantity?` · scarti ${p.waste_quantity}`:''}</small></div>${statusPill(p.status)}<div class="prod-card-actions"><button class="small" onclick="productionForm('${p.id}')">Modifica</button>${p.status!=='completata'?`<button class="small primary" onclick="productionForm('${p.id}')">Completa</button>`:''}<button class="small" onclick="usageForm('${p.id}')">Ingredienti</button><button class="small danger" onclick="deleteProduction('${p.id}')">Elimina</button></div></article>`;
   }).join('')||'<p class="muted">Nessuna produzione registrata.</p>';
-  return `<div class="section-head"><h2>Produzione</h2><span class="muted">3 tocchi: prodotto · quantità · completa</span></div>
-  <section class="prod-quick card">
+  return `<div class="section-head prod-page-head"><h2>Produzione</h2><span class="muted">Una schermata · tocchi solo ciò che cambia</span></div>
+  <section class="prod-quick card prod-flow">
+    <div class="prod-sticky-summary" role="status">
+      <div><small>Prodotto</small><strong>${esc(product?.name?.replace(/^Base pizza precotta\s*/i,'')||'—')}</strong></div>
+      <div><small>Basi buone</small><strong>${produced}</strong></div>
+      <div><small>Lotto</small><strong>${esc(prodLotPreview(d))}</strong></div>
+      <div><small>Scadenza</small><strong>${fmtDate(expiry)}</strong></div>
+      <div class="${exceptionPlans.length||doughProblem?'warn':'ok'}"><small>Stato</small><strong>${doughProblem?'⚠ Calcolo da correggere':exceptionPlans.length?`⚠ ${exceptionPlans.length} ingredienti da controllare`:'✓ Pronto'}</strong></div>
+    </div>
+
+    <section class="prod-step">
+      ${sectionHead(1,'s1',open1,'Prodotto e quantità',`${produced} basi buone · scarti ${Number(d.waste)||0}`)}
+      ${open1?`<div class="prod-step-body">
     <div class="prod-products" role="group" aria-label="Prodotto">${sortedProducts().map(p=>`<button type="button" class="${p.id===d.product_id?'active':''}" onclick="prodSet('product_id','${p.id}')">${esc(p.name.replace(/^Base pizza precotta\s*/i,''))}${p.active===false?' (off)':''}</button>`).join('')}</div>
     <div class="prod-qty"><button type="button" aria-label="Meno 10" onclick="prodQty(-10)">−10</button><button type="button" aria-label="Meno 1" onclick="prodQty(-1)">−</button>
       <label>Basi da produrre<input inputmode="numeric" type="number" min="0" value="${d.qty}" onchange="prodSet('qty',Math.max(0,Math.trunc(Number(this.value)||0)))"></label>
       <button type="button" aria-label="Più 1" onclick="prodQty(1)">+</button><button type="button" aria-label="Più 10" onclick="prodQty(10)">+10</button></div>
     <div class="prod-presets">${[50,100,150,200].map(n=>`<button type="button" class="${Number(d.qty)===n?'active':''}" onclick="prodSet('qty',${n})">${n}</button>`).join('')}
       <label class="prod-waste">Scarti <input inputmode="numeric" type="number" min="0" value="${d.waste}" onchange="prodSet('waste',Math.max(0,Math.trunc(Number(this.value)||0)))"></label></div>
-    <div class="prod-lot"><div><small>Lotto automatico</small><strong>${esc(prodLotPreview(d))}</strong></div><div><small>Scadenza automatica</small><strong>${fmtDate(expiry)}</strong></div><div><small>Basi buone</small><strong>${produced}</strong></div></div>
-    <section class="dough-calc" aria-label="Calcolatore impasto">
-      <div class="dough-head"><div><h3>Calcolatore impasto</h3><p>Panielli = basi da produrre (${Math.trunc(Number(d.qty)||0)}). Farina, acqua, sale, olio e lievito vengono da questi calcoli.</p></div>
-      <label class="prod-check"><input type="checkbox" ${dough.enabled?'checked':''} onchange="prodDoughSet('enabled',this.checked)"> Usa calcolatore</label></div>
-      ${dough.enabled?`<div class="dough-grid">
+      </div>`:''}
+    </section>
+
+    <section class="prod-step">
+      ${sectionHead(2,'s2',open2,'Calcolo impasto',dough.enabled?(doughCalc.valid?`Farina ${fmtQty(doughCalc.outputs.flour_g)} g · acqua ${fmtQty(doughCalc.outputs.water_g)} g · lievito ${String(doughCalc.outputs.yeast_g).replace('.',',')} g`:'Parametri da correggere'):'Calcolatore disattivato',doughProblem?'⚠':'')}
+      ${open2?`<div class="prod-step-body dough-calc">
+        <label class="prod-check dough-enable"><input type="checkbox" ${dough.enabled?'checked':''} onchange="prodDoughSet('enabled',this.checked)"> Usa calcolatore</label>
+        ${dough.enabled?`
+      <div class="dough-grid">
         <label>Peso paniello (g)<input inputmode="decimal" type="number" min="0" step="1" value="${dough.weight_g}" onchange="prodDoughSet('weight_g',this.value)"></label>
         <label>Idratazione (%)<input inputmode="decimal" type="number" min="50" max="100" step="0.1" value="${dough.hydration}" onchange="prodDoughSet('hydration',this.value)"></label>
         <label>Sale (g/L acqua)<input inputmode="decimal" type="number" min="0" max="70" step="0.1" value="${dough.salt_g_l}" onchange="prodDoughSet('salt_g_l',this.value)"></label>
@@ -3164,8 +3200,9 @@ function viewProduction(){
         <label>Ore frigo<input inputmode="decimal" type="number" min="0" step="0.5" value="${dough.fridge_hours}" onchange="prodDoughSet('fridge_hours',this.value)"></label>
         <label>Temperatura ambiente (°C)<input inputmode="decimal" type="number" min="15" max="35" step="0.5" value="${dough.temperature}" onchange="prodDoughSet('temperature',this.value)"></label>
       </div>
-      <p class="muted">Ingredienti caricati automaticamente dal magazzino (${warehouseCount} attivi): nessun nome da inserire a mano. Farine, acqua, sale, olio e lievito sono riconosciuti e collegati da soli; se ci sono più candidati, la scelta è precompilata e puoi cambiarla.</p>
+        <details class="prod-subdetails"><summary>Ingredienti collegati dal magazzino (${warehouseCount} attivi)</summary>
       <div class="dough-roles">${Object.entries(DOUGH_ROLE_LABELS).map(([role,label])=>{const cands=prodRoleCandidates(role);return `<label>${label} — da magazzino${cands.length>1?` (${cands.length} candidati)`:''}<select onchange="prodDoughRoleSet('${role}',this.value)" ${cands.length?'':'disabled'}>${cands.length?cands.map(({ing})=>`<option value="${ing.id}" ${dough.roles[role]===ing.id?'selected':''}>${esc(ing.name)} (${esc(ing.unit||'')})</option>`).join(''):'<option value="">Nessun ingrediente in magazzino</option>'}</select></label>`}).join('')}</div>
+        </details>
       ${doughCalc.valid?`<div class="dough-outputs">
         <span>Forza farina<strong>W ${doughCalc.outputs.forza}</strong></span>
         <span>Farina totale<strong>${fmtQty(doughCalc.outputs.flour_g)} g</strong></span>
@@ -3174,22 +3211,29 @@ function viewProduction(){
         <span>Olio<strong>${fmtQty(doughCalc.outputs.oil_g)} g</strong></span>
         <span>Lievito<strong>${String(doughCalc.outputs.yeast_g).replace('.',',')} g</strong></span>
       </div>`:'<p class="notice error">Correggi i parametri del calcolatore per vedere le quantità.</p>'}
-      <p class="dough-blend-total ${blendTotal===100?'ok':'warn'}">Blend farine selezionate: <strong>${String(blendTotal).replace('.',',')}%</strong> ${blendTotal===100?'✓ totale 100%':'— deve fare 100%'}</p>
-      ${doughErrs.length?`<div class="notice error">${doughErrs.map(e=>esc(e)).join('<br>')}</div>`:''}
-      <button type="button" class="small" onclick="doughSaveSettings().then(()=>toast('Calcolo impasto salvato per questo prodotto: il fabbisogno MRP lo userà.'))">Salva calcolo per prodotto / fabbisogno</button>
-      ${doughMigrationMissing?'<p class="muted">Migrazione calcolatore non ancora eseguita: calcolo salvato sul dispositivo.</p>':''}`:'<p class="muted">Calcolatore disattivato: valgono le quantità ricetta per base.</p>'}
+        <p class="dough-blend-total ${blendTotal===100?'ok':'warn'}">Blend farine: <strong>${String(blendTotal).replace('.',',')}%</strong> ${blendTotal===100?'✓':'— deve fare 100%'} <button type="button" class="small" onclick="prodBlendEqual()">Dividi in parti uguali</button></p>
+        ${doughErrs.length?`<div class="notice error">${doughErrs.map(e=>esc(e)).join('<br>')}</div>`:''}
+        <button type="button" class="small" onclick="doughSaveSettings().then(()=>toast('Calcolo impasto salvato per questo prodotto: il fabbisogno MRP lo userà.'))">Salva calcolo per prodotto / fabbisogno</button>
+        ${doughMigrationMissing?'<p class="muted">Migrazione calcolatore non ancora eseguita: calcolo salvato sul dispositivo.</p>':''}
+        `:'<p class="muted">Valgono le quantità ricetta per base.</p>'}
+      </div>`:''}
     </section>
-    <h3>Ingredienti di questo lotto</h3>
-    <p class="prod-ing-summary"><strong>${selectedCount} selezionati (Usa)</strong> · ${candidates.length-selectedCount} non usati · ${warehouseCount} ingredienti attivi caricati automaticamente dal magazzino. Solo i selezionati entrano in calcolo, scelta lotti, scarico, perdite, avvisi e tracciabilità; gli altri vengono completamente ignorati.</p>
-    <div class="prod-ings">${ingRows}</div>
-    <div class="prod-phases"><span>Fasi (facoltative)</span>${phases.map(ph=>`<button type="button" class="${d.phase===ph?'active':''}" onclick="prodPhase('${ph}')">${d.phase===ph?'■':'▶'} ${ph}${d.phases[ph]?` · ${prodFmtSecs(d.phases[ph])}`:''}</button>`).join('')}${d.phase?`<strong id="prod-timer">${prodFmtSecs((d.phases[d.phase]||0)+Math.round((Date.now()-d.phaseStart)/1000))}</strong>`:''}</div>
-    <div class="prod-actions">
-      <button type="button" class="primary prod-complete" onclick="prodSave('completata')">✓ Completa e carica lotto (${produced})</button>
-      <button type="button" onclick="prodSave('in_corso')">▶ Avvia produzione</button>
-      <button type="button" onclick="prodSave('pianificata')">Pianifica</button>
-      ${d.id?`<button type="button" onclick="prodDraft=null;render()">Annulla modifica</button>`:''}
-    </div>
-    <details class="prod-advanced"><summary>Dettagli e ricetta (una tantum)</summary>
+
+    <section class="prod-step">
+      ${sectionHead(3,'s3',open3,'Ingredienti e lotti',`${selectedCount} usati · ${unusedCount} non usati${lostPlans.length?` · persi in ${lostPlans.length}`:''}`,exceptionPlans.length?`⚠ ${exceptionPlans.length}`:'✓')}
+      ${open3?`<div class="prod-step-body">
+        ${exceptionPlans.length?`<p class="prod-exception-note">⚠ Da controllare: ${exceptionPlans.map(({r})=>esc(r.ing.name)).join(', ')}. Gli altri sono già a posto con lotti automatici FEFO.</p>`:'<p class="prod-ok-note">✓ Lotti automatici FEFO già assegnati. Tocca “Modifica lotti” solo se vuoi cambiarli o registrare kg persi.</p>'}
+        <div class="prod-ings">${selectedRows||'<p class="muted">Nessun ingrediente selezionato.</p>'}</div>
+        ${unusedCount?`<details class="prod-unused" ${ui.unused?'open':''} ontoggle="prodDraft.ui.unused=this.open"><summary>Non usati (${unusedCount}) — ignorati</summary><div class="prod-ings">${unusedRows}</div></details>`:''}
+        ${!candidates.length?'<p class="muted">Nessun ingrediente attivo in magazzino: registralo prima in Ingredienti e comparirà qui automaticamente.</p>':''}
+      </div>`:''}
+    </section>
+
+    <section class="prod-step">
+      ${sectionHead(4,'s4',open4,'Fasi e dettagli',d.phase?`Timer ${d.phase} in corso`:'Timer, data, note e ricetta (facoltativi)')}
+      ${open4?`<div class="prod-step-body">
+        <div class="prod-phases"><span>Fasi (facoltative)</span>${phases.map(ph=>`<button type="button" class="${d.phase===ph?'active':''}" onclick="prodPhase('${ph}')">${d.phase===ph?'■':'▶'} ${ph}${d.phases[ph]?` · ${prodFmtSecs(d.phases[ph])}`:''}</button>`).join('')}${d.phase?`<strong id="prod-timer">${prodFmtSecs((d.phases[d.phase]||0)+Math.round((Date.now()-d.phaseStart)/1000))}</strong>`:''}</div>
+
       <div class="prod-advanced-grid">
         <label>Data<input type="date" value="${d.date}" onchange="prodSet('date',this.value||todayISO())"></label>
         <label>Responsabile<input value="${esc(d.responsible||'')}" placeholder="Massimo" onchange="prodDraft.responsible=this.value"></label>
@@ -3199,10 +3243,18 @@ function viewProduction(){
       <h4>Ricetta per 1 base — salvata sul dispositivo</h4>
       <div class="prod-recipe">${state.ingredients.filter(i=>i.active!==false).map(ing=>{const r=candidates.find(x=>x.ing.id===ing.id)||recipe.find(x=>x.ing.id===ing.id);return `<label>${esc(ing.name)} <span class="muted">(${esc(ing.unit||'')}/base)</span><input inputmode="decimal" type="number" min="0" step="0.001" value="${r?r.per:0}" onchange="prodRecipeEdit('${d.product_id}','${ing.id}',this.value)"></label>`}).join('')||'<p class="muted">Aggiungi prima gli ingredienti in magazzino.</p>'}</div>
       <p class="muted">Farina, acqua, sale, olio e lievito vengono dal calcolatore impasto qui sopra. Qui restano gli altri ingredienti per base (es. assorbitore/busta 1 pz). Additivi non preimpostati finché il dosaggio non è confermato.</p>
-    </details>
+          </div>`:''}
+    </section>
+
+    <div class="prod-sticky-actions">
+      <button type="button" class="primary prod-complete" onclick="prodSave('completata')">✓ Completa (${produced})</button>
+      <button type="button" onclick="prodSave('in_corso')">▶ Avvia</button>
+      <button type="button" onclick="prodSave('pianificata')">Pianifica</button>
+      ${d.id?`<button type="button" onclick="prodDraft=null;render()">Annulla</button>`:''}
+    </div>
   </section>
-  <section class="section"><h3>Produzioni recenti</h3><div class="prod-list">${history}</div>
-  <p class="muted">Modifica/elimina sempre disponibili da amministratore; eliminazione con conferma forte, allocazioni liberate e ingredienti ripristinati.</p></section>`;
+  <details class="section prod-history"><summary><strong>Produzioni recenti</strong> <span class="muted">modifica · completa · ingredienti · elimina</span></summary><div class="prod-list">${history}</div>
+  <p class="muted">Modifica/elimina sempre disponibili da amministratore; eliminazione con conferma forte, allocazioni liberate e ingredienti ripristinati.</p></details>`;
 }
 
 async function completeProduction(id){
@@ -4584,7 +4636,7 @@ function mrpIngredientSettings(ingredientId){
   });
 }
 function mrpStartProduction(productId,qty){
-  prodDraft={id:null,product_id:productId,qty:Math.max(0,Math.trunc(Number(qty)||0)),waste:0,date:todayISO(),responsible:'',notes:'Da fabbisogno automatico MRP',phase:null,phases:{},consume:true,lotSelections:{},ingredientSelection:prodSelectionInit(productId),dough:doughInit(productId,doughSavedSettings(productId))};
+  prodDraft={id:null,product_id:productId,qty:Math.max(0,Math.trunc(Number(qty)||0)),waste:0,date:todayISO(),responsible:'',notes:'Da fabbisogno automatico MRP',phase:null,phases:{},consume:true,ui:{s1:true,s2:false,s3:true,s4:false,unused:false},lotSelections:{},ingredientSelection:prodSelectionInit(productId),dough:doughInit(productId,doughSavedSettings(productId))};
   go('production');
 }
 function purchaseCode(){
@@ -4947,7 +4999,7 @@ function productionForm(id=null){
       for(const ingId of Object.keys(lotSelections)) ingredientSelection[ingId]={selected:true,per:prodRecipe(p.product_id).find(r=>r.ing.id===ingId)?.per||0,extra:!prodRecipe(p.product_id).some(r=>r.ing.id===ingId)};
     }else ingredientSelection=prodSelectionInit(p.product_id);
     const savedDough=p.dough_calculation?{enabled:p.dough_calculation.enabled!==false,...(p.dough_calculation.params||{}),blend:p.dough_calculation.blend||{},roles:p.dough_calculation.roles||{},roleSelected:p.dough_calculation.roleSelected||{}}:doughSavedSettings(p.product_id);
-    prodDraft={id:p.id,product_id:p.product_id,qty:p.planned_quantity,waste:p.waste_quantity||0,date:p.production_date,responsible:p.responsible||'',notes:p.notes||'',phase:null,phases:{},consume:true,lotSelections,ingredientSelection,dough:doughInit(p.product_id,savedDough)};
+    prodDraft={id:p.id,product_id:p.product_id,qty:p.planned_quantity,waste:p.waste_quantity||0,date:p.production_date,responsible:p.responsible||'',notes:p.notes||'',phase:null,phases:{},consume:true,ui:{s1:true,s2:false,s3:true,s4:false,unused:false},lotSelections,ingredientSelection,dough:doughInit(p.product_id,savedDough)};
   }
   else prodDraft=null;
   go('production'); window.scrollTo({top:0,behavior:'smooth'});

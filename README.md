@@ -491,7 +491,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-produzione8`.
+Versione frontend/cache: `20261231-produzione9`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -782,3 +782,11 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Se ci sono più candidati della stessa categoria, la scelta è **precompilata** (nome più preciso, disponibilità e ricetta) e modificabile dal menu nel calcolatore oppure toccando **Usa** sull'alternativa in elenco; solo l'ingrediente collegato riceve la quantità del calcolo.
 - Ogni ingrediente ha **Usa / Non usato** e scelta lotti; le nuove farine entrano come Non usato 0% per non rompere il blend 100% già impostato. Rimossi i pulsanti manuali “Aggiungi farina/ingrediente extra”: non servono più.
 - Nessuna migrazione necessaria; nessun dato reale modificato in fase di implementazione.
+
+### Produzione semplificata in una schermata 31/12/2026 (versione 20261231-produzione9)
+- Richiesta di Massimo: migliorare la pagina Produzione per non fare mille giri, semplificando ma mantenendo tutto.
+- Nuovo flusso mobile-first in **una schermata** con riepilogo sticky (prodotto, basi buone, lotto, scadenza, stato pronto/da controllare) e azioni finali sempre visibili in basso: **Completa / Avvia / Pianifica** (+ Annulla in modifica).
+- Quattro sezioni collassabili numerate: **1 Prodotto e quantità**, **2 Calcolo impasto**, **3 Ingredienti e lotti**, **4 Fasi e dettagli**. Default intelligenti: 1 e 3 aperte, 2 e 4 chiuse con riepilogo; calcolo/blend errati o ingredienti mancanti aprono automaticamente la sezione interessata e vengono segnalati nel riepilogo.
+- Ingredienti compatti, eccezioni (mancanti/eccesso/oltre giacenza) in cima; lotti automatici FEFO riassunti in una riga e modificabili solo toccando **Modifica lotti** (lotti multipli, kg usati/persi, motivo, ripartizione automatica invariati). Ingredienti **Non usati** raggruppati e collassati, sempre ignorati.
+- Percentuali farine rapide nella riga: campo % + pulsanti **0/25/50/75/100** e **Dividi in parti uguali** nel calcolo (totale obbligatorio 100% invariato).
+- Mantenute tutte le funzioni: calcolatore impasto/blend, Usa/Non usato, ingredienti automatici da magazzino, scelta lotti, kg usati/persi, timer fasi, data/responsabile/note/ricetta, pianifica/avvia/completa, modifica/completa/ingredienti/elimina dalle produzioni recenti (ora collassabili). Nessuna migrazione, nessun dato reale modificato.
