@@ -6518,7 +6518,7 @@ create index if not exists idx_fidelity_lots_customer_remaining_expiry
 create index if not exists idx_productions_date_created on public.productions(production_date desc,created_at desc);
 create index if not exists idx_lots_status_expiry on public.lots(status,expiry_date,created_at desc);
 create index if not exists idx_ingredient_lots_ingredient_expiry on public.ingredient_lots(ingredient_id,expiry_date);
-create index if not exists idx_stock_movements_date_created on public.stock_movements(movement_date desc,created_at desc);
+create index if not exists idx_stock_movements_date_id on public.stock_movements(movement_date desc,id desc);
 create index if not exists idx_customers_name_lower on public.customers(lower(name));
 
 create or replace function public.pagination_dashboard_aggregates()
@@ -6548,6 +6548,7 @@ begin
     'orders_total',(select count(*) from scoped_orders),
     'orders_valid',(select count(*) from valid_orders),
     'orders_open',(select count(*) from scoped_orders where status in ('nuovo','confermato','in_produzione','pronto')),
+    'orders_new',(select count(*) from scoped_orders where status='nuovo'),
     'orders_today',(select count(*) from scoped_orders where requested_date=v_today and status<>'annullato'),
     'orders_tomorrow',(select count(*) from scoped_orders where requested_date=v_today+1 and status not in ('annullato','consegnato','ritirato')),
     'revenue_valid',(select coalesce(sum(total),0) from valid_orders),
