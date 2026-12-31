@@ -3,14 +3,15 @@ const CFG = window.MENJA_CONFIG || {};
 const CONFIGURED = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
 const HAS_SUPABASE = Boolean(CONFIGURED && window.supabase);
 const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
-const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings','mrp_settings','product_recipe_items','supplier_orders','supplier_order_items','supplier_order_receipts'];
-const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings','mrp_settings','product_recipe_items','supplier_orders','supplier_order_items','supplier_order_receipts']);
+const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts'];
+const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts']);
 let fidelityMigrationMissing = false;
 let menjaClubMigrationMissing = false;
 let pricingMigrationMissing = false;
 let suppliersMigrationMissing = false;
 let orderReminderMigrationMissing = false;
 let mrpMigrationMissing = false;
+let doughMigrationMissing = false;
 let auditMigrationMissing = false;
 let dataTruncatedTables = [];
 const PAGE_SIZE=50, CHAT_PAGE_SIZE=50, NOTIFICATION_PAGE_SIZE=50;
@@ -539,7 +540,7 @@ function productionStats(id){
     orders:new Set(allocations.map(a=>a.order_id)).size,
     deliveredOrders:new Set(delivered.map(a=>a.order_id)).size};
 }
-function fmtQty(v){ const n=Number(v||0); return Number.isInteger(n)?String(n):String(Math.round(n*1000)/1000).replace('.',','); }
+function fmtQty(v){ const n=Number(v||0); return Number.isInteger(n)?String(n):String(Math.round(n*100000)/100000).replace('.',','); }
 function ingredientLotUsed(lotId){ return state.production_ingredient_usages.filter(u=>u.ingredient_lot_id===lotId).reduce((a,u)=>a+Number(u.quantity_used||0)+Number(u.quantity_lost||0),0); }
 function ingredientUsed(ingredientId){ const ids=new Set(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId).map(l=>l.id)); return state.production_ingredient_usages.filter(u=>ids.has(u.ingredient_lot_id)||u.ingredient_id_snapshot===ingredientId).reduce((a,u)=>a+Number(u.quantity_used||0)+Number(u.quantity_lost||0),0); }
 function ingredientUsageStats(ingredientId){ const ids=new Set(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId).map(l=>l.id)); const usages=state.production_ingredient_usages.filter(u=>ids.has(u.ingredient_lot_id)); return {usages,used:usages.reduce((a,u)=>a+Number(u.quantity_used||0),0),lost:usages.reduce((a,u)=>a+Number(u.quantity_lost||0),0),productions:new Set(usages.map(u=>u.production_id)).size}; }
@@ -571,7 +572,7 @@ function demoSeed(){
     haccp_items:['Impastatrice','Impallinatrice','Banco di lavoro','Ferma-lievita / frigo','Forno','Sigillatrice','Lavapentole','Area confezionamento','Pavimenti','Servizi igienici'].map((equipment,i)=>({id:'haccp-'+i,equipment,check_type:equipment.includes('frigo')?'temperatura':'pulizia',frequency:'giornaliera',expected_value:equipment.includes('frigo')?'0–4 °C':'Pulito',active:true,sort_order:i})),
     haccp_days:[],haccp_checks:[],chat_messages:[],notifications:[],
     fidelity_settings:[{id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato',...MENJA_CLUB_DEFAULTS}],
-    fidelity_accounts:[{customer_id:privateCustomerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}],mrp_settings:[{id:1,horizon_days:14,safety_bases:0,batch_multiple:1,include_new_orders:true}],product_recipe_items:[],supplier_orders:[],supplier_order_items:[],supplier_order_receipts:[],
+    fidelity_accounts:[{customer_id:privateCustomerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}],mrp_settings:[{id:1,horizon_days:14,safety_bases:0,batch_multiple:1,include_new_orders:true}],product_recipe_items:[],product_dough_settings:[],supplier_orders:[],supplier_order_items:[],supplier_order_receipts:[],
     fidelity_transactions:[],fidelity_point_lots:[],menja_club_memberships:[],menja_club_vouchers:[],order_reminder_settings:[{id:1,enabled:true,reminder_time:'18:00',timezone:'Europe/Rome'}]
   };
 }
@@ -654,7 +655,7 @@ async function loadPaginationAggregates(){
 async function loadDataInner(){
   if(!HAS_SUPABASE){ saveDemo(); processAdminAlarmNotifications(); return; }
   fidelityMigrationMissing=false; menjaClubMigrationMissing=false; pricingMigrationMissing=false;
-  suppliersMigrationMissing=false; orderReminderMigrationMissing=false; mrpMigrationMissing=false; dataTruncatedTables=[];
+  suppliersMigrationMissing=false; orderReminderMigrationMissing=false; mrpMigrationMissing=false; doughMigrationMissing=false; dataTruncatedTables=[];
   const previous=state;
   const specs={
     customers:{limit:500,order:['name',true]},products:{limit:200,order:['name',true]},
@@ -667,7 +668,7 @@ async function loadDataInner(){
     fidelity_accounts:{limit:1000,order:['updated_at',false]},fidelity_transactions:{limit:PAGE_SIZE},
     fidelity_point_lots:{limit:500,order:['expires_at',true],apply:q=>q.gt('points_remaining',0)},
     menja_club_memberships:{limit:500},menja_club_vouchers:{limit:500,order:['valid_from',true]},
-    order_reminder_settings:{limit:1,order:null},mrp_settings:{limit:1,order:null},product_recipe_items:{limit:1000,order:['updated_at',false]},supplier_orders:{limit:200},supplier_order_items:{limit:1000},supplier_order_receipts:{limit:1000}
+    order_reminder_settings:{limit:1,order:null},mrp_settings:{limit:1,order:null},product_recipe_items:{limit:1000,order:['updated_at',false]},product_dough_settings:{limit:200,order:['updated_at',false]},supplier_orders:{limit:200},supplier_order_items:{limit:1000},supplier_order_receipts:{limit:1000}
   };
   if(warehouseMovementsUnlocked) specs.stock_movements={limit:100,order:['movement_date',false]};
   const failed=[];
@@ -679,6 +680,7 @@ async function loadDataInner(){
         if(table==='suppliers') suppliersMigrationMissing=true;
         else if(table==='customer_product_prices') pricingMigrationMissing=true;
         else if(table==='order_reminder_settings') orderReminderMigrationMissing=true;
+        else if(table==='product_dough_settings') doughMigrationMissing=true;
         else if(['mrp_settings','product_recipe_items','supplier_orders','supplier_order_items','supplier_order_receipts'].includes(table)) mrpMigrationMissing=true;
         else if(table.startsWith('menja_club_')) menjaClubMigrationMissing=true;
         else fidelityMigrationMissing=true;
@@ -2577,6 +2579,166 @@ function prodIngredientRows(productId){
     return {ing,per:0,lots,allLots,avail:lots.reduce((a,l)=>a+Number(l.quantity_available),0),inRecipe:false};
   });
 }
+/* Calcolatore impasto: formule e validazioni dal file massimo_JS.js fornito da Massimo.
+   Precisazione Massimo: pasta di riporto NO (sempre 0, nascosta, nessuno scarico);
+   i "grassi" del file sono OLIO. */
+function prodIsFlour(ing){ return /farina|semola/.test((ing?.name||'').toLowerCase()); }
+function prodDoughRole(ing){
+  const n=(ing?.name||'').toLowerCase();
+  if(/pasta di riporto|riporto/.test(n)) return 'pdr';
+  if(prodIsFlour(ing)) return 'flour';
+  if(/acqua/.test(n)) return 'water';
+  if(/sale/.test(n)) return 'salt';
+  if(/lievito/.test(n)) return 'yeast';
+  if(/olio/.test(n)) return 'oil';
+  return 'other';
+}
+const DOUGH_ROLE_LABELS={water:'Acqua',salt:'Sale',oil:'Olio',yeast:'Lievito'};
+function doughDefaults(){ return {enabled:true,weight_g:280,hydration:63,salt_g_l:50,leavening_hours:24,fridge_hours:0,pan:false,temperature:20,oil_g_l:0,blend:{},roles:{},roleSelected:{water:true,salt:true,oil:true,yeast:true}}; }
+function doughStore(){ try{return JSON.parse(localStorage.getItem('menja-dough-settings')||'{}')}catch{return{}} }
+function doughSavedSettings(productId){
+  const row=(state.product_dough_settings||[]).find(r=>r.product_id===productId);
+  if(row?.settings&&typeof row.settings==='object') return row.settings;
+  return doughStore()[productId]||null;
+}
+function doughInit(productId,saved=null){
+  const base={...doughDefaults(),...(saved||{})};
+  base.enabled=base.enabled!==false;
+  base.blend={...(saved?.blend||{})}; base.roles={...(saved?.roles||{})};
+  base.roleSelected={...doughDefaults().roleSelected,...(saved?.roleSelected||{})};
+  // Blend iniziale: proporzioni delle farine già in ricetta, altrimenti prima farina 100%.
+  if(!Object.keys(base.blend).length){
+    const flours=prodRecipe(productId).filter(r=>prodIsFlour(r.ing));
+    const total=flours.reduce((a,r)=>a+r.per,0);
+    if(flours.length&&total>0) for(const r of flours) base.blend[r.ing.id]={selected:true,percent:Math.round(r.per/total*10000)/100};
+    else { const first=state.ingredients.find(i=>i.active!==false&&prodIsFlour(i)); if(first) base.blend[first.id]={selected:true,percent:100}; }
+  }
+  for(const role of Object.keys(DOUGH_ROLE_LABELS)){
+    if(!base.roles[role]||!state.ingredients.some(i=>i.id===base.roles[role]&&i.active!==false)){
+      base.roles[role]=state.ingredients.find(i=>i.active!==false&&prodDoughRole(i)===role)?.id||'';
+    }
+  }
+  return base;
+}
+function doughEnsure(){
+  if(!prodDraft) prodDraftInit();
+  if(!prodDraft.dough) prodDraft.dough=doughInit(prodDraft.product_id,doughSavedSettings(prodDraft.product_id));
+  return prodDraft.dough;
+}
+function doughCalculate(params,panielli){
+  const num=v=>Number(String(v??'').replace(',','.'));
+  const p={weight_g:num(params.weight_g),hydration:num(params.hydration),salt_g_l:num(params.salt_g_l),
+    leavening_hours:num(params.leavening_hours),fridge_hours:num(params.fridge_hours),pan:!!params.pan,
+    temperature:num(params.temperature),oil_g_l:num(params.oil_g_l)};
+  const errors={};
+  if(!Number.isInteger(panielli)||panielli<1) errors.panielli='Panielli: numero intero minimo 1';
+  if(!(p.weight_g>0)) errors.weight_g='Peso paniello: maggiore di 0';
+  if(!(p.hydration>=50&&p.hydration<=100)) errors.hydration='Idratazione: tra 50 e 100%';
+  if(!(p.salt_g_l>=0&&p.salt_g_l<=70)) errors.salt_g_l='Sale: tra 0 e 70 g/L';
+  if(!(p.leavening_hours>=3&&p.leavening_hours<=96)) errors.leavening_hours='Ore lievitazione: tra 3 e 96';
+  if(!(p.fridge_hours===0||(p.fridge_hours>0&&p.fridge_hours<=p.leavening_hours-1))) errors.fridge_hours='Ore frigo: 0 oppure non oltre ore lievitazione − 1';
+  if(!(p.temperature>=15&&p.temperature<=35)) errors.temperature='Temperatura: tra 15 e 35 °C';
+  if(!(p.oil_g_l>=0&&p.oil_g_l<=150)) errors.oil_g_l='Olio: tra 0 e 150 g/L';
+  if(Object.keys(errors).length) return {valid:false,errors,params:p,outputs:null};
+  // Formule identiche al file (grassi = olio; pasta di riporto = 0 per scelta Massimo).
+  const compensazioneTeglia=p.temperature*(1-.25*p.pan);
+  const c=p.leavening_hours-9*p.fridge_hours/10;
+  const N=81.4206918743428+78.3939060802556*Math.log(p.leavening_hours);
+  const forza=10*Math.round(N/10);
+  const h=2250*(1+p.salt_g_l/200)*(1+p.oil_g_l/300)/((4.2*p.hydration-80-.0305*p.hydration*p.hydration)*Math.pow(compensazioneTeglia,2.5)*Math.pow(c,1.2));
+  const totalePanielliInGr=panielli*p.weight_g;
+  const C=p.hydration*(p.salt_g_l+p.oil_g_l)+1e3*(p.hydration+100);
+  const pastaDiRiportoInGrammi=0;
+  const farinaRaw=1e5*(totalePanielliInGr-pastaDiRiportoInGrammi)/C;
+  const outputs={
+    forza,
+    flour_g:Number(farinaRaw.toFixed(0)),
+    water_g:Number((1e3*p.hydration*(totalePanielliInGr-pastaDiRiportoInGrammi)/C).toFixed(0)),
+    salt_g:Number((p.salt_g_l*p.hydration*(totalePanielliInGr-pastaDiRiportoInGrammi)/C).toFixed(0)),
+    oil_g:Number((p.oil_g_l*p.hydration*(totalePanielliInGr-pastaDiRiportoInGrammi)/C).toFixed(0)),
+    yeast_g:Number((farinaRaw*h).toFixed(2))
+  };
+  return {valid:true,errors:{},params:p,outputs};
+}
+function doughBlendTotal(dough){ return Math.round(Object.values(dough?.blend||{}).filter(x=>x.selected).reduce((a,x)=>a+(Number(x.percent)||0),0)*100)/100; }
+function doughGramsToUnit(grams,unit){
+  const u=String(unit||'kg').toLowerCase();
+  if(u==='kg'||u==='l'||u==='lt') return prodRound(grams/1000);
+  if(u==='g'||u==='ml') return prodRound(grams);
+  return prodRound(grams/1000);
+}
+function doughRows(productId,qty,dough){
+  if(!dough?.enabled) return [];
+  const calc=doughCalculate(dough,Math.trunc(Number(qty)||0));
+  const baseRows=Object.fromEntries(prodIngredientRows(productId).map(r=>[r.ing.id,r]));
+  const rows=[];
+  for(const [ingId,b] of Object.entries(dough.blend||{})){
+    const r=baseRows[ingId]; if(!r) continue;
+    const percent=Number(b.percent)||0;
+    const grams=calc.valid?calc.outputs.flour_g*percent/100:0;
+    const needTotal=doughGramsToUnit(grams,r.ing.unit);
+    rows.push({...r,inRecipe:true,selected:!!b.selected,extra:false,doughRole:'flour',blendPercent:percent,needTotal,per:qty>0?needTotal/qty:0});
+  }
+  for(const role of Object.keys(DOUGH_ROLE_LABELS)){
+    const ingId=dough.roles?.[role], r=ingId?baseRows[ingId]:null; if(!r) continue;
+    const grams=calc.valid?calc.outputs[role+'_g']:0;
+    if(!(grams>0)) continue;
+    const needTotal=doughGramsToUnit(grams,r.ing.unit);
+    rows.push({...r,inRecipe:true,selected:dough.roleSelected?.[role]!==false,extra:false,doughRole:role,needTotal,per:qty>0?needTotal/qty:0});
+  }
+  return rows;
+}
+function doughManagedIds(dough){
+  if(!dough?.enabled) return new Set();
+  return new Set([...Object.keys(dough.blend||{}),...Object.values(dough.roles||{}).filter(Boolean)]);
+}
+function prodNeed(r,produced){ return r.needTotal!==undefined&&r.needTotal!==null?prodRound(r.needTotal):prodRound(r.per*produced); }
+function doughValidation(dough,qty){
+  if(!dough?.enabled) return [];
+  const calc=doughCalculate(dough,Math.trunc(Number(qty)||0));
+  const errs=Object.values(calc.errors);
+  const total=doughBlendTotal(dough);
+  if(total!==100) errs.push(`Percentuali farine selezionate: totale ${String(total).replace('.',',')}% — deve essere 100%`);
+  if(calc.valid){
+    if(!Object.entries(dough.blend||{}).some(([id,b])=>b.selected&&state.ingredients.some(i=>i.id===id))) errs.push('Seleziona almeno una farina nel blend');
+    for(const role of ['salt','oil','yeast']) if(calc.outputs[role+'_g']>0&&!dough.roles?.[role]) errs.push(`Collega l’ingrediente ${DOUGH_ROLE_LABELS[role]} nel calcolatore`);
+  }
+  return errs;
+}
+function doughPayload(){
+  const dough=doughEnsure(), calc=doughCalculate(dough,Math.trunc(Number(prodDraft.qty)||0));
+  return {params:{weight_g:Number(dough.weight_g),hydration:Number(dough.hydration),salt_g_l:Number(dough.salt_g_l),leavening_hours:Number(dough.leavening_hours),fridge_hours:Number(dough.fridge_hours),pan:!!dough.pan,temperature:Number(dough.temperature),oil_g_l:Number(dough.oil_g_l),panielli:Math.trunc(Number(prodDraft.qty)||0)},
+    outputs:calc.valid?calc.outputs:null,blend:dough.blend,roles:dough.roles,roleSelected:dough.roleSelected,enabled:!!dough.enabled};
+}
+async function doughSaveSettings(){
+  const dough=doughEnsure(), productId=prodDraft.product_id;
+  const settings={enabled:!!dough.enabled,weight_g:Number(dough.weight_g),hydration:Number(dough.hydration),salt_g_l:Number(dough.salt_g_l),leavening_hours:Number(dough.leavening_hours),fridge_hours:Number(dough.fridge_hours),pan:!!dough.pan,temperature:Number(dough.temperature),oil_g_l:Number(dough.oil_g_l),blend:dough.blend,roles:dough.roles,roleSelected:dough.roleSelected};
+  const store=doughStore(); store[productId]=settings; localStorage.setItem('menja-dough-settings',JSON.stringify(store));
+  if(HAS_SUPABASE&&!doughMigrationMissing){
+    try{
+      const {error}=await sb.from('product_dough_settings').upsert({product_id:productId,settings,updated_at:new Date().toISOString()});
+      if(error) throw error;
+      const rows=(state.product_dough_settings||[]).filter(r=>r.product_id!==productId);
+      rows.push({product_id:productId,settings,updated_at:new Date().toISOString()}); state.product_dough_settings=rows;
+    }catch(e){ doughMigrationMissing=/product_dough_settings|schema cache|does not exist/i.test(e.message||''); if(doughMigrationMissing) toast('Calcolo salvato sul dispositivo. Esegui la migrazione calcolatore impasto per sincronizzarlo e usarlo nel fabbisogno.'); }
+  }
+  return settings;
+}
+function prodDoughSet(k,val){
+  const dough=doughEnsure();
+  dough[k]=k==='pan'||k==='enabled'?!!val:Number(String(val).replace(',','.'));
+  const store=doughStore(); store[prodDraft.product_id]={...dough}; localStorage.setItem('menja-dough-settings',JSON.stringify(store));
+  render();
+}
+function prodDoughRoleSet(role,ingId){ const dough=doughEnsure(); dough.roles[role]=ingId; render(); }
+function prodBlendPercent(ingId,val){
+  const dough=doughEnsure(); const cur=dough.blend[ingId]||{selected:true,percent:0};
+  cur.selected=true; cur.percent=Math.max(0,Number(String(val).replace(',','.'))||0); dough.blend[ingId]=cur; render();
+}
+function prodAddFlour(){
+  const ingId=document.getElementById('prod-add-flour')?.value; if(!ingId) return toast('Scegli la farina da aggiungere al blend.');
+  const dough=doughEnsure(); dough.blend[ingId]={selected:true,percent:dough.blend[ingId]?.percent||0}; render();
+}
 function prodSelectionInit(productId){
   const sel={};
   for(const r of prodRecipe(productId)) sel[r.ing.id]={selected:true,per:r.per,extra:false};
@@ -2588,18 +2750,27 @@ function prodEnsureSelection(){
   return prodDraft.ingredientSelection;
 }
 function prodSelectedRecipe(){
-  const sel=prodEnsureSelection();
-  return prodIngredientRows(prodDraft.product_id)
-    .filter(r=>sel[r.ing.id]?.selected)
-    .map(r=>({...r,per:sel[r.ing.id].per!==undefined&&sel[r.ing.id].per!==null?Number(sel[r.ing.id].per)||0:r.per,extra:!!sel[r.ing.id].extra}));
+  return prodCandidateRows().filter(r=>r.selected);
 }
 function prodCandidateRows(){
-  const sel=prodEnsureSelection();
-  return prodIngredientRows(prodDraft.product_id)
-    .filter(r=>r.inRecipe||sel[r.ing.id])
+  const sel=prodEnsureSelection(), dough=doughEnsure(), managed=doughManagedIds(dough);
+  const doughList=doughRows(prodDraft.product_id,Math.trunc(Number(prodDraft.qty)||0),dough);
+  const others=prodIngredientRows(prodDraft.product_id)
+    .filter(r=>!managed.has(r.ing.id)&&prodDoughRole(r.ing)==='other'&&(r.inRecipe||sel[r.ing.id]))
     .map(r=>({...r,selected:!!sel[r.ing.id]?.selected,per:sel[r.ing.id]?.per!==undefined&&sel[r.ing.id]?.per!==null?Number(sel[r.ing.id].per)||0:r.per,extra:!!sel[r.ing.id]?.extra}));
+  return [...doughList,...others];
 }
 function prodIngredientToggle(ingId){
+  const dough=doughEnsure();
+  const doughRow=doughRows(prodDraft.product_id,Math.trunc(Number(prodDraft.qty)||0),dough).find(r=>r.ing.id===ingId);
+  if(doughRow){
+    if(doughRow.selected&&prodDraft.id&&state.production_ingredient_usages.some(u=>u.production_id===prodDraft.id&&state.ingredient_lots.some(l=>l.id===u.ingredient_lot_id&&l.ingredient_id===ingId)))
+      return toast('Questo ingrediente è già stato scaricato in questa produzione: resta selezionato per non perdere la tracciabilità.');
+    if(doughRow.doughRole==='flour') dough.blend[ingId].selected=!dough.blend[ingId].selected;
+    else dough.roleSelected[doughRow.doughRole]=dough.roleSelected[doughRow.doughRole]===false;
+    if(prodDraft.lotSelections?.[ingId]) prodDraft.lotSelections[ingId].open=false;
+    render(); return;
+  }
   const sel=prodEnsureSelection();
   const cur=sel[ingId]||{selected:false,per:prodIngredientRows(prodDraft.product_id).find(r=>r.ing.id===ingId)?.per||0,extra:false};
   if(cur.selected&&prodDraft.id&&state.production_ingredient_usages.some(u=>u.production_id===prodDraft.id&&state.ingredient_lots.some(l=>l.id===u.ingredient_lot_id&&l.ingredient_id===ingId))){
@@ -2619,6 +2790,8 @@ function prodIngredientPer(ingId,val){
 function prodAddExtraIngredient(){
   const el=document.getElementById('prod-extra-ingredient');
   const ingId=el?.value; if(!ingId) return toast('Scegli l’ingrediente extra da aggiungere.');
+  const ing=state.ingredients.find(i=>i.id===ingId);
+  if(ing&&prodIsFlour(ing)){ const dough=doughEnsure(); dough.blend[ingId]={selected:true,percent:dough.blend[ingId]?.percent||0}; render(); return; }
   const sel=prodEnsureSelection();
   sel[ingId]={selected:true,per:sel[ingId]?.per||0,extra:true};
   if(!prodDraft.lotSelections) prodDraft.lotSelections={};
@@ -2626,17 +2799,17 @@ function prodAddExtraIngredient(){
   render();
 }
 function prodSelectionPayload(){
-  return prodSelectedRecipe().map(r=>({ingredient_id:r.ing.id,name:r.ing.name,unit:r.ing.unit||'',quantity_per_base:r.per,extra:!!r.extra}));
+  return prodSelectedRecipe().map(r=>({ingredient_id:r.ing.id,name:r.ing.name,unit:r.ing.unit||'',quantity_per_base:r.per,quantity_total:r.needTotal??null,dough_role:r.doughRole||null,blend_percent:r.blendPercent??null,extra:!!r.extra}));
 }
 function prodDraftInit(){
   const prod=sortedProducts(true)[0]||sortedProducts()[0];
   const last=[...state.productions].sort((a,b)=>String(b.production_date).localeCompare(String(a.production_date)))[0];
-  prodDraft={id:null,product_id:prod?.id||'',qty:last?.planned_quantity||100,waste:0,date:todayISO(),responsible:last?.responsible||'',notes:'',phase:null,phases:{},consume:true,lotSelections:{},ingredientSelection:prodSelectionInit(prod?.id||'')};
+  prodDraft={id:null,product_id:prod?.id||'',qty:last?.planned_quantity||100,waste:0,date:todayISO(),responsible:last?.responsible||'',notes:'',phase:null,phases:{},consume:true,lotSelections:{},ingredientSelection:prodSelectionInit(prod?.id||''),dough:doughInit(prod?.id||'',doughSavedSettings(prod?.id||''))};
   return prodDraft;
 }
-function prodSet(k,v){ if(!prodDraft)prodDraftInit(); if(k==='product_id'&&v!==prodDraft.product_id){prodDraft.ingredientSelection=prodSelectionInit(v);prodDraft.lotSelections={};} prodDraft[k]=v; render(); }
+function prodSet(k,v){ if(!prodDraft)prodDraftInit(); if(k==='product_id'&&v!==prodDraft.product_id){prodDraft.ingredientSelection=prodSelectionInit(v);prodDraft.lotSelections={};prodDraft.dough=doughInit(v,doughSavedSettings(v));} prodDraft[k]=v; render(); }
 function prodQty(delta){ prodDraft.qty=Math.max(0,(Number(prodDraft.qty)||0)+delta); render(); }
-const prodRound=v=>Math.round((Number(v)||0)*1000)/1000;
+const prodRound=v=>Math.round((Number(v)||0)*100000)/100000;
 function prodProducedQty(){ return Math.max(0,(Number(prodDraft?.qty)||0)-(Number(prodDraft?.waste)||0)); }
 function prodPickNorm(v){
   if(v&&typeof v==='object') return {used:prodRound(Math.max(0,Number(v.used??v.qty??0)||0)),lost:prodRound(Math.max(0,Number(v.lost||0)||0)),reason:String(v.reason||'').slice(0,200)};
@@ -2666,7 +2839,7 @@ function prodLotEnsureManual(ingId,renderAfter=true){
   if(!prodDraft.lotSelections)prodDraft.lotSelections={};
   let sel=prodDraft.lotSelections[ingId];
   if(!sel||sel.mode!=='manual'){
-    sel={mode:'manual',picks:prodAutoPicks(r,r.per*prodProducedQty()),open:true};
+    sel={mode:'manual',picks:prodAutoPicks(r,prodNeed(r,prodProducedQty())),open:true};
     prodDraft.lotSelections[ingId]=sel;
   }else{
     sel.open=true;
@@ -2680,7 +2853,7 @@ function prodLotAuto(ingId){ if(!prodDraft.lotSelections)prodDraft.lotSelections
 function prodLotRedistribute(ingId){
   const r=prodSelectedRecipe().find(x=>x.ing.id===ingId); if(!r)return;
   const old=prodDraft.lotSelections?.[ingId]?.picks||{};
-  const picks=prodAutoPicks(r,r.per*prodProducedQty());
+  const picks=prodAutoPicks(r,prodNeed(r,prodProducedQty()));
   // Mantieni le perdite già scritte: la ripartizione riguarda solo gli usati in produzione.
   for(const [lotId,v] of Object.entries(old)){ const q=prodPickNorm(v); if(q.lost>0||q.reason){ picks[lotId]=picks[lotId]||{used:0,lost:0,reason:''}; picks[lotId].lost=q.lost; picks[lotId].reason=q.reason; } }
   if(!prodDraft.lotSelections)prodDraft.lotSelections={};
@@ -2691,7 +2864,7 @@ function prodLotCheck(ingId,lotId,checked){
   const sel=prodLotEnsureManual(ingId,false), lot=r.allLots.find(l=>l.id===lotId); if(!sel||!lot)return;
   if(!checked) delete sel.picks[lotId];
   else {
-    const need=prodRound(r.per*prodProducedQty());
+    const need=prodNeed(r,prodProducedQty());
     const totalUsed=prodRound(Object.values(sel.picks).reduce((a,v)=>a+prodPickNorm(v).used,0));
     const cur=prodPickNorm(sel.picks[lotId]);
     cur.used=prodRound(Math.min(Math.max(0,Number(lot.quantity_available)-cur.lost),Math.max(0,need-totalUsed)));
@@ -2791,7 +2964,7 @@ async function prodConsume(productionId,recipe,produced){
     existing[u.ingredient_lot_id]=cur;
   }
   for(const r of recipe){
-    const need=prodRound(r.per*produced), sel=prodSelection(r,need);
+    const need=prodNeed(r,produced), sel=prodSelection(r,need);
     for(const pick of sel.picks){
       const already=existing[pick.lot.id]||{used:0,lost:0};
       const used=prodRound(Math.max(0,pick.used-already.used));
@@ -2810,11 +2983,13 @@ async function prodSave(status){
   const qty=Math.trunc(Number(d.qty)||0), waste=Math.trunc(Number(d.waste)||0);
   if(qty<=0) return toast('Inserisci quante basi produci.');
   if(waste<0||waste>qty) return toast('Scarti non validi.');
+  const doughErrs=doughValidation(doughEnsure(),qty);
+  if(doughErrs.length) return toast('Calcolatore impasto:\n• '+doughErrs.join('\n• '));
   const produced=status==='completata'?qty-waste:0;
   const recipe=prodSelectedRecipe();
   if(status==='completata'&&d.consume&&!recipe.length&&!confirm('Nessun ingrediente selezionato per questo lotto.\n\nCompletare senza scaricare nessuna materia prima?')) return;
   const existingByLot={}; if(d.id) for(const u of state.production_ingredient_usages.filter(u=>u.production_id===d.id)){const cur=existingByLot[u.ingredient_lot_id]||{used:0,lost:0};cur.used=prodRound(cur.used+Number(u.quantity_used||0));cur.lost=prodRound(cur.lost+Number(u.quantity_lost||0));existingByLot[u.ingredient_lot_id]=cur;}
-  const plans=recipe.map(r=>({r,sel:prodSelection(r,r.per*produced,existingByLot)}));
+  const plans=recipe.map(r=>({r,sel:prodSelection(r,prodNeed(r,produced),existingByLot)}));
   const willConsume=status==='completata'&&d.consume&&plans.some(({sel})=>sel.picks.some(p=>p.used-(existingByLot[p.lot.id]?.used||0)>0.0005||p.lost-(existingByLot[p.lot.id]?.lost||0)>0.0005));
   if(status==='completata'&&d.consume){
     const invalid=plans.filter(({sel})=>sel.overAvail.length);
@@ -2835,7 +3010,8 @@ async function prodSave(status){
   const notes=[d.notes,phaseNote?('Fasi: '+phaseNote):''].filter(Boolean).join('\n');
   try{
     const id=await saveProduction(d.id,{product_id:d.product_id,planned_quantity:qty,produced_quantity:produced,waste_quantity:waste,production_date:d.date,responsible:d.responsible||'',status,notes});
-    if(id){ try{ await dbUpdate('productions',id,{selected_ingredients:prodSelectionPayload()}); }catch(e){ if(/selected_ingredients|column|schema cache/i.test(e.message||'')) toast('Produzione salvata. Esegui la migrazione ingredienti selezionati per salvare la selezione sul server.'); else throw e; } }
+    if(id){ try{ await dbUpdate('productions',id,{selected_ingredients:prodSelectionPayload(),dough_calculation:doughPayload()}); }catch(e){ if(/selected_ingredients|dough_calculation|column|schema cache/i.test(e.message||'')){ doughMigrationMissing=true; toast('Produzione salvata. Esegui la migrazione calcolatore impasto per salvare parametri e selezione sul server.'); } else throw e; } }
+    await doughSaveSettings();
     let missing=[];
     if(willConsume&&id) missing=await prodConsume(id,recipe,produced);
     if(HAS_SUPABASE) await loadData();
@@ -2852,16 +3028,18 @@ function viewProduction(){
   const recipe=prodRecipe(d.product_id);
   const candidates=prodCandidateRows();
   const selectedCount=candidates.filter(r=>r.selected).length;
-  const extraOptions=prodIngredientRows(d.product_id).filter(r=>!r.inRecipe&&!prodEnsureSelection()[r.ing.id]);
+  const extraOptions=prodIngredientRows(d.product_id).filter(r=>prodDoughRole(r.ing)==='other'&&!r.inRecipe&&!prodEnsureSelection()[r.ing.id]);
+  const dough=doughEnsure(), doughCalc=doughCalculate(dough,Math.trunc(Number(d.qty)||0)), blendTotal=doughBlendTotal(dough), doughErrs=doughValidation(dough,Math.trunc(Number(d.qty)||0));
+  const flourOptions=state.ingredients.filter(i=>i.active!==false&&prodIsFlour(i)&&!dough.blend[i.id]);
   const produced=Math.max(0,(Number(d.qty)||0)-(Number(d.waste)||0));
   const expiry=addDaysISO(d.date,Number(product?.shelf_life_days||40));
   const phases=['Impasto','Lievitazione','Forno','Confezionamento'];
   const existingByLot={}; if(d.id) for(const u of state.production_ingredient_usages.filter(u=>u.production_id===d.id)){const cur=existingByLot[u.ingredient_lot_id]||{used:0,lost:0};cur.used=prodRound(cur.used+Number(u.quantity_used||0));cur.lost=prodRound(cur.lost+Number(u.quantity_lost||0));existingByLot[u.ingredient_lot_id]=cur;}
   const ingRows=candidates.length?candidates.map(r=>{
     if(!r.selected) return `<div class="prod-ing-wrap unused"><div class="prod-ing unused"><span class="prod-dot" aria-hidden="true"></span>
-      <div><strong>${esc(r.ing.name)}</strong>${r.extra?' <span class="prod-mode manual">Extra</span>':''}<small>Non usato in questo lotto: ignorato in calcolo, lotti, scarico e tracciabilità.</small></div>
+      <div><strong>${esc(r.ing.name)}</strong>${r.extra?' <span class="prod-mode manual">Extra</span>':''}<small>${r.doughRole==='flour'?`Blend farine ${fmtQty(r.blendPercent)}% · `:''}Non usato in questo lotto: ignorato in calcolo, lotti, scarico e tracciabilità.</small></div>
       <button type="button" class="prod-use-toggle off" aria-pressed="false" onclick="prodIngredientToggle('${r.ing.id}')">○ Non usato</button></div></div>`;
-    const need=prodRound(r.per*produced), sel=prodSelection(r,need,existingByLot);
+    const need=prodNeed(r,produced), sel=prodSelection(r,need,existingByLot);
     const ok=sel.missing<=0&&!sel.overAvail.length, low=!ok&&sel.totalUsed>0; const step=prodLotStepSize(r.ing.unit);
     const supplier=ingredientSupplierName(r.ing);
     const chosen=sel.picks.length?sel.picks.map(x=>`lotto ${esc(x.lot.supplier_lot_code)}: usati ${fmtQty(x.used)}${x.lost?` · persi ${fmtQty(x.lost)}`:''} ${esc(r.ing.unit||'')}${x.lot.expiry_date?' · scad. '+fmtDate(x.lot.expiry_date):''}`).join('<br>'):'nessun lotto selezionato';
@@ -2892,7 +3070,9 @@ function viewProduction(){
     return `<div class="prod-ing-wrap ${ok?'ok':low?'low':'missing'}">
       <div class="prod-ing ${ok?'ok':low?'low':'missing'}"><span class="prod-dot" aria-hidden="true"></span>
         <div><strong>${esc(r.ing.name)}</strong>${r.extra?' <span class="prod-mode manual">Extra</span>':''} <span class="prod-mode ${sel.manual?'manual':''}">${sel.manual?'Lotti scelti da te':'Automatico FEFO'}</span><small>${chosen}</small>
-        <label class="prod-per">Quantità per base <input inputmode="decimal" type="number" min="0" step="0.001" value="${r.per||''}" placeholder="0" onchange="prodIngredientPer('${r.ing.id}',this.value)"> ${esc(r.ing.unit||'')}/base${r.per>0?'':' · lascia 0 e scrivi i kg nei lotti'}</label>
+        ${r.doughRole==='flour'?`<label class="prod-per">Percentuale nel blend <input inputmode="decimal" type="number" min="0" max="100" step="0.01" value="${r.blendPercent||''}" placeholder="0" onchange="prodBlendPercent('${r.ing.id}',this.value)"> % della farina totale</label>`
+        :r.doughRole?`<p class="prod-per">Dal calcolatore impasto: <strong>${fmtQty(r.needTotal)} ${esc(r.ing.unit||'')}</strong> per ${Math.trunc(Number(d.qty)||0)} panielli</p>`
+        :`<label class="prod-per">Quantità per base <input inputmode="decimal" type="number" min="0" step="0.001" value="${r.per||''}" placeholder="0" onchange="prodIngredientPer('${r.ing.id}',this.value)"> ${esc(r.ing.unit||'')}/base${r.per>0?'':' · lascia 0 e scrivi i kg nei lotti'}</label>`}
         ${sel.missing>0?`<small class="prod-warn">Mancano ${fmtQty(sel.missing)} ${esc(r.ing.unit||'')} usati (i persi non contano nella ricetta)</small>`:''}
         ${sel.excess>0?`<small class="prod-warn">Eccesso usati ${fmtQty(sel.excess)} ${esc(r.ing.unit||'')}</small>`:''}
         ${sel.totalLost>0?`<small>Persi/buttati: ${fmtQty(sel.totalLost)} ${esc(r.ing.unit||'')} · scarico magazzino totale ${fmtQty(sel.totalStock)}</small>`:''}
@@ -2923,6 +3103,34 @@ function viewProduction(){
     <div class="prod-presets">${[50,100,150,200].map(n=>`<button type="button" class="${Number(d.qty)===n?'active':''}" onclick="prodSet('qty',${n})">${n}</button>`).join('')}
       <label class="prod-waste">Scarti <input inputmode="numeric" type="number" min="0" value="${d.waste}" onchange="prodSet('waste',Math.max(0,Math.trunc(Number(this.value)||0)))"></label></div>
     <div class="prod-lot"><div><small>Lotto automatico</small><strong>${esc(prodLotPreview(d))}</strong></div><div><small>Scadenza automatica</small><strong>${fmtDate(expiry)}</strong></div><div><small>Basi buone</small><strong>${produced}</strong></div></div>
+    <section class="dough-calc" aria-label="Calcolatore impasto">
+      <div class="dough-head"><div><h3>Calcolatore impasto</h3><p>Panielli = basi da produrre (${Math.trunc(Number(d.qty)||0)}). Farina, acqua, sale, olio e lievito vengono da questi calcoli.</p></div>
+      <label class="prod-check"><input type="checkbox" ${dough.enabled?'checked':''} onchange="prodDoughSet('enabled',this.checked)"> Usa calcolatore</label></div>
+      ${dough.enabled?`<div class="dough-grid">
+        <label>Peso paniello (g)<input inputmode="decimal" type="number" min="0" step="1" value="${dough.weight_g}" onchange="prodDoughSet('weight_g',this.value)"></label>
+        <label>Idratazione (%)<input inputmode="decimal" type="number" min="50" max="100" step="0.1" value="${dough.hydration}" onchange="prodDoughSet('hydration',this.value)"></label>
+        <label>Sale (g/L acqua)<input inputmode="decimal" type="number" min="0" max="70" step="0.1" value="${dough.salt_g_l}" onchange="prodDoughSet('salt_g_l',this.value)"></label>
+        <label>Olio (g/L acqua)<input inputmode="decimal" type="number" min="0" max="150" step="0.1" value="${dough.oil_g_l}" onchange="prodDoughSet('oil_g_l',this.value)"></label>
+        <label>Ore lievitazione<input inputmode="decimal" type="number" min="3" max="96" step="0.5" value="${dough.leavening_hours}" onchange="prodDoughSet('leavening_hours',this.value)"></label>
+        <label>Ore frigo<input inputmode="decimal" type="number" min="0" step="0.5" value="${dough.fridge_hours}" onchange="prodDoughSet('fridge_hours',this.value)"></label>
+        <label>Temperatura ambiente (°C)<input inputmode="decimal" type="number" min="15" max="35" step="0.5" value="${dough.temperature}" onchange="prodDoughSet('temperature',this.value)"></label>
+        <label class="prod-check dough-pan"><input type="checkbox" ${dough.pan?'checked':''} onchange="prodDoughSet('pan',this.checked)"> In teglia</label>
+      </div>
+      <div class="dough-roles">${Object.entries(DOUGH_ROLE_LABELS).map(([role,label])=>`<label>${label} — ingrediente<select onchange="prodDoughRoleSet('${role}',this.value)"><option value="">Non collegato</option>${state.ingredients.filter(i=>i.active!==false&&!prodIsFlour(i)).map(i=>`<option value="${i.id}" ${dough.roles[role]===i.id?'selected':''}>${esc(i.name)} (${esc(i.unit||'')})</option>`).join('')}</select></label>`).join('')}</div>
+      ${doughCalc.valid?`<div class="dough-outputs">
+        <span>Forza farina<strong>W ${doughCalc.outputs.forza}</strong></span>
+        <span>Farina totale<strong>${fmtQty(doughCalc.outputs.flour_g)} g</strong></span>
+        <span>Acqua<strong>${fmtQty(doughCalc.outputs.water_g)} g</strong></span>
+        <span>Sale<strong>${fmtQty(doughCalc.outputs.salt_g)} g</strong></span>
+        <span>Olio<strong>${fmtQty(doughCalc.outputs.oil_g)} g</strong></span>
+        <span>Lievito<strong>${String(doughCalc.outputs.yeast_g).replace('.',',')} g</strong></span>
+      </div>`:'<p class="notice error">Correggi i parametri del calcolatore per vedere le quantità.</p>'}
+      <p class="dough-blend-total ${blendTotal===100?'ok':'warn'}">Blend farine selezionate: <strong>${String(blendTotal).replace('.',',')}%</strong> ${blendTotal===100?'✓ totale 100%':'— deve fare 100%'}</p>
+      <div class="prod-add-extra dough-add-flour"><label>Aggiungi farina al blend<select id="prod-add-flour"><option value="">Scegli farina…</option>${flourOptions.map(i=>`<option value="${i.id}">${esc(i.name)} (${esc(i.unit||'')})</option>`).join('')}</select></label><button type="button" ${flourOptions.length?'':'disabled'} onclick="prodAddFlour()">+ Aggiungi farina</button></div>
+      ${doughErrs.length?`<div class="notice error">${doughErrs.map(e=>esc(e)).join('<br>')}</div>`:''}
+      <button type="button" class="small" onclick="doughSaveSettings().then(()=>toast('Calcolo impasto salvato per questo prodotto: il fabbisogno MRP lo userà.'))">Salva calcolo per prodotto / fabbisogno</button>
+      ${doughMigrationMissing?'<p class="muted">Migrazione calcolatore non ancora eseguita: calcolo salvato sul dispositivo.</p>':''}`:'<p class="muted">Calcolatore disattivato: valgono le quantità ricetta per base.</p>'}
+    </section>
     <h3>Ingredienti di questo lotto</h3>
     <p class="prod-ing-summary"><strong>${selectedCount} selezionati (Usa)</strong> · ${candidates.length-selectedCount} non usati. Solo i selezionati entrano in calcolo, scelta lotti, scarico, perdite, avvisi e tracciabilità; gli altri vengono completamente ignorati.</p>
     <div class="prod-ings">${ingRows}</div>
@@ -2943,7 +3151,7 @@ function viewProduction(){
       </div>
       <h4>Ricetta per 1 base — salvata sul dispositivo</h4>
       <div class="prod-recipe">${state.ingredients.filter(i=>i.active!==false).map(ing=>{const r=candidates.find(x=>x.ing.id===ing.id)||recipe.find(x=>x.ing.id===ing.id);return `<label>${esc(ing.name)} <span class="muted">(${esc(ing.unit||'')}/base)</span><input inputmode="decimal" type="number" min="0" step="0.001" value="${r?r.per:0}" onchange="prodRecipeEdit('${d.product_id}','${ing.id}',this.value)"></label>`}).join('')||'<p class="muted">Aggiungi prima gli ingredienti in magazzino.</p>'}</div>
-      <p class="muted">Preset Classica: farina 0,167 kg, acqua 0,105 kg, sale 0,005 kg, lievito 0,002 kg, assorbitore/busta 1 pz — correggili qui se la tua ricetta è diversa. Additivi non preimpostati finché il dosaggio non è confermato.</p>
+      <p class="muted">Farina, acqua, sale, olio e lievito vengono dal calcolatore impasto qui sopra. Qui restano gli altri ingredienti per base (es. assorbitore/busta 1 pz). Additivi non preimpostati finché il dosaggio non è confermato.</p>
     </details>
   </section>
   <section class="section"><h3>Produzioni recenti</h3><div class="prod-list">${history}</div>
@@ -4092,7 +4300,7 @@ async function exportBackup(){
     }
     const counts=Object.fromEntries(Object.entries(exported).map(([t,rows])=>[t,rows.length]));
     download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({
-      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261231-mrp-acquisti1',
+      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261231-produzione5',
       pagination:'server-range-1000',counts,truncated_tables:[],omitted_tables:omitted,
       complete:!omitted.length,state:exported
     },null,2));
@@ -4151,6 +4359,15 @@ function ingredientPriceHistory(ingredientId){
   return rows;
 }
 function ingredientLastPrice(ingredientId){ return ingredientPriceHistory(ingredientId)[0]?.price??null; }
+function mrpRecipeRows(productId,qty){
+  const saved=doughSavedSettings(productId);
+  if(!saved||saved.enabled===false) return prodRecipe(productId);
+  const dough=doughInit(productId,saved);
+  if(doughValidation(dough,qty).length) return prodRecipe(productId);
+  const managed=doughManagedIds(dough);
+  const others=prodRecipe(productId).filter(r=>!managed.has(r.ing.id)&&prodDoughRole(r.ing)==='other');
+  return [...doughRows(productId,qty,dough).filter(r=>r.selected),...others];
+}
 function mrpCalculate(){
   const settings=mrpSettings(), today=todayISO(), horizonEnd=addDaysISO(today,settings.horizon_days-1);
   const statuses=settings.include_new_orders?['nuovo','confermato','in_produzione','pronto']:['confermato','in_produzione','pronto'];
@@ -4196,7 +4413,7 @@ function mrpCalculate(){
     row.timingShortage=timingShortage;
     const raw=finalNeed;
     row.toProduce=raw>0?Math.ceil(raw/settings.batch_multiple)*settings.batch_multiple:0;
-    row.recipe=prodRecipe(row.product.id);
+    row.recipe=mrpRecipeRows(row.product.id,row.toProduce);
     row.recipeMissing=row.toProduce>0&&!row.recipe.length;
   }
   const products=[...byProduct.values()].filter(r=>r.demand>0||r.toProduce>0||r.safety>0).sort((a,b)=>(b.toProduce-a.toProduce)||String(a.product.name).localeCompare(String(b.product.name),'it'));
@@ -4204,7 +4421,7 @@ function mrpCalculate(){
   for(const row of products){
     for(const r of row.recipe){
       const cur=needByIngredient.get(r.ing.id)||{ingredient:r.ing,need:0,products:[]};
-      cur.need=mrpRound(cur.need+r.per*row.toProduce);
+      cur.need=mrpRound(cur.need+(r.needTotal!==undefined&&r.needTotal!==null?r.needTotal:r.per*row.toProduce));
       cur.products.push({product:row.product,qty:row.toProduce,per:r.per});
       needByIngredient.set(r.ing.id,cur);
     }
@@ -4320,7 +4537,7 @@ function mrpIngredientSettings(ingredientId){
   });
 }
 function mrpStartProduction(productId,qty){
-  prodDraft={id:null,product_id:productId,qty:Math.max(0,Math.trunc(Number(qty)||0)),waste:0,date:todayISO(),responsible:'',notes:'Da fabbisogno automatico MRP',phase:null,phases:{},consume:true,lotSelections:{},ingredientSelection:prodSelectionInit(productId)};
+  prodDraft={id:null,product_id:productId,qty:Math.max(0,Math.trunc(Number(qty)||0)),waste:0,date:todayISO(),responsible:'',notes:'Da fabbisogno automatico MRP',phase:null,phases:{},consume:true,lotSelections:{},ingredientSelection:prodSelectionInit(productId),dough:doughInit(productId,doughSavedSettings(productId))};
   go('production');
 }
 function purchaseCode(){
@@ -4682,7 +4899,8 @@ function productionForm(id=null){
       for(const r of prodRecipe(p.product_id)) ingredientSelection[r.ing.id]={selected:false,per:r.per,extra:false};
       for(const ingId of Object.keys(lotSelections)) ingredientSelection[ingId]={selected:true,per:prodRecipe(p.product_id).find(r=>r.ing.id===ingId)?.per||0,extra:!prodRecipe(p.product_id).some(r=>r.ing.id===ingId)};
     }else ingredientSelection=prodSelectionInit(p.product_id);
-    prodDraft={id:p.id,product_id:p.product_id,qty:p.planned_quantity,waste:p.waste_quantity||0,date:p.production_date,responsible:p.responsible||'',notes:p.notes||'',phase:null,phases:{},consume:true,lotSelections,ingredientSelection};
+    const savedDough=p.dough_calculation?{enabled:p.dough_calculation.enabled!==false,...(p.dough_calculation.params||{}),blend:p.dough_calculation.blend||{},roles:p.dough_calculation.roles||{},roleSelected:p.dough_calculation.roleSelected||{}}:doughSavedSettings(p.product_id);
+    prodDraft={id:p.id,product_id:p.product_id,qty:p.planned_quantity,waste:p.waste_quantity||0,date:p.production_date,responsible:p.responsible||'',notes:p.notes||'',phase:null,phases:{},consume:true,lotSelections,ingredientSelection,dough:doughInit(p.product_id,savedDough)};
   }
   else prodDraft=null;
   go('production'); window.scrollTo({top:0,behavior:'smooth'});

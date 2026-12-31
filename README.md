@@ -490,7 +490,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-produzione4`.
+Versione frontend/cache: `20261231-produzione5`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -754,3 +754,13 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - La selezione viene **salvata sulla produzione** (`productions.selected_ingredients`) e riaperta coerente in Modifica/Completa; produzioni vecchie senza selezione salvata riaprono con selezionati solo gli ingredienti già scaricati (o preset ricetta se nessuno scarico). Un ingrediente già scaricato in quella produzione non può essere deselezionato, per non perdere la tracciabilità.
 - Completare con zero ingredienti selezionati richiede conferma esplicita.
 - Backend: migrazione idempotente `supabase/migrations/20261231_produzione_ingredienti_selezionati.sql`, da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione (aggiunge `selected_ingredients jsonb` a `productions`; stessa logica in `supabase/schema.sql`). Senza migrazione la produzione si salva comunque e la selezione resta valida per lo scarico, ma non viene persistita sul server.
+
+
+### Calcolatore impasto + blend farine 31/12/2026 (versione 20261231-produzione5)
+- Richiesta di Massimo con file `massimo_JS.js`: producendo es. 100 basi, farina/acqua/sale/olio/lievito devono venire **solo da quei calcoli**, con possibilità di usare più farine in percentuale.
+- In **Produzione → Calcolatore impasto**: panielli = quantità basi, peso paniello default 280 g, idratazione default 63%, sale g/L, **olio g/L** (i "grassi" del file sono olio, collegato all'ingrediente olio con Usa/Non usato e scelta lotti/kg usati/persi), ore lievitazione, ore frigo, teglia, temperatura. Formule e validazioni identiche al file; output forza W, farina totale, acqua, sale, olio, lievito (stessi arrotondamenti del file).
+- **Pasta di riporto: NO** per precisa indicazione di Massimo — nascosta dal flusso, sempre 0 nel calcolo, nessuna selezione/scarico.
+- **Blend farine**: più farine ingredienti con percentuale ciascuna, totale selezionate obbligatorio **100%** (blocco salvataggio se diverso), farina totale ripartita in proporzione; ogni farina ha Usa/Non usato, scelta lotti multipla, kg usati/persi. Aggiungi farina al blend dal calcolatore.
+- Acqua/sale/olio/lievito collegabili all'ingrediente corrispondente (menu nel calcolatore), selezionabili Usa/Non usato con lotti; gli altri ingredienti ricetta/extra (es. busta/assorbitore) restano per base come prima.
+- Parametri, output, blend e collegamenti salvati sulla produzione (`productions.dough_calculation`) e riaperti in Modifica/Completa; impostazioni per prodotto salvate (`product_dough_settings`, pulsante "Salva calcolo per prodotto / fabbisogno" e a ogni salvataggio produzione) e usate dal **fabbisogno MRP** quando impostate. Fallback localStorage senza migrazione.
+- Backend: migrazione idempotente `supabase/migrations/20261231_produzione_calcolatore_impasto.sql` (colonna `dough_calculation`, tabella `product_dough_settings` RLS solo admin; stessa logica in `supabase/schema.sql`), da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione.

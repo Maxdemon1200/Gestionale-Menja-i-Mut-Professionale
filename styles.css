@@ -1206,3 +1206,18 @@ button:disabled{cursor:wait;opacity:.62}
 .prod-add-extra select{min-height:54px;padding:10px;border-radius:12px;width:100%;font-size:1rem}
 .prod-add-extra button{min-height:54px;padding:10px 18px;border-radius:12px;font-weight:900}
 @media(max-width:640px){.prod-ing{grid-template-columns:14px 1fr}.prod-ing-qty{grid-column:2;justify-items:stretch}.prod-use-toggle{width:100%}.prod-add-extra button{width:100%}}
+
+/* Calcolatore impasto + blend farine (20261231-produzione5) */
+.dough-calc{margin:16px 0;padding:14px;border:1px solid rgba(201,162,39,.65);border-radius:16px;background:rgba(201,162,39,.07)}
+.dough-head{display:flex;flex-wrap:wrap;gap:12px;align-items:start;justify-content:space-between}
+.dough-head h3{margin:0}.dough-head p{margin:4px 0 0;opacity:.82}
+.dough-grid,.dough-roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.dough-grid label,.dough-roles label{display:grid;gap:6px;font-weight:800}
+.dough-grid input,.dough-roles select{min-height:52px;padding:10px;border-radius:12px;font-size:1.05rem;font-weight:800;width:100%}
+.dough-pan{align-content:end;min-height:52px}
+.dough-outputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:14px}
+.dough-outputs span{padding:10px;border-radius:12px;background:rgba(128,128,128,.12);display:grid;gap:2px}
+.dough-outputs strong{font-size:1.25rem}
+.dough-blend-total{font-size:1.05rem}.dough-blend-total.ok{color:#15803d}.dough-blend-total.warn{color:#b91c1c}
+.dough-add-flour{margin-bottom:12px}
+@media(max-width:640px){.dough-grid,.dough-roles{grid-template-columns:1fr 1fr}.dough-outputs{grid-template-columns:1fr 1fr}}
