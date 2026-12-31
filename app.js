@@ -1063,6 +1063,7 @@ async function init(){
     });
     navigator.serviceWorker.register('sw.js').then(()=>updatePushButtons()).catch(()=>{});
   }
+  opsCapturePendingQr();
   const initialHash=(location.hash||'').replace('#',''); if(/(^|&)type=recovery(&|$)/.test(initialHash)) passwordRecoveryMode=true; else if(initialHash) section=initialHash;
   window.addEventListener('hashchange',()=>{const h=(location.hash||'').replace('#',''); if(h&&h!==section){section=h; if(profile?.approved){render(); window.scrollTo(0,0);}}});
   if(CONFIGURED && !HAS_SUPABASE){
@@ -1538,6 +1539,7 @@ function render(){
   updatePushButtons();
   bindSection();
   setupRealtime();
+  opsMaybeOpenPendingQr();
 }
 function setupRealtime(){
   if(!HAS_SUPABASE || realtimeChannel) return;
@@ -5968,8 +5970,7 @@ function printDelivery(id){ const d=state.deliveries.find(x=>x.id===id); if(!d||
  printDocument('DDT Menja i Mut',`<h2>Documento di trasporto</h2><p><strong>DDT:</strong> ${esc(d.ddt_number||'da numerare')}<br><strong>Data:</strong> ${fmtDate(d.scheduled_date)} ${esc(d.time_slot||'')}<br><strong>Destinatario:</strong> ${esc(customerName(d.customer_id))}<br><strong>Indirizzo:</strong> ${esc(d.address||'ritiro in sede')}<br><strong>Lotti:</strong> ${esc(lots||'—')}</p><table><tr><th>Prodotto</th><th>Quantità</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td></tr>`).join('')}</table><p>Firma mittente __________________ &nbsp;&nbsp; Firma destinatario __________________</p>`); }
 function printLotLabel(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const p=state.products.find(x=>x.id===l.product_id);
  printDocument('Etichetta lotto',`<div style="border:2px solid #111;padding:22px;max-width:560px"><h2>${esc(p?.name||'Base pizza precotta')}</h2><p class="big">Lotto ${esc(l.code)}</p><p>Formato: ${esc(p?.format||'Ø 30 cm')} · Peso netto da verificare: ${esc(p?.weight_g||'')} g<br>Produzione: ${fmtDate(l.production_date)}<br>Da consumarsi preferibilmente entro: <strong>${fmtDate(l.expiry_date)}</strong><br>Conservare in luogo fresco e asciutto, lontano da calore e luce diretta.<br>Allergeni: <strong>${esc(p?.allergens||'Glutine')}</strong><br>Assorbitore di ossigeno: non commestibile, rimuovere prima dell’uso.</p></div>`); }
-function lotTrace(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const usages=state.production_ingredient_usages.filter(u=>u.production_id===l.production_id); const allocs=state.lot_allocations.filter(a=>a.lot_id===id&&!cancelledOrderIds.has(a.order_id));
- openModal('Tracciabilità lotto '+l.code,`<p>Prodotto ${esc(productName(l.product_id))} · produzione ${fmtDate(l.production_date)} · scadenza ${fmtDate(l.expiry_date)} · disponibili ${l.quantity_available}</p><h3>Materie prime: usate e perse</h3>${table(['Ingrediente','Lotto fornitore','Usati','Persi / buttati','Scarico magazzino'],usages.map(u=>{const il=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);const ing=state.ingredients.find(x=>x.id===il?.ingredient_id);const unit=esc(ing?.unit||u.unit_snapshot||'');return `<tr><td>${esc(ing?.name||u.ingredient_name_snapshot||'Ingrediente eliminato')}${u.source_deleted_at?'<br><span class="muted">snapshot storico</span>':''}</td><td>${esc(il?.supplier_lot_code||u.supplier_lot_code_snapshot||'Lotto eliminato')}</td><td>${fmtQty(u.quantity_used)} ${unit}</td><td>${fmtQty(u.quantity_lost||0)} ${unit}${u.loss_reason?'<br><span class="muted">'+esc(u.loss_reason)+'</span>':''}</td><td>${fmtQty(Number(u.quantity_used||0)+Number(u.quantity_lost||0))} ${unit}</td></tr>`;}))}<h3>Clienti destinatari</h3>${table(['Cliente','Ordine','Quantità'],allocs.map(a=>{const o=state.orders.find(x=>x.id===a.order_id);return `<tr><td>${esc(customerName(o?.customer_id))}</td><td>${fmtDate(o?.requested_date)} · ${esc(o?.status||'')}</td><td>${a.quantity}</td></tr>`;}))}`); }
+function lotTrace(id){ void opsShowBaseQr(id,false); }
 async function toggleHaccpClose(id){ const d=state.haccp_days.find(x=>x.id===id); await dbUpdate('haccp_days',id,{closed:!d.closed,closed_at:!d.closed?new Date().toISOString():null}); toast(!d.closed?'Giornata HACCP chiusa e salvata.':'Giornata HACCP riaperta.'); render(); }
 function printHaccpDay(){ const day=state.haccp_days.find(d=>d.day===haccpDate); const checks=day?state.haccp_checks.filter(c=>c.day_id===day.id):[];
  printDocument('HACCP '+haccpDate,`<h2>Checklist HACCP ${fmtDate(haccpDate)}</h2><table><tr><th>Attrezzatura</th><th>Controllo</th><th>Esito</th><th>Valore</th><th>Note</th></tr>${checks.map(c=>{const i=state.haccp_items.find(x=>x.id===c.item_id);return `<tr><td>${esc(i?.equipment||'')}</td><td>${esc(i?.check_type||'')}</td><td>${c.done===true?'Fatto':c.done===false?'Non fatto':'—'}</td><td>${esc(c.value||'')}</td><td>${esc(c.notes||'')}</td></tr>`;}).join('')}</table>`); }
@@ -6023,8 +6024,47 @@ function opsIsBlocked(row){ return ['blocked','recall'].includes(row?.recall_sta
 function opsRecallLabel(row){
   return {recall:'RICHIAMO',blocked:'Bloccato',closed:'Chiuso',none:'Libero'}[row?.recall_status||'none']||'Libero';
 }
-function opsBasePayload(lot){ return 'MENJA1|BASE|'+lot.id+'|'+String(lot.code||'').replaceAll('|','/'); }
-function opsIngredientPayload(lot){ return 'MENJA1|ING|'+lot.id+'|'+String(lot.supplier_lot_code||'').replaceAll('|','/'); }
+/* QR lotto: contiene SOLO un riferimento sicuro (indirizzo app + id lotto),
+   mai dati impasto/ingredienti/clienti. Scansionandolo con la fotocamera si
+   apre il gestionale: la scheda completa compare solo dopo login admin
+   (dati letti da Supabase con RLS). Se l'indirizzo fosse troppo lungo per il
+   QR locale (versioni 1-6) si usa il riferimento testuale MENJA1, letto
+   dallo scanner interno. I vecchi QR MENJA1 restano validi. */
+function opsQrPayload(kind,id,code){
+  try{
+    const url=location.origin+location.pathname+'?'+(kind==='base'?'l':'m')+'='+encodeURIComponent(id)+'#operations';
+    if(url.length<=100) return url;
+  }catch(_){}
+  return 'MENJA1|'+(kind==='base'?'BASE':'ING')+'|'+id+'|'+String(code||'').replaceAll('|','/');
+}
+function opsBasePayload(lot){ return opsQrPayload('base',lot.id,lot.code); }
+function opsIngredientPayload(lot){ return opsQrPayload('ingredient',lot.id,lot.supplier_lot_code); }
+let pendingQrOpen=null;
+function opsCapturePendingQr(){
+  try{
+    const q=new URLSearchParams(location.search);
+    const base=q.get('l'), ing=q.get('m');
+    if(base) pendingQrOpen={kind:'base',id:base};
+    else if(ing) pendingQrOpen={kind:'ingredient',id:ing};
+    if(pendingQrOpen) sessionStorage.setItem('menja-pending-qr',JSON.stringify(pendingQrOpen));
+    else { const saved=JSON.parse(sessionStorage.getItem('menja-pending-qr')||'null'); if(saved?.id) pendingQrOpen=saved; }
+  }catch(_){}
+}
+function opsClearPendingQr(){
+  pendingQrOpen=null;
+  try{ sessionStorage.removeItem('menja-pending-qr'); }catch(_){}
+  try{ if(/[?&][lm]=/.test(location.search)) history.replaceState(null,'',location.pathname+'#operations'); }catch(_){}
+}
+function opsMaybeOpenPendingQr(){
+  if(!pendingQrOpen||!profile?.approved) return;
+  const pending=pendingQrOpen; opsClearPendingQr();
+  if(!isAdmin()){ toast('Scheda lotto riservata all’amministratore: accedi con l’account admin per vedere impasto e lotti ingredienti.'); return; }
+  const needRender=section!=='operations';
+  section='operations'; opsTab='qr';
+  if(needRender) render();
+  if(pending.kind==='base') void opsShowBaseQr(pending.id,true);
+  else void opsShowIngredientQr(pending.id,true);
+}
 
 /* QR locale (byte mode, ECC M, versioni 1-6): nessun servizio esterno,
    funziona anche offline e non invia codici lotto a terzi. */
@@ -6158,16 +6198,16 @@ function opsQrView(){
   const ing=[...state.ingredient_lots].sort((a,b)=>String(a.expiry_date||'9999').localeCompare(String(b.expiry_date||'9999'))).slice(0,30);
   return `<div class="ops-grid">
     <section class="card ops-card"><h3>Scansiona un lotto</h3>
-      <p class="muted">Usa la fotocamera se il browser la supporta. In alternativa incolla il codice QR o scrivi il codice lotto.</p>
+      <p class="muted">Usa la fotocamera se il browser la supporta, oppure scansiona il QR stampato con la fotocamera del telefono: si apre il gestionale e, dopo il login amministratore, la scheda completa con dati impasto e lotti ingredienti. In alternativa incolla il codice QR o scrivi il codice lotto.</p>
       <div class="ops-scan-box"><video id="opsScanVideo" playsinline muted hidden></video><div id="opsScanPlaceholder">Fotocamera non avviata</div></div>
       <div class="row"><button class="primary" onclick="opsStartScan()">Avvia fotocamera</button><button onclick="opsStopScan()">Ferma</button></div>
       <form class="form-grid" onsubmit="event.preventDefault();opsOpenScannedCode(this.code.value)">
-        <label class="full">Codice QR o codice lotto<input name="code" autocomplete="off" placeholder="Es. L-20261231-001 oppure MENJA1|BASE|…"></label>
+        <label class="full">Codice QR o codice lotto<input name="code" autocomplete="off" placeholder="Es. L-20261231-001 oppure incolla il link QR"></label>
         <div class="full"><button class="primary">Apri lotto</button></div>
       </form>
     </section>
     <section class="card ops-card"><h3>Stampa QR lotti</h3>
-      <p class="muted">Scegli un lotto: vedrai QR grande, etichetta completa e stampa copie.</p>
+      <p class="muted">Scegli un lotto: QR grande, scheda completa impasto/ingredienti, etichetta cliente e stampa copie. Il QR contiene solo il riferimento al lotto, nessun dato sensibile.</p>
       <label>Lotto basi<select id="opsBaseLotSelect">${base.map(l=>`<option value="${l.id}">${esc(l.code)} · ${esc(productName(l.product_id))} · scad. ${fmtDate(l.expiry_date)} · disp. ${l.quantity_available}</option>`).join('')}</select></label>
       <div class="row"><button class="primary" onclick="opsShowBaseQr(document.getElementById('opsBaseLotSelect').value)">Mostra QR basi</button><button onclick="opsPrintQrSheet('base',document.getElementById('opsBaseLotSelect').value)">Stampa copie</button></div>
       <label>Materia prima<select id="opsIngredientLotSelect">${ing.map(l=>{const i=state.ingredients.find(x=>x.id===l.ingredient_id);return `<option value="${l.id}">${esc(i?.name||'Ingrediente')} · ${esc(l.supplier_lot_code)} · scad. ${fmtDate(l.expiry_date)} · disp. ${fmtQty(l.quantity_available)} ${esc(i?.unit||'')}</option>`;}).join('')}</select></label>
@@ -6210,6 +6250,13 @@ function opsStopScan(){
 function opsOpenScannedCode(raw){
   const value=String(raw||'').trim();
   if(!value)return toast('Inserisci o scansiona un codice.');
+  if(!isAdmin())return toast('Scheda lotto riservata all’amministratore.');
+  try{
+    const url=new URL(value);
+    const base=url.searchParams.get('l'), ing=url.searchParams.get('m');
+    if(base) return opsShowBaseQr(base,true);
+    if(ing) return opsShowIngredientQr(ing,true);
+  }catch(_){}
   const parts=value.split('|');
   if(parts[0]==='MENJA1'&&parts[1]==='BASE') return opsShowBaseQr(parts[2],true);
   if(parts[0]==='MENJA1'&&parts[1]==='ING') return opsShowIngredientQr(parts[2],true);
@@ -6247,25 +6294,208 @@ function opsAffectedHtml(rows){
   if(!rows.length)return '<div class="empty">Nessun cliente coinvolto nelle assegnazioni registrate.</div>';
   return table(['Cliente','Basi','Ordini','Stato'],rows.map(r=>`<tr><td><strong>${esc(r.customer_name)}</strong>${r.base_lots?'<br><span class="muted">Lotti basi: '+esc([...new Set(r.base_lots)].join(', '))+'</span>':''}</td><td>${r.quantity}</td><td>${r.orders.map(o=>fmtDate(o.date)+' · '+o.quantity).join('<br>')}</td><td>${r.orders.some(o=>o.delivered)?'<span class="pill red">già consegnato/ritirato</span>':'<span class="pill">non ancora consegnato</span>'}</td></tr>`));
 }
-function opsShowBaseQr(id,scanned=false){
-  const lot=state.lots.find(l=>l.id===id);
+
+/* ---------- Scheda completa lotto basi (apertura QR) ----------
+   Mostra TUTTI i dati dell'impasto: calcolatore parametri/risultati, miscela
+   farine %, ingredienti selezionati, quantità usate/perse e lotti materie
+   prime con fornitore/scadenza, buste/assorbitori, fasi/timer, responsabile,
+   note e tracciabilità clienti. Solo admin autenticato: il QR contiene solo
+   il riferimento, i dati arrivano da Supabase sotto RLS. */
+function opsSheetNum(v,unit=''){ return v===null||v===undefined||v===''?'—':fmtQty(v)+(unit?' '+esc(unit):''); }
+function opsSheetGrams(g){
+  if(g===null||g===undefined||g==='') return '—';
+  const n=Number(g);
+  return fmtQty(n)+' g'+(Math.abs(n)>=1000?' ('+fmtQty(Math.round(n)/1000)+' kg)':'');
+}
+function opsUsageInfo(u){
+  const lot=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);
+  const ing=state.ingredients.find(x=>x.id===(lot?.ingredient_id||u.ingredient_id_snapshot));
+  const name=ing?.name||u.ingredient_name_snapshot||'Ingrediente eliminato';
+  return {u,lot,ing,name,unit:ing?.unit||u.unit_snapshot||'',
+    supplier:(ing?ingredientSupplierName(ing):'')||u.supplier_snapshot||'—',
+    lotCode:lot?.supplier_lot_code||u.supplier_lot_code_snapshot||'Lotto eliminato',
+    expiry:lot?.expiry_date||u.lot_expiry_date_snapshot||null,
+    received:lot?.received_date||u.lot_received_date_snapshot||null,
+    packagingRole:prodPackagingRole(ing||{name})};
+}
+function opsSelectedInfo(sel,production,lot){
+  const ing=state.ingredients.find(x=>x.id===(sel.ingredient_id||sel.id));
+  const produced=Number(production?.produced_quantity||lot?.quantity_initial||0);
+  const per=Number(sel.quantity_per_base||0);
+  const total=sel.quantity_total!==null&&sel.quantity_total!==undefined?Number(sel.quantity_total):(per&&produced?prodRound(per*produced):null);
+  return {sel,ing,name:sel.name||sel.ingredient_name||ing?.name||'Ingrediente',unit:sel.unit||ing?.unit||'',per,total,
+    doughRole:sel.dough_role||null,blendPercent:sel.blend_percent??null,
+    packagingRole:sel.packaging_role||prodPackagingRole(ing||{name:sel.name||''})};
+}
+function opsRoleLabel(info){
+  if(info.packagingRole) return PACKAGING_ROLE_LABELS[info.packagingRole]+' · confezionamento';
+  if(info.doughRole==='flour') return 'Farina · miscela '+(info.blendPercent!==null?fmtQty(info.blendPercent)+'%':'');
+  if(info.doughRole&&DOUGH_ROLE_LABELS[info.doughRole]) return DOUGH_ROLE_LABELS[info.doughRole]+' · calcolatore impasto';
+  return 'Ingrediente ricetta';
+}
+function opsBaseLotSheetHtml(lot,{print=false}={}){
+  const production=state.productions.find(p=>p.id===lot.production_id)||null;
+  const product=state.products.find(p=>p.id===lot.product_id);
+  const usages=production?state.production_ingredient_usages.filter(u=>u.production_id===production.id).map(opsUsageInfo):[];
+  const doughUsages=usages.filter(x=>!x.packagingRole);
+  const packUsages=usages.filter(x=>x.packagingRole);
+  const selected=(Array.isArray(production?.selected_ingredients)?production.selected_ingredients:[]).map(sel=>opsSelectedInfo(sel,production,lot));
+  const dough=production?.dough_calculation||null;
+  const params=dough?.params||{}, outputs=dough?.outputs||null;
+  const blendEntries=Object.entries(dough?.blend||{}).filter(([,b])=>b?.selected);
+  const affected=opsAffectedBaseCustomers(lot.id);
+  const notesRaw=String(production?.notes||'');
+  const phaseLine=notesRaw.split('\n').find(line=>line.startsWith('Fasi:'))||'';
+  const notes=notesRaw.split('\n').filter(line=>line&&!line.startsWith('Fasi:')).join('\n');
+  const kv=(label,value)=>`<div class="ops-sheet-kv"><span>${label}</span><strong>${value}</strong></div>`;
+  const usageRows=rows=>rows.map(x=>`<tr><td><strong>${esc(x.name)}</strong>${x.u.source_deleted_at?'<br><span class="muted">snapshot storico</span>':''}</td><td>${esc(x.supplier)}</td><td><strong>${esc(x.lotCode)}</strong><br><span class="muted">arrivato ${x.received?fmtDate(x.received):'—'} · scad. ${x.expiry?fmtDate(x.expiry):'—'}</span></td><td>${opsSheetNum(x.u.quantity_used,x.unit)}</td><td>${Number(x.u.quantity_lost||0)?opsSheetNum(x.u.quantity_lost,x.unit)+(x.u.loss_reason?'<br><span class="muted">'+esc(x.u.loss_reason)+'</span>':''):'—'}</td><td>${opsSheetNum(Number(x.u.quantity_used||0)+Number(x.u.quantity_lost||0),x.unit)}</td></tr>`);
+  const selectedWithoutUsage=selected.filter(info=>!usages.some(x=>(x.ing?.id||x.u.ingredient_id_snapshot)===(info.ing?.id||info.sel.ingredient_id)));
+  let html=`<div class="ops-sheet">
+  <section class="ops-sheet-section"><h3>Prodotto e lotto</h3><div class="ops-sheet-grid">
+    ${kv('Prodotto',esc(product?.name||productName(lot.product_id)))}
+    ${kv('Formato',esc(product?.format||'Ø 30 cm'))}
+    ${kv('Lotto basi','<strong>'+esc(lot.code)+'</strong>')}
+    ${kv('Produzione',fmtDate(lot.production_date))}
+    ${kv('Scadenza','<strong>'+fmtDate(lot.expiry_date)+'</strong>')}
+    ${kv('Basi prodotte / iniziali',opsSheetNum(production?.produced_quantity??lot.quantity_initial,'pz'))}
+    ${kv('Basi pianificate',production?opsSheetNum(production.planned_quantity,'pz'):'—')}
+    ${kv('Scarti',production?opsSheetNum(production.waste_quantity||0,'pz'):'—')}
+    ${kv('Disponibili ora',opsSheetNum(lot.quantity_available,'pz'))}
+    ${kv('Stato lotto',statusPill(lot.status)+' · '+esc(opsRecallLabel(lot)))}
+    ${kv('Stato produzione',production?esc(String(production.status||'').replaceAll('_',' ')):'—')}
+    ${kv('Responsabile',esc(production?.responsible||'—'))}
+  </div>
+  ${lot.block_reason?'<div class="notice error"><strong>Motivo blocco/richiamo:</strong> '+esc(lot.block_reason)+'</div>':''}
+  ${production?'':'<div class="notice"><strong>Produzione non collegata o non più presente:</strong> per questo lotto non sono registrati dati impasto.</div>'}
+  </section>`;
+  if(production){
+    html+=`<section class="ops-sheet-section"><h3>Calcolo impasto</h3>`;
+    if(dough&&dough.enabled!==false){
+      html+=`<div class="ops-sheet-grid">
+        ${kv('Panielli / basi',opsSheetNum(params.panielli??production.planned_quantity,'pz'))}
+        ${kv('Peso paniello',opsSheetNum(params.weight_g,'g'))}
+        ${kv('Idratazione',opsSheetNum(params.hydration,'%'))}
+        ${kv('Sale',opsSheetNum(params.salt_g_l,'g/L'))}
+        ${kv('Olio',opsSheetNum(params.oil_g_l,'g/L'))}
+        ${kv('Lievitazione totale',opsSheetNum(params.leavening_hours,'ore'))}
+        ${kv('Ore in frigo',opsSheetNum(params.fridge_hours,'ore'))}
+        ${kv('Temperatura ambiente',opsSheetNum(params.temperature,'°C'))}
+      </div>`;
+      if(outputs){
+        html+=`<h4>Risultati calcolatore</h4><div class="ops-sheet-grid">
+          ${kv('Forza farina consigliata','W '+opsSheetNum(outputs.forza))}
+          ${kv('Farina totale',opsSheetGrams(outputs.flour_g))}
+          ${kv('Acqua',opsSheetGrams(outputs.water_g))}
+          ${kv('Sale',opsSheetGrams(outputs.salt_g))}
+          ${kv('Olio',opsSheetGrams(outputs.oil_g))}
+          ${kv('Lievito',opsSheetGrams(outputs.yeast_g))}
+        </div>`;
+      }else html+='<div class="notice">Parametri salvati, risultati calcolatore non registrati per questa produzione.</div>';
+      if(blendEntries.length){
+        html+=`<h4>Miscela farine</h4>${table(['Farina','Percentuale','Quantità calcolata'],blendEntries.map(([ingId,b])=>{
+          const ing=state.ingredients.find(x=>x.id===ingId);
+          const sel=selected.find(x=>(x.ing?.id||x.sel.ingredient_id)===ingId);
+          const grams=outputs?.flour_g!==undefined?Number(outputs.flour_g)*Number(b.percent||0)/100:null;
+          return `<tr><td><strong>${esc(ing?.name||sel?.name||'Farina')}</strong></td><td>${fmtQty(b.percent)}%</td><td>${grams===null?'—':opsSheetGrams(Math.round(grams*100)/100)}</td></tr>`;
+        }))}`;
+      }
+      const roleRows=Object.keys(DOUGH_ROLE_LABELS).map(role=>{
+        const ing=state.ingredients.find(x=>x.id===dough.roles?.[role]);
+        const grams=outputs?outputs[role+'_g']:null;
+        return `<tr><td>${DOUGH_ROLE_LABELS[role]}</td><td>${esc(ing?.name||'non collegato')}</td><td>${dough.roleSelected?.[role]===false?'Non usato':'Usa'}</td><td>${grams===null||grams===undefined?'—':opsSheetGrams(grams)}</td></tr>`;
+      });
+      html+=`<h4>Ingredienti collegati al calcolatore</h4>${table(['Ruolo','Ingrediente','Selezione','Quantità calcolata'],roleRows)}`;
+    }else{
+      html+='<div class="notice">Calcolatore impasto non registrato per questa produzione (produzione precedente o calcolo disattivato). Ingredienti e lotti qui sotto restano quelli effettivamente scaricati.</div>';
+    }
+    html+='</section>';
+    html+=`<section class="ops-sheet-section"><h3>Ingredienti selezionati in produzione</h3>
+      ${selected.length?table(['Ingrediente','Ruolo','Per base','Totale previsto'],selected.map(info=>`<tr><td><strong>${esc(info.name)}</strong></td><td>${esc(opsRoleLabel(info))}</td><td>${info.per?opsSheetNum(info.per,info.unit):'da calcolo'}</td><td>${info.total===null?'—':opsSheetNum(info.total,info.unit)}</td></tr>`)):'<div class="empty">Selezione ingredienti non registrata per questa produzione.</div>'}
+    </section>`;
+    html+=`<section class="ops-sheet-section"><h3>Materie prime effettivamente usate — lotti fornitore</h3>
+      ${doughUsages.length?table(['Ingrediente','Fornitore','Lotto fornitore','Usati','Persi / buttati','Scarico magazzino'],usageRows(doughUsages)):'<div class="empty">Nessuno scarico materie prime registrato per questa produzione.</div>'}
+    </section>`;
+    const packSelected=selected.filter(info=>info.packagingRole);
+    html+=`<section class="ops-sheet-section"><h3>Confezionamento — buste e assorbitori</h3>
+      ${packUsages.length?table(['Materiale','Fornitore','Lotto fornitore','Usati','Persi / buttati','Scarico magazzino'],usageRows(packUsages))
+        :packSelected.length?table(['Materiale','Ruolo','Per base buona','Totale previsto'],packSelected.map(info=>`<tr><td><strong>${esc(info.name)}</strong></td><td>${esc(PACKAGING_ROLE_LABELS[info.packagingRole])}</td><td>${opsSheetNum(info.per,info.unit)}</td><td>${info.total===null?'—':opsSheetNum(info.total,info.unit)}</td></tr>`))+'<p class="muted">Scarico lotti confezionamento non ancora registrato.</p>'
+        :'<div class="empty">Buste/assorbitori non registrati per questa produzione.</div>'}
+    </section>`;
+    if(selectedWithoutUsage.length&&usages.length){
+      html+=`<section class="ops-sheet-section"><h3>Selezionati senza scarico registrato</h3>${table(['Ingrediente','Ruolo','Totale previsto'],selectedWithoutUsage.map(info=>`<tr><td><strong>${esc(info.name)}</strong></td><td>${esc(opsRoleLabel(info))}</td><td>${info.total===null?'—':opsSheetNum(info.total,info.unit)}</td></tr>`))}</section>`;
+    }
+    html+=`<section class="ops-sheet-section"><h3>Fasi, timer e note</h3>
+      <p><strong>Fasi registrate:</strong> ${phaseLine?esc(phaseLine.replace(/^Fasi:\s*/,'')):'nessun timer fase registrato'}</p>
+      <p><strong>Responsabile:</strong> ${esc(production.responsible||'—')}</p>
+      <p><strong>Note produzione:</strong> ${notes?esc(notes).replaceAll('\n','<br>'):'—'}</p>
+    </section>`;
+  }
+  html+=`<section class="ops-sheet-section"><h3>Tracciabilità clienti</h3>${opsAffectedHtml(affected)}</section>`;
+  if(!print) html+='<p class="muted">Il QR contiene solo il riferimento al lotto: questi dati si vedono solo con login amministratore.</p>';
+  return html+'</div>';
+}
+async function opsEnsureBaseLotSheetData(lot){
+  if(!HAS_SUPABASE||!isAdmin()) return;
+  try{
+    if(lot.production_id&&!state.productions.some(p=>p.id===lot.production_id))
+      mergeRows('productions',await fetchInChunks('productions','id',[lot.production_id]));
+    if(lot.production_id){
+      const usages=await fetchInChunks('production_ingredient_usages','production_id',[lot.production_id]);
+      if(usages.length) mergeRows('production_ingredient_usages',usages);
+      const lotIds=usages.map(u=>u.ingredient_lot_id).filter(id=>id&&!state.ingredient_lots.some(l=>l.id===id));
+      if(lotIds.length) mergeRows('ingredient_lots',await fetchInChunks('ingredient_lots','id',lotIds));
+      const ingIds=[...new Set(state.ingredient_lots.filter(l=>usages.some(u=>u.ingredient_lot_id===l.id)).map(l=>l.ingredient_id))].filter(id=>id&&!state.ingredients.some(i=>i.id===id));
+      if(ingIds.length) mergeRows('ingredients',await fetchInChunks('ingredients','id',ingIds));
+    }
+    const allocs=await fetchInChunks('lot_allocations','lot_id',[lot.id]);
+    if(allocs.length){
+      mergeRows('lot_allocations',allocs);
+      const orderIds=allocs.map(a=>a.order_id).filter(id=>id&&!state.orders.some(o=>o.id===id));
+      if(orderIds.length) mergeRows('orders',await fetchInChunks('orders','id',orderIds));
+      const customerIds=[...new Set(state.orders.filter(o=>allocs.some(a=>a.order_id===o.id)).map(o=>o.customer_id))].filter(id=>id&&!state.customers.some(c=>c.id===id));
+      if(customerIds.length) mergeRows('customers',await fetchInChunks('customers','id',customerIds));
+    }
+  }catch(e){ console.warn('Scheda lotto: caricamento mirato non riuscito',e.message); }
+}
+function opsPrintBaseLotSheet(id){
+  if(!isAdmin()) return toast('Scheda lotto riservata all’amministratore.');
+  const lot=state.lots.find(l=>l.id===id); if(!lot) return toast('Lotto basi non trovato.');
+  printDocument('Scheda produzione lotto '+lot.code,`<h2>Scheda completa produzione — lotto ${esc(lot.code)}</h2>
+    <p class="muted">Documento interno: dati impasto, lotti materie prime e tracciabilità. Non allegare all’etichetta cliente.</p>
+    <div style="display:flex;gap:18px;align-items:flex-start"><div>${qrSvg(opsBasePayload(lot),150)}<div style="text-align:center"><strong>${esc(lot.code)}</strong></div></div>
+    <p>Scansionando il QR e accedendo come amministratore si riapre questa scheda aggiornata.</p></div>
+    ${opsBaseLotSheetHtml(lot,{print:true})}`);
+}
+
+async function opsShowBaseQr(id,scanned=false){
+  if(!isAdmin()) return toast('Scheda lotto riservata all’amministratore: accedi con l’account admin.');
+  let lot=state.lots.find(l=>l.id===id);
+  if(!lot&&HAS_SUPABASE){
+    try{ mergeRows('lots',await fetchInChunks('lots','id',[id])); lot=state.lots.find(l=>l.id===id); }catch(_){}
+  }
   if(!lot)return toast('Lotto basi non trovato.');
-  const affected=opsAffectedBaseCustomers(id);
+  openModal((scanned?'Lotto scansionato · ':'QR lotto · ')+lot.code,'<p class="muted">Caricamento scheda completa produzione…</p>',{modalClass:'modal-wide'});
+  await opsEnsureBaseLotSheetData(lot);
+  lot=state.lots.find(l=>l.id===id)||lot;
   openModal((scanned?'Lotto scansionato · ':'QR lotto · ')+lot.code,`
     <div class="ops-qr-detail"><div>${qrSvg(opsBasePayload(lot),190)}<p class="muted ops-code">${esc(opsBasePayload(lot))}</p></div>
     <div><h3>${esc(productName(lot.product_id))}</h3>
       <p>Produzione ${fmtDate(lot.production_date)} · scadenza <strong>${fmtDate(lot.expiry_date)}</strong><br>Disponibili <strong>${lot.quantity_available}</strong> su ${lot.quantity_initial} · stato ${statusPill(lot.status)} · ${esc(opsRecallLabel(lot))}</p>
-      ${lot.block_reason?'<div class="notice error"><strong>Motivo blocco/richiamo:</strong> '+esc(lot.block_reason)+'</div>':''}
-      <div class="row"><button class="primary" onclick="printLotLabel('${lot.id}')">Etichetta completa</button><button onclick="opsPrintQrSheet('base','${lot.id}')">Stampa copie QR</button><button onclick="lotTrace('${lot.id}')">Tracciabilità</button></div>
+      <p class="muted">Scansionando questo QR si apre la scheda completa qui sotto, solo dopo login amministratore.</p>
+      <div class="row"><button class="primary" onclick="opsPrintBaseLotSheet('${lot.id}')">Stampa scheda completa</button><button onclick="printLotLabel('${lot.id}')">Etichetta cliente</button><button onclick="opsPrintQrSheet('base','${lot.id}')">Stampa copie QR</button></div>
       <div class="row">${opsIsBlocked(lot)
         ?`<button onclick="opsSetLotBlock('base','${lot.id}','unblocked')">Sblocca lotto</button>`
         :`<button class="danger" onclick="opsSetLotBlock('base','${lot.id}','blocked')">Blocca lotto</button><button class="danger" onclick="opsSetLotBlock('base','${lot.id}','recall')">Avvia richiamo</button>`}
       </div>
     </div></div>
-    <h3>Clienti coinvolti</h3>${opsAffectedHtml(affected)}`);
+    ${opsBaseLotSheetHtml(lot)}`,{modalClass:'modal-wide'});
 }
-function opsShowIngredientQr(id,scanned=false){
-  const lot=state.ingredient_lots.find(l=>l.id===id);
+async function opsShowIngredientQr(id,scanned=false){
+  if(!isAdmin()) return toast('Scheda materia prima riservata all’amministratore.');
+  let lot=state.ingredient_lots.find(l=>l.id===id);
+  if(!lot&&HAS_SUPABASE){
+    try{ mergeRows('ingredient_lots',await fetchInChunks('ingredient_lots','id',[id])); lot=state.ingredient_lots.find(l=>l.id===id); }catch(_){}
+  }
   if(!lot)return toast('Lotto materia prima non trovato.');
   const ing=state.ingredients.find(i=>i.id===lot.ingredient_id);
   const affected=opsAffectedIngredientCustomers(id);
@@ -6280,7 +6510,8 @@ function opsShowIngredientQr(id,scanned=false){
         :`<button class="danger" onclick="opsSetLotBlock('ingredient','${lot.id}','blocked')">Blocca lotto</button><button class="danger" onclick="opsSetLotBlock('ingredient','${lot.id}','recall')">Avvia richiamo</button>`}
       </div>
     </div></div>
-    <h3>Clienti potenzialmente coinvolti</h3>${opsAffectedHtml(affected)}`);
+    <h3>Produzioni che hanno usato questo lotto</h3>${(()=>{const rows=state.production_ingredient_usages.filter(u=>u.ingredient_lot_id===id);return rows.length?table(['Produzione','Prodotto','Lotto basi','Usati','Persi'],rows.map(u=>{const p=state.productions.find(x=>x.id===u.production_id);const bl=state.lots.find(x=>x.production_id===u.production_id);return `<tr><td>${p?fmtDate(p.production_date):'—'}</td><td>${esc(p?productName(p.product_id):'—')}</td><td>${bl?`<button class="small" onclick="opsShowBaseQr('${bl.id}')">${esc(bl.code)}</button>`:'—'}</td><td>${opsSheetNum(u.quantity_used,ing?.unit||'')}</td><td>${Number(u.quantity_lost||0)?opsSheetNum(u.quantity_lost,ing?.unit||''):'—'}</td></tr>`;})):'<div class="empty">Nessuna produzione registrata con questo lotto.</div>';})()}
+    <h3>Clienti potenzialmente coinvolti</h3>${opsAffectedHtml(affected)}`,{modalClass:'modal-wide'});
 }
 function opsPrintQrSheet(type,id){
   const isBase=type==='base';

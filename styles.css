@@ -1314,3 +1314,15 @@ button:disabled{cursor:wait;opacity:.62}
   .ops-qr-detail .row{justify-content:center}
   .ops-card .table-wrap{overflow-x:auto}
 }
+
+/* Scheda completa lotto da QR (dati impasto, solo admin) */
+.modal.modal-wide{width:min(1040px,100%)}
+.ops-sheet{display:grid;gap:18px;margin-top:16px}
+.ops-sheet-section{border-top:1px solid rgba(201,162,75,.25);padding-top:12px;display:grid;gap:10px}
+.ops-sheet-section h3,.ops-sheet-section h4{margin:0}
+.ops-sheet-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
+.ops-sheet-kv{border:1px solid rgba(201,162,75,.25);border-radius:12px;padding:8px 10px;display:grid;gap:2px;min-width:0}
+.ops-sheet-kv span{font-size:.78rem;opacity:.75}
+.ops-sheet-kv strong{overflow-wrap:anywhere}
+.ops-sheet .table-wrap{overflow-x:auto}
+@media(max-width:640px){.ops-sheet-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
