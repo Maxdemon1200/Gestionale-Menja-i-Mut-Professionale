@@ -590,18 +590,21 @@ async function loadData(){
   loadInFlight=true;
   try{ await loadDataInner(); } finally { loadInFlight=false; if(loadQueued){loadQueued=false; setTimeout(()=>loadData().then(()=>{if(!isInteracting())render();}),60);} }
 }
-function rowCursor(row){ return row?{created_at:row.created_at,id:row.id}:null; }
+function rowCursor(row,column='created_at'){ return row&&row[column]!=null?{column,value:row[column],id:row.id}:null; }
 function applyCursor(query,cursor){
-  if(!cursor?.created_at||!cursor?.id) return query;
-  const ts=String(cursor.created_at).replace(/"/g,'');
-  return query.or(`created_at.lt."${ts}",and(created_at.eq."${ts}",id.lt.${cursor.id})`);
+  const column=cursor?.column||'created_at';
+  const value=cursor?.value??cursor?.created_at;
+  if(value==null||!cursor?.id||!/^[a-z_]+$/.test(column)) return query;
+  const ts=String(value).replace(/"/g,'');
+  return query.or(`${column}.lt."${ts}",and(${column}.eq."${ts}",id.lt.${cursor.id})`);
 }
-function sortNewest(rows){ return [...rows].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))||String(b.id||'').localeCompare(String(a.id||''))); }
+function sortNewest(rows,column='created_at'){ return [...rows].sort((a,b)=>String(b[column]||'').localeCompare(String(a[column]||''))||String(b.id||'').localeCompare(String(a.id||''))); }
 function mergeRows(table,rows){
   const keyOf=r=>r?.id||r?.customer_id; const map=new Map((state[table]||[]).map(r=>[keyOf(r),r]));
   for(const row of rows||[]) if(keyOf(row)) map.set(keyOf(row),row);
   state[table]=[...map.values()];
-  if(['orders','chat_messages','notifications','fidelity_transactions','deliveries','invoices','payments','stock_movements'].includes(table)) state[table]=sortNewest(state[table]);
+  if(table==='stock_movements') state[table]=sortNewest(state[table],'movement_date');
+  else if(['orders','chat_messages','notifications','fidelity_transactions','deliveries','invoices','payments'].includes(table)) state[table]=sortNewest(state[table]);
   return rows||[];
 }
 async function fetchRows(table,{limit=PAGE_SIZE,order=['created_at',false],apply=null,cursor=null}={}){
@@ -643,9 +646,9 @@ async function loadPaginationAggregates(){
   ]);
   const errors=[dash.error,customers.error,chats.error].filter(Boolean);
   paginationMigrationMissing=errors.some(e=>/function|schema cache|PGRST202/i.test(e.message||''));
-  if(!dash.error) dashboardAggregates=dash.data||null;
-  if(!customers.error) customerAggregates=Object.fromEntries((customers.data||[]).map(r=>[r.customer_id,r]));
-  if(!chats.error) chatSummaries=Object.fromEntries((chats.data||[]).map(r=>[r.customer_id,r]));
+  dashboardAggregates=dash.error?null:(dash.data||null);
+  customerAggregates=customers.error?{}:Object.fromEntries((customers.data||[]).map(r=>[r.customer_id,r]));
+  chatSummaries=chats.error?{}:Object.fromEntries((chats.data||[]).map(r=>[r.customer_id,r]));
 }
 async function loadDataInner(){
   if(!HAS_SUPABASE){ saveDemo(); processAdminAlarmNotifications(); return; }
@@ -705,7 +708,8 @@ async function loadDataInner(){
   state.notifications=sortNewest(keepMerged('notifications',notificationPage));
   for(const [table,rows,error] of specResults){
     if(rows===null){ if(!OPTIONAL_TABLES.has(table)) failed.push(table); state[table]=previous[table]||[]; }
-    else if(['deliveries','invoices','payments','fidelity_transactions','stock_movements'].includes(table)) state[table]=sortNewest(keepMerged(table,rows));
+    else if(table==='stock_movements') state[table]=sortNewest(keepMerged(table,rows),'movement_date');
+    else if(['deliveries','invoices','payments','fidelity_transactions'].includes(table)) state[table]=sortNewest(keepMerged(table,rows));
     else state[table]=rows;
     if(rows&&specs[table]?.limit&&rows.length>=specs[table].limit&&['customers','lots','ingredient_lots','customer_product_prices','fidelity_accounts'].includes(table)) dataTruncatedTables.push(table);
   }
@@ -717,7 +721,7 @@ async function loadDataInner(){
   for(const table of ['deliveries','invoices','payments','stock_movements']){
     const key=table==='stock_movements'?'stockMovements':table;
     const rows=specResults.find(([t])=>t===table)?.[1]||[];
-    pagination[key]={...pagination[key],cursor:rowCursor(rows[rows.length-1]),hasMore:rows.length===100};
+    pagination[key]={...pagination[key],cursor:rowCursor(rows[rows.length-1],table==='stock_movements'?'movement_date':'created_at'),hasMore:rows.length===100};
   }
   // Relazioni solo per ordini/giornate caricati: niente storico completo.
   try{
@@ -744,7 +748,8 @@ async function loadMorePage(kind){
   const table={deliveries:'deliveries',invoices:'invoices',payments:'payments',stockMovements:'stock_movements'}[kind];
   const p=pagination[kind]; if(!table||!p?.hasMore||p.loading) return;
   p.loading=true; render();
-  try{ const rows=await fetchRows(table,{limit:100,cursor:p.cursor}); mergeRows(table,rows); p.cursor=rowCursor(rows[rows.length-1])||p.cursor; p.hasMore=rows.length===100; }
+  const dateColumn=table==='stock_movements'?'movement_date':'created_at';
+  try{ const rows=await fetchRows(table,{limit:100,order:[dateColumn,false],cursor:p.cursor}); mergeRows(table,rows); p.cursor=rowCursor(rows[rows.length-1],dateColumn)||p.cursor; p.hasMore=rows.length===100; }
   catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; render(); }
 }
 function orderSearchCustomerIds(q){
@@ -873,13 +878,14 @@ async function ensureHaccpDateData(date){
     if(data){ mergeRows('haccp_days',[data]); mergeRows('haccp_checks',await fetchInChunks('haccp_checks','day_id',[data.id])); if(section==='haccp') render(); }
   }catch(e){ toast(friendlyError(e)); }
 }
-async function fetchAllRowsPaginated(table,{order=['created_at',true],apply=null}={}){
+async function fetchAllRowsPaginated(table,{order=null,apply=null}={}){
   if(!HAS_SUPABASE) return state[table]||[];
   const out=[]; let from=0; const size=1000;
+  const stableOrder=order||[table==='fidelity_accounts'?'customer_id':'id',true];
   while(true){
     let query=sb.from(table).select('*');
     if(apply) query=apply(query);
-    if(order) query=query.order(order[0],{ascending:order[1],nullsFirst:false});
+    query=query.order(stableOrder[0],{ascending:stableOrder[1],nullsFirst:false});
     const {data,error}=await query.range(from,from+size-1);
     if(error) throw error;
     out.push(...(data||[]));
@@ -1621,6 +1627,13 @@ function viewDashboard(){
   const bases=dashboardAggregates&&isAdmin()?Number(dashboardAggregates.bases_stock||0):state.lots.filter(l=>l.status==='in_magazzino'&&l.expiry_date>=todayISO()).reduce((a,l)=>a+Number(l.quantity_available||0),0);
   const low=state.ingredients.filter(i=>state.ingredient_lots.filter(l=>l.ingredient_id===i.id).reduce((a,l)=>a+Number(l.quantity_available||0),0)<=Number(i.min_stock||0));
   const lowCount=dashboardAggregates&&isAdmin()?Number(dashboardAggregates.low_ingredients||0):low.length;
+  const paymentSummary=dashboardAggregates
+    ? {paid:Number(dashboardAggregates.collected||0),residual:Number(dashboardAggregates.unpaid_residual||0),openCount:Number(dashboardAggregates.unpaid_open_count||0)}
+    : paymentSummaryForOrders(orders);
+  const statsPaid=paymentSummary.paid;
+  const ordersTotal=dashboardAggregates?Number(dashboardAggregates.orders_total||0):orders.length;
+  const ordersOpen=dashboardAggregates?Number(dashboardAggregates.orders_open||0):orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length;
+  const ordersNew=dashboardAggregates&&dashboardAggregates.orders_new!==undefined?Number(dashboardAggregates.orders_new||0):orders.filter(o=>o.status==='nuovo').length;
   if(!isAdmin()){
     const customer=myCustomer(); const firstName=String(profile.full_name||customer?.name||'').trim().split(/\s+/)[0]||'';
     const open=orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)); const openCount=dashboardAggregates?Number(dashboardAggregates.orders_open||0):open.length;
@@ -1647,11 +1660,11 @@ function viewDashboard(){
     <section class="section"><div class="section-head"><div><span class="eyebrow">Sempre sotto controllo</span><h2>${latest?'Il tuo ultimo ordine':'Inizia da qui'}</h2></div><button class="primary" onclick="go('${latest?'orders':'new-order'}')">${latest?'Tutti gli ordini':'Nuovo ordine'}</button></div>
     ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>`;
   }
-  return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>${new Date().getHours()<12?'Buongiorno':new Date().getHours()<18?'Buon pomeriggio':'Buonasera'}, ${esc(String(accountName()).trim().split(/\s+/)[0]||'Massimo')}</h2><p class="hero-summary"><button type="button" onclick="goOrdersFiltered('nuovo')">${orders.filter(o=>o.status==='nuovo').length} nuovi ordini <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="go('chat')">${unreadChat()} messaggi da leggere <span aria-hidden="true">›</span></button></p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button></div></section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
-    ${clickableCard({icon:'orders',title:'Ordini',value:orders.length,sub:orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length+' da gestire · tocca per aprire',action:orders.some(o=>o.status==='nuovo')?"goOrdersFiltered('nuovo')":"goOrdersFiltered('tutti')",label:'Apri ordini da gestire',cls:'kpi-card'})}
+  return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>${new Date().getHours()<12?'Buongiorno':new Date().getHours()<18?'Buon pomeriggio':'Buonasera'}, ${esc(String(accountName()).trim().split(/\s+/)[0]||'Massimo')}</h2><p class="hero-summary"><button type="button" onclick="goOrdersFiltered('nuovo')">${ordersNew} nuovi ordini <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="go('chat')">${unreadChat()} messaggi da leggere <span aria-hidden="true">›</span></button></p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button></div></section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
+    ${clickableCard({icon:'orders',title:'Ordini',value:ordersTotal,sub:ordersOpen+' da gestire · tocca per aprire',action:ordersNew?"goOrdersFiltered('nuovo')":"goOrdersFiltered('tutti')",label:'Apri ordini da gestire',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(revenue),sub:'totale storico · statistiche e margini',action:"go('stats')",label:'Apri statistiche e fatturato',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Incassato',value:euro(statsPaid),sub:'pagamenti ordini registrati',action:"goOrdersPaymentFiltered('pagato')",label:'Apri ordini pagati',cls:'kpi-card'})}
-    ${clickableCard({icon:'invoices',title:'Da incassare',value:euro(paymentSummaryForOrders(orders).residual),sub:paymentSummaryForOrders(orders).openCount+' ordini/fatture da saldare',action:"goOrdersPaymentFiltered('da_pagare')",label:'Apri ordini da pagare',cls:'kpi-card alert-kpi'})}
+    ${clickableCard({icon:'invoices',title:'Da incassare',value:euro(paymentSummary.residual),sub:paymentSummary.openCount+' ordini/fatture da saldare',action:"goOrdersPaymentFiltered('da_pagare')",label:'Apri ordini da pagare',cls:'kpi-card alert-kpi'})}
     ${clickableCard({icon:'warehouse',title:'Basi in magazzino',value:bases,sub:state.lots.filter(l=>l.status==='in_magazzino').length+' lotti disponibili',action:"go('warehouse')",label:'Apri magazzino basi',cls:'kpi-card'})}
     ${clickableCard({icon:'notifications',title:'Avvisi',value:dashboardAlertItems().filter(i=>Number(i.value)>0).length+unreadNotifications(),sub:'scorte, approvazioni e notifiche',action:'openDashboardAlerts()',label:'Apri avvisi e cose da fare',cls:'kpi-card alert-kpi'})}
     ${clickableCard({icon:'chat',title:'Messaggi non letti',value:unreadChat(),sub:'apri le chat clienti',action:"go('chat')",label:'Apri chat clienti',cls:'kpi-card'})}
@@ -3667,7 +3680,7 @@ async function exportBackup(){
     }
     const counts=Object.fromEntries(Object.entries(exported).map(([t,rows])=>[t,rows.length]));
     download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({
-      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261231-paginazione1',
+      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261231-paginazione2',
       pagination:'server-range-1000',counts,truncated_tables:[],omitted_tables:omitted,
       complete:!omitted.length,state:exported
     },null,2));

@@ -490,7 +490,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-paginazione1`.
+Versione frontend/cache: `20261231-paginazione2`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -700,14 +700,16 @@ Controllo completo codice/SQL/RLS/mobile/backup. Correzioni sicure applicate loc
 Limiti residui prioritari: costi prodotto leggibili da clienti approvati via API, procedura di ripristino backup provata, libreria Supabase CDN da fissare a versione esatta/SRI o copiare nel repo, test automatici/CI assenti.
 
 
-### Paginazione storico 31/12/2026 (versione 20261231-paginazione1)
+### Paginazione storico 31/12/2026 (versione 20261231-paginazione2)
 
 Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app non carica più 2.000 righe per tabella:
 
 - **Caricamento iniziale per ruolo/sezione:** ordini recenti 50 più ordini aperti, chat recenti 50, notifiche recenti 50, Fidelity 50, HACCP ultime 62 giornate, consegne/fatture/pagamenti/movimenti 100; relazioni (righe ordine, allocazioni, fatture, consegne, pagamenti, controlli HACCP) caricate solo per gli ID già in pagina.
-- **Cursore stabile `(created_at,id)`:** pulsanti **Carica altri ordini**, **Carica messaggi precedenti**, **Carica notifiche precedenti**, storico cliente, Fidelity, HACCP, consegne, fatture, pagamenti e movimenti magazzino. Realtime/polling fondono le righe per ID senza duplicati e conservano le pagine già caricate.
+- **Cursore stabile `(created_at,id)`** (movimenti magazzino: `(movement_date,id)`, perché `stock_movements` non ha `created_at`): pulsanti **Carica altri ordini**, **Carica messaggi precedenti**, **Carica notifiche precedenti**, storico cliente, Fidelity, HACCP, consegne, fatture, pagamenti e movimenti magazzino. Realtime/polling fondono le righe per ID senza duplicati e conservano le pagine già caricate.
 - **Ricerca/filtri server:** ordini e storico cliente interrogano Supabase per cliente, stato, periodo e testo/data; il filtro pagamento resta verificato sulle relazioni della pagina caricata. Chat caricata per conversazione (ultimi 50, poi precedenti); notifiche recenti più storico a pagine.
 - **Aggregati RPC:** `pagination_dashboard_aggregates`, `pagination_customer_aggregates`, `pagination_chat_summaries` calcolano KPI, stock basi, ingredienti sotto soglia, incassato/da incassare, non letti, totali/basi/spesa/ultimo ordine per cliente e riepiloghi chat. Admin vede tutto; cliente solo la propria scheda (controllo server, oltre a RLS).
 - **Backup/CSV completi:** lettura server a blocchi `range` da 1.000 righe fino a esaurimento; backup dichiara conteggi e completezza (movimenti omessi solo se bloccati). Non include Auth/Vault/Storage e il ripristino Supabase resta da provare.
 - **Migrazione:** `supabase/migrations/20261231_paginazione_storico.sql`, idempotente, da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione frontend. Aggiunge indici cursore e le tre RPC aggregate; stessa logica in `supabase/schema.sql`.
 - **Limiti residui:** anagrafiche di riferimento in finestra iniziale (clienti 500, lotti/ingredienti 500, prezzi/account Fidelity 1.000, produzioni 100); filtro pagamento ordini applicato alla pagina; ricerca nome cliente usa clienti caricati; costi prodotto ancora leggibili via API da clienti approvati.
+
+- **Correzione 31/12/2026 (20261231-paginazione2):** indice movimenti su `(movement_date,id)` (la prima migrazione falliva per `created_at` inesistente su `stock_movements`, rollback completo); dashboard admin non si blocca più senza RPC paginazione (`statsPaid` definito con fallback sui dati caricati); cursore/ordinamento movimenti su `movement_date`; backup/CSV ordinati per chiave primaria stabile.
