@@ -490,7 +490,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-produzione3`.
+Versione frontend/cache: `20261231-mrp-acquisti1`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -732,3 +732,15 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Per ogni lotto materia prima due quantità separate: **Usati in produzione** e **Persi / buttati** (es. kg caduti a terra), con **motivo perdita facoltativo**. Il necessario ricetta e gli avvisi **Mancano/Eccesso** confrontano solo gli usati; lo **scarico magazzino = usati + persi** e non può superare la giacenza del lotto. Lotto scaduto: non usabile in produzione, ma registrabile come perso/buttato.
 - Al completamento conferma esplicita se ci sono kg persi. Tracciabilità lotto basi e storico movimenti mostrano usati, persi/motivo e scarico totale; anti doppio scarico separato per usati e persi (ripresa dopo errore parziale scarica solo il residuo).
 - Backend: migrazione idempotente `supabase/migrations/20261231_produzione_perdite_lotti.sql`, da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione. Aggiunge `quantity_lost` e `loss_reason` a `production_ingredient_usages`, consente usati = 0 se persi > 0, e RPC atomica solo admin `consume_ingredient_lot_v2` che valida giacenza, salva snapshot/tracciabilità, scarica il lotto e scrive il movimento di magazzino. Stessa logica in `supabase/schema.sql`.
+
+
+### Fabbisogno automatico MRP + ordini fornitori 31/12/2026 (versione 20261231-mrp-acquisti1)
+- Nuova area admin **Fabbisogno**: orizzonte giorni, scorta sicurezza basi/prodotto, multiplo produzione e inclusione ordini nuovi. Calcola per prodotto/data basi richieste, magazzino non scaduto, produzioni pianificate/in corso, mancanti temporali e basi da produrre.
+- Ingredienti da ricetta per base: fabbisogno, giacenza non scaduta, arrivi da ordini fornitore inviati/confermati/parziali, scorta minima, mancanti e quantità suggerita arrotondata alla confezione acquisto. Suggerimenti raggruppati per fornitore con ultimo prezzo, stima e giorni medi consegna. Le bozze non contano come arrivo sicuro.
+- Ricette sincronizzate su Supabase (`product_recipe_items`) quando la migrazione è eseguita; fallback localStorage/preset esistente. Scorta minima, confezione e lead time modificabili dalla riga ingrediente MRP.
+- Nuova area admin **Ordini fornitori**: bozze MRP/manuali modificabili, stati bozza/inviato/confermato/parzialmente arrivato/arrivato/annullato, ricerca/filtro, totale previsto/arrivato.
+- Invio solo confermato da Massimo: pulsanti WhatsApp/email aprono il testo precompilato e richiedono il suo Invia nell’app fornitore; stampa/PDF disponibile. Nessun invio automatico.
+- Ricezione collegata a **Ingrediente arrivato**: quantità/prezzo precompilati, codice lotto/scadenze, conferma per eccesso o prezzo diverso, creazione lotto e movimento, aggiornamento quantità/prezzo/stato ordine. Confronto ordinato/ricevuto/prezzo previsto/prezzo reale e storico prezzi da ricevute e lotti.
+- Dashboard admin: sezione produzione/acquisti e avvisi fabbisogno/ordini fornitori quando presenti.
+- Backend: migrazione idempotente `supabase/migrations/20261231_mrp_ordini_fornitori.sql`, da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione. Crea `mrp_settings`, `product_recipe_items`, `supplier_orders`, `supplier_order_items`, `supplier_order_receipts`, colonne riordino ingredienti, RLS solo admin e RPC atomiche `save_supplier_order_admin` / `receive_supplier_order_item_admin`. Stessa logica in `supabase/schema.sql`.
+- Limiti: calcolo basato su ordini/righe e anagrafiche caricati (ordini aperti fino a finestra esistente); ricetta da confermare in Produzione; prezzi attesi non sono conferme fornitore; nessun invio SDI/POS.
