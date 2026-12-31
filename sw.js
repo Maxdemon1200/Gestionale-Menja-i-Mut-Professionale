@@ -1,5 +1,5 @@
-const CACHE = 'menja-i-mut-v20261231-mrp-acquisti1';
-const ASSETS = ['./','./index.html','./styles.css?v=20261231-mrp-acquisti1','./app.js?v=20261231-mrp-acquisti1','./config.js?v=20261231-mrp-acquisti1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
+const CACHE = 'menja-i-mut-v20261231-produzione4';
+const ASSETS = ['./','./index.html','./styles.css?v=20261231-produzione4','./app.js?v=20261231-produzione4','./config.js?v=20261231-produzione4','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(async c => {
   const core = ASSETS.slice(0, 6); // guscio app: se manca, meglio non attivare una cache rotta
   const optional = ASSETS.slice(6);

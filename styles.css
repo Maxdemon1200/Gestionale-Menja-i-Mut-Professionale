@@ -1190,3 +1190,19 @@ button:disabled{cursor:wait;opacity:.62}
 .mrp-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.mrp-metrics span{border:1px solid rgba(128,128,128,.28);border-radius:12px;padding:8px;font-size:.82rem}.mrp-metrics strong{display:block;font-size:1rem;margin-top:3px;overflow-wrap:anywhere}.mrp-details summary{cursor:pointer;font-weight:800;padding:10px 0}.mrp-supplier-group{border:1px solid rgba(201,162,39,.45);border-radius:16px;padding:14px;margin:12px 0}.mrp-ing-list{display:grid;gap:8px}.mrp-ing-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:center;border:1px solid rgba(128,128,128,.3);border-radius:14px;padding:12px}.mrp-ing-row.warn{border-color:#b45309}.mrp-ing-main{display:grid;gap:3px;min-width:0}.mrp-ing-main span,.mrp-ing-main small,.mrp-ing-qty span{opacity:.8}.mrp-ing-qty{text-align:right;display:grid;gap:3px}.mrp-ing-qty strong{font-size:1.15rem}.mrp-draft-group{display:grid;gap:4px;border:1px solid rgba(128,128,128,.3);border-radius:12px;padding:10px;margin:8px 0}
 .purchase-filters{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:10px}.purchase-detail-hero{align-items:flex-start}.purchase-actions .row{gap:8px}.purchase-actions button{min-height:48px}.purchase-items{display:grid;gap:12px}.purchase-draft-items{display:grid;gap:10px}.purchase-draft-item{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end;border:1px solid rgba(128,128,128,.3);border-radius:14px;padding:12px}.purchase-draft-item label{display:grid;gap:6px;font-weight:700}.purchase-draft-item input,.purchase-draft-item select{min-height:48px;padding:10px;border-radius:12px;width:100%}
 @media(max-width:760px){.mrp-settings{grid-template-columns:1fr 1fr}.mrp-settings button{grid-column:1/-1}.mrp-metrics{grid-template-columns:1fr 1fr}.mrp-ing-row{grid-template-columns:1fr}.mrp-ing-qty{text-align:left}.mrp-ing-row>button{min-height:48px}.purchase-filters{grid-template-columns:1fr}.purchase-draft-item{grid-template-columns:1fr}.mrp-card-head,.purchase-item-head{flex-direction:column}.mrp-big{text-align:left}}
+
+/* Produzione: ingredienti Usa / Non usato (20261231-produzione4) */
+.prod-ing-summary{margin:0 0 10px}
+.prod-use-toggle{min-height:52px;min-width:132px;padding:10px 18px;border-radius:999px;font-weight:900;font-size:1rem;touch-action:manipulation}
+.prod-use-toggle.on{background:#15803d;color:#fff;border-color:#15803d}
+.prod-use-toggle.off{background:rgba(128,128,128,.14);color:inherit;border:2px dashed rgba(128,128,128,.65)}
+.prod-ing.unused{opacity:.62;border-style:dashed}
+.prod-ing.unused .prod-dot{background:#9ca3af}
+.prod-ing-qty{display:grid;gap:6px;justify-items:end}
+.prod-per{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;font-weight:700}
+.prod-per input{width:110px;min-height:48px;padding:8px;border-radius:10px;text-align:center;font-size:1.05rem;font-weight:800}
+.prod-add-extra{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:12px;padding:12px;border:1px dashed rgba(201,162,39,.7);border-radius:14px}
+.prod-add-extra label{display:grid;gap:6px;font-weight:800;flex:1 1 240px}
+.prod-add-extra select{min-height:54px;padding:10px;border-radius:12px;width:100%;font-size:1rem}
+.prod-add-extra button{min-height:54px;padding:10px 18px;border-radius:12px;font-weight:900}
+@media(max-width:640px){.prod-ing{grid-template-columns:14px 1fr}.prod-ing-qty{grid-column:2;justify-items:stretch}.prod-use-toggle{width:100%}.prod-add-extra button{width:100%}}

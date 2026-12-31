@@ -490,7 +490,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-mrp-acquisti1`.
+Versione frontend/cache: `20261231-produzione4`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -744,3 +744,13 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Dashboard admin: sezione produzione/acquisti e avvisi fabbisogno/ordini fornitori quando presenti.
 - Backend: migrazione idempotente `supabase/migrations/20261231_mrp_ordini_fornitori.sql`, da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione. Crea `mrp_settings`, `product_recipe_items`, `supplier_orders`, `supplier_order_items`, `supplier_order_receipts`, colonne riordino ingredienti, RLS solo admin e RPC atomiche `save_supplier_order_admin` / `receive_supplier_order_item_admin`. Stessa logica in `supabase/schema.sql`.
 - Limiti: calcolo basato su ordini/righe e anagrafiche caricati (ordini aperti fino a finestra esistente); ricetta da confermare in Produzione; prezzi attesi non sono conferme fornitore; nessun invio SDI/POS.
+
+
+### Ingredienti Usa / Non usato in Produzione 31/12/2026 (versione 20261231-produzione4)
+- Richiesta di Massimo: quando produce un lotto deve selezionare gli ingredienti usati; gli altri non devono essere presi in considerazione.
+- In **Produzione → Ingredienti di questo lotto** ogni ingrediente ricetta ha un interruttore evidente **✓ Usa / ○ Non usato** (preset ricetta selezionati, modificabili in un tocco). Solo i selezionati entrano in calcolo necessario, scelta lotti materie prime, scarico magazzino, kg persi/buttati, avvisi Mancano/Eccesso e tracciabilità; i **Non usato** sono completamente ignorati (nessun avviso, nessuno scarico).
+- **Aggiungi ingrediente extra**: qualsiasi ingrediente attivo non in ricetta può essere aggiunto al lotto; quantità per base modificabile nella riga (oppure lasciata a 0 scrivendo direttamente i kg usati/persi nei lotti scelti, senza avvisi di eccesso).
+- Quantità per base modificabile anche per gli ingredienti ricetta direttamente nella riga, solo per questa produzione.
+- La selezione viene **salvata sulla produzione** (`productions.selected_ingredients`) e riaperta coerente in Modifica/Completa; produzioni vecchie senza selezione salvata riaprono con selezionati solo gli ingredienti già scaricati (o preset ricetta se nessuno scarico). Un ingrediente già scaricato in quella produzione non può essere deselezionato, per non perdere la tracciabilità.
+- Completare con zero ingredienti selezionati richiede conferma esplicita.
+- Backend: migrazione idempotente `supabase/migrations/20261231_produzione_ingredienti_selezionati.sql`, da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione (aggiunge `selected_ingredients jsonb` a `productions`; stessa logica in `supabase/schema.sql`). Senza migrazione la produzione si salva comunque e la selezione resta valida per lo scarico, ma non viene persistita sul server.
