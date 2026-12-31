@@ -491,7 +491,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-dashboard1`.
+Versione frontend/cache: `20261231-dashboard2`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -804,3 +804,13 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - A ogni caricamento ordini/chat/notifiche già paginati vengono riconciliati col server: restano solo se esistono ancora; ID cancellati rimossi anche dalla paginazione elenco/storico.
 - KPI Dashboard **Ordini** conta gli ordini **non annullati**; gli annullati sono indicati separatamente come storico. Elenco Ordini mostra quanti sono visualizzati, filtri attivi, **Mostra tutti** e **Aggiorna**.
 - Aggiornamento automatico: polling completo ogni 30 secondi ad app visibile, refresh al ritorno in primo piano/focus se dati più vecchi di 15 secondi, refresh entrando in Dashboard/Ordini se più vecchi di 10 secondi, pulsante **↻ Aggiorna** in Dashboard e ora ultimo aggiornamento. Nessuna migrazione, nessun dato reale modificato.
+
+### Dashboard avvisi chiari 31/12/2026 (versione 20261231-dashboard2)
+- Audit completo Dashboard admin/cliente su richiesta di Massimo, che aveva un avviso non chiaro: KPI, card, sezioni, avvisi, notifiche, destinazioni clic e stati vuoti controllati e corretti.
+- **Cose da fare** sostituisce il conteggio generico Avvisi: conta solo azioni realmente attive (approvazioni, ordini nuovi/oggi/domani, compleanni Menja Club, chat, HACCP, lotti scaduti/in scadenza, fabbisogno, ordini fornitori aperti, ingredienti sotto soglia, incassi, richieste Club, memoria ≥70% o controllo fallito). Le notifiche non lette sono indicate separatamente, senza doppio conteggio nello stesso numero.
+- Ogni avviso attivo spiega **cosa succede, chi/cosa riguarda e azione da fare**; gli avvisi a zero non occupano più la Dashboard e nel modale stanno in “Controlli senza problemi”. Se non c’è nulla: “✓ Tutto sotto controllo”.
+- Conteggi coerenti: ordini nuovi/incassi/chat/notifiche/ingredienti sotto soglia dagli aggregati server quando disponibili; lotti solo disponibili in magazzino (scaduti separati da in scadenza ≤7 giorni); ingredienti solo attivi; HACCP distingue da aprire, controlli mancanti, non fatti e giornata chiusa; ultimi ordini validi escludono annullati.
+- Destinazioni precise: ordini da gestire filtrati **aperti**, lotti filtrati scaduti/in scadenza, ingredienti filtrati sotto soglia, ordini fornitori filtrati aperti, HACCP sempre sulla data di oggi.
+- Notifiche: testo esplicativo anche per notifiche vecchie/generiche, destinazione nominata nell’allarme, restano **nuove** finché non vengono aperte (prima aprire il centro notifiche le segnava tutte lette); pulsante **Segna tutte come lette**.
+- Memoria database sotto 70% ridotta a riga compatta “Spazio sotto controllo · nessuna azione”; ordini domani vuoti nascosti; banner tecnici riscritti in linguaggio semplice. Mobile: avvisi a una colonna, valori lunghi non tagliati.
+- Nessuna migrazione, nessun dato reale modificato.

@@ -1268,3 +1268,22 @@ button:disabled{cursor:wait;opacity:.62}
   .prod-sticky-actions button{min-height:56px;padding:8px 6px}
   .prod-sticky-actions button:last-child:nth-child(4){grid-column:1/-1;min-height:44px}
 }
+
+/* Dashboard avvisi chiari 20261231-dashboard2 */
+.clickable-card-action{display:block;margin-top:8px;color:var(--gold,#d8a94e);font-weight:800;font-size:.9rem}
+.ok-kpi{border-color:rgba(74,222,128,.45)!important}
+.alert-severity-urgent{border-color:rgba(248,113,113,.75)!important;box-shadow:inset 4px 0 0 rgba(248,113,113,.9)}
+.alert-severity-attention{border-color:rgba(251,191,36,.65)!important;box-shadow:inset 4px 0 0 rgba(251,191,36,.85)}
+.alert-row-action{color:var(--gold,#d8a94e);font-weight:800}
+.dashboard-all-ok{display:flex;flex-direction:column;align-items:flex-start;gap:8px;text-align:left}
+.dashboard-all-ok strong{color:#86efac;font-size:1.05rem}
+.dashboard-ok-details{margin-top:14px}
+.dashboard-ok-details summary{cursor:pointer;font-weight:800;padding:10px 2px}
+.storage-compact .section-head{align-items:center}
+@media(max-width:640px){
+  .dashboard-todo .grid{grid-template-columns:1fr}
+  .dashboard-todo .clickable-card{min-height:0}
+  .alert-row{align-items:flex-start}
+  .alert-row-value{white-space:normal;text-align:right;max-width:34%}
+  .storage-compact .section-head{align-items:flex-start}
+}
