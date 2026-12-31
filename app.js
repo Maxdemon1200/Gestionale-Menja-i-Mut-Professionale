@@ -2602,7 +2602,7 @@ function prodDoughRole(ing){
   return 'other';
 }
 const DOUGH_ROLE_LABELS={water:'Acqua',salt:'Sale',oil:'Olio',yeast:'Lievito'};
-function doughDefaults(){ return {enabled:true,weight_g:280,hydration:63,salt_g_l:50,leavening_hours:24,fridge_hours:0,pan:false,temperature:20,oil_g_l:0,blend:{},roles:{},roleSelected:{water:true,salt:true,oil:true,yeast:true}}; }
+function doughDefaults(){ return {enabled:true,weight_g:280,hydration:63,salt_g_l:50,leavening_hours:24,fridge_hours:0,temperature:20,oil_g_l:0,blend:{},roles:{},roleSelected:{water:true,salt:true,oil:true,yeast:true}}; }
 function doughStore(){ try{return JSON.parse(localStorage.getItem('menja-dough-settings')||'{}')}catch{return{}} }
 function doughSavedSettings(productId){
   const row=(state.product_dough_settings||[]).find(r=>r.product_id===productId);
@@ -2611,6 +2611,7 @@ function doughSavedSettings(productId){
 }
 function doughInit(productId,saved=null){
   const base={...doughDefaults(),...(saved||{})};
+  delete base.pan; // Compatibilità: vecchie produzioni/impostazioni con teglia vengono ricalcolate senza teglia.
   base.enabled=base.enabled!==false;
   base.blend={...(saved?.blend||{})}; base.roles={...(saved?.roles||{})};
   base.roleSelected={...doughDefaults().roleSelected,...(saved?.roleSelected||{})};
@@ -2636,7 +2637,7 @@ function doughEnsure(){
 function doughCalculate(params,panielli){
   const num=v=>Number(String(v??'').replace(',','.'));
   const p={weight_g:num(params.weight_g),hydration:num(params.hydration),salt_g_l:num(params.salt_g_l),
-    leavening_hours:num(params.leavening_hours),fridge_hours:num(params.fridge_hours),pan:!!params.pan,
+    leavening_hours:num(params.leavening_hours),fridge_hours:num(params.fridge_hours),
     temperature:num(params.temperature),oil_g_l:num(params.oil_g_l)};
   const errors={};
   if(!Number.isInteger(panielli)||panielli<1) errors.panielli='Panielli: numero intero minimo 1';
@@ -2648,12 +2649,11 @@ function doughCalculate(params,panielli){
   if(!(p.temperature>=15&&p.temperature<=35)) errors.temperature='Temperatura: tra 15 e 35 °C';
   if(!(p.oil_g_l>=0&&p.oil_g_l<=150)) errors.oil_g_l='Olio: tra 0 e 150 g/L';
   if(Object.keys(errors).length) return {valid:false,errors,params:p,outputs:null};
-  // Formule identiche al file (grassi = olio; pasta di riporto = 0 per scelta Massimo).
-  const compensazioneTeglia=p.temperature*(1-.25*p.pan);
+  // Formule dal file (grassi = olio; pasta di riporto = 0 e teglia sempre esclusa per scelta Massimo).
   const c=p.leavening_hours-9*p.fridge_hours/10;
   const N=81.4206918743428+78.3939060802556*Math.log(p.leavening_hours);
   const forza=10*Math.round(N/10);
-  const h=2250*(1+p.salt_g_l/200)*(1+p.oil_g_l/300)/((4.2*p.hydration-80-.0305*p.hydration*p.hydration)*Math.pow(compensazioneTeglia,2.5)*Math.pow(c,1.2));
+  const h=2250*(1+p.salt_g_l/200)*(1+p.oil_g_l/300)/((4.2*p.hydration-80-.0305*p.hydration*p.hydration)*Math.pow(p.temperature,2.5)*Math.pow(c,1.2));
   const totalePanielliInGr=panielli*p.weight_g;
   const C=p.hydration*(p.salt_g_l+p.oil_g_l)+1e3*(p.hydration+100);
   const pastaDiRiportoInGrammi=0;
@@ -2715,12 +2715,12 @@ function doughValidation(dough,qty){
 }
 function doughPayload(){
   const dough=doughEnsure(), calc=doughCalculate(dough,Math.trunc(Number(prodDraft.qty)||0));
-  return {params:{weight_g:Number(dough.weight_g),hydration:Number(dough.hydration),salt_g_l:Number(dough.salt_g_l),leavening_hours:Number(dough.leavening_hours),fridge_hours:Number(dough.fridge_hours),pan:!!dough.pan,temperature:Number(dough.temperature),oil_g_l:Number(dough.oil_g_l),panielli:Math.trunc(Number(prodDraft.qty)||0)},
+  return {params:{weight_g:Number(dough.weight_g),hydration:Number(dough.hydration),salt_g_l:Number(dough.salt_g_l),leavening_hours:Number(dough.leavening_hours),fridge_hours:Number(dough.fridge_hours),temperature:Number(dough.temperature),oil_g_l:Number(dough.oil_g_l),panielli:Math.trunc(Number(prodDraft.qty)||0)},
     outputs:calc.valid?calc.outputs:null,blend:dough.blend,roles:dough.roles,roleSelected:dough.roleSelected,enabled:!!dough.enabled};
 }
 async function doughSaveSettings(){
   const dough=doughEnsure(), productId=prodDraft.product_id;
-  const settings={enabled:!!dough.enabled,weight_g:Number(dough.weight_g),hydration:Number(dough.hydration),salt_g_l:Number(dough.salt_g_l),leavening_hours:Number(dough.leavening_hours),fridge_hours:Number(dough.fridge_hours),pan:!!dough.pan,temperature:Number(dough.temperature),oil_g_l:Number(dough.oil_g_l),blend:dough.blend,roles:dough.roles,roleSelected:dough.roleSelected};
+  const settings={enabled:!!dough.enabled,weight_g:Number(dough.weight_g),hydration:Number(dough.hydration),salt_g_l:Number(dough.salt_g_l),leavening_hours:Number(dough.leavening_hours),fridge_hours:Number(dough.fridge_hours),temperature:Number(dough.temperature),oil_g_l:Number(dough.oil_g_l),blend:dough.blend,roles:dough.roles,roleSelected:dough.roleSelected};
   const store=doughStore(); store[productId]=settings; localStorage.setItem('menja-dough-settings',JSON.stringify(store));
   if(HAS_SUPABASE){
     try{
@@ -2735,7 +2735,8 @@ async function doughSaveSettings(){
 }
 function prodDoughSet(k,val){
   const dough=doughEnsure();
-  dough[k]=k==='pan'||k==='enabled'?!!val:Number(String(val).replace(',','.'));
+  if(k==='pan') return render(); // Opzione rimossa: ignora eventuali chiamate residue.
+  dough[k]=k==='enabled'?!!val:Number(String(val).replace(',','.'));
   const store=doughStore(); store[prodDraft.product_id]={...dough}; localStorage.setItem('menja-dough-settings',JSON.stringify(store));
   render();
 }
@@ -3135,7 +3136,6 @@ function viewProduction(){
         <label>Ore lievitazione<input inputmode="decimal" type="number" min="3" max="96" step="0.5" value="${dough.leavening_hours}" onchange="prodDoughSet('leavening_hours',this.value)"></label>
         <label>Ore frigo<input inputmode="decimal" type="number" min="0" step="0.5" value="${dough.fridge_hours}" onchange="prodDoughSet('fridge_hours',this.value)"></label>
         <label>Temperatura ambiente (°C)<input inputmode="decimal" type="number" min="15" max="35" step="0.5" value="${dough.temperature}" onchange="prodDoughSet('temperature',this.value)"></label>
-        <label class="prod-check dough-pan"><input type="checkbox" ${dough.pan?'checked':''} onchange="prodDoughSet('pan',this.checked)"> In teglia</label>
       </div>
       <div class="dough-roles">${Object.entries(DOUGH_ROLE_LABELS).map(([role,label])=>`<label>${label} — ingrediente<select onchange="prodDoughRoleSet('${role}',this.value)"><option value="">Non collegato</option>${state.ingredients.filter(i=>i.active!==false&&!prodIsFlour(i)).map(i=>`<option value="${i.id}" ${dough.roles[role]===i.id?'selected':''}>${esc(i.name)} (${esc(i.unit||'')})</option>`).join('')}</select></label>`).join('')}</div>
       ${doughCalc.valid?`<div class="dough-outputs">

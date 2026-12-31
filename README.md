@@ -482,6 +482,7 @@ Correzioni incluse nella stessa migrazione `20261227_audit_migliorie.sql` (da es
 - **Ordini cliente:** rimossi gli insert diretti su ordini/righe: i clienti passano solo da `create_order_atomic`; cliente disattivato bloccato; annullamento cliente `nuovo → annullato` funzionante, con liberazione allocazioni e chiusura consegna.
 - **Notifiche:** il cliente vede/marca lette solo le proprie (`recipient_role='cliente'`); niente insert notifiche da cliente, solo trigger/RPC.
 - **Lotti/pagamenti:** allocazione solo su lotto in magazzino non scaduto, stesso prodotto, entro quantità ordinata, ordine non chiuso; rimozione allocazione vietata se già consegnata; pagamento coerente cliente/fattura e fattura annullata non pagabile; indice unico fattura-per-ordine se dati puliti.
+
 - **Chat:** cliente può modificare solo `read_at`; corpo massimo 2.000 caratteri.
 - **Mobile/UX:** modali sopra header/bottom-nav, selettore cliente in chat admin su telefono, niente modalità demo se la libreria dati non si carica (schermata errore con Riprova), avvio con gestione errori, liste ordinate dalla più recente, guard anti-sovrapposizione caricamenti con banner se dati non aggiornati, navigazione con scroll in alto e hash `#sezione`, approvazione controllata automaticamente, icone PWA quadrate PNG (180/192/512/maskable) derivate dal logo originale con margine nero, service worker più robusto, CSV protetti da formula injection.
 
@@ -490,7 +491,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-produzione6`.
+Versione frontend/cache: `20261231-produzione7`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -758,7 +759,7 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 
 ### Calcolatore impasto + blend farine 31/12/2026 (versione 20261231-produzione5)
 - Richiesta di Massimo con file `massimo_JS.js`: producendo es. 100 basi, farina/acqua/sale/olio/lievito devono venire **solo da quei calcoli**, con possibilità di usare più farine in percentuale.
-- In **Produzione → Calcolatore impasto**: panielli = quantità basi, peso paniello default 280 g, idratazione default 63%, sale g/L, **olio g/L** (i "grassi" del file sono olio, collegato all'ingrediente olio con Usa/Non usato e scelta lotti/kg usati/persi), ore lievitazione, ore frigo, teglia, temperatura. Formule e validazioni identiche al file; output forza W, farina totale, acqua, sale, olio, lievito (stessi arrotondamenti del file).
+- In **Produzione → Calcolatore impasto**: panielli = quantità basi, peso paniello default 280 g, idratazione default 63%, sale g/L, **olio g/L** (i "grassi" del file sono olio, collegato all'ingrediente olio con Usa/Non usato e scelta lotti/kg usati/persi), ore lievitazione, ore frigo, temperatura (opzione teglia rimossa su richiesta di Massimo). Formule e validazioni identiche al file; output forza W, farina totale, acqua, sale, olio, lievito (stessi arrotondamenti del file).
 - **Pasta di riporto: NO** per precisa indicazione di Massimo — nascosta dal flusso, sempre 0 nel calcolo, nessuna selezione/scarico.
 - **Blend farine**: più farine ingredienti con percentuale ciascuna, totale selezionate obbligatorio **100%** (blocco salvataggio se diverso), farina totale ripartita in proporzione; ogni farina ha Usa/Non usato, scelta lotti multipla, kg usati/persi. Aggiungi farina al blend dal calcolatore.
 - Acqua/sale/olio/lievito collegabili all'ingrediente corrispondente (menu nel calcolatore), selezionabili Usa/Non usato con lotti; gli altri ingredienti ricetta/extra (es. busta/assorbitore) restano per base come prima.
@@ -769,3 +770,7 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Corretto falso avviso “Migrazione calcolatore non ancora eseguita” quando `product_dough_settings` e `productions.dough_calculation` sono già attivi: la query impostazioni ordinava anche per `id`, colonna assente perché la chiave primaria è `product_id`.
 - Il caricamento non richiede più l’ordinamento secondario per `id` su `product_dough_settings`; l’indicatore si attiva solo per errori specifici di tabella/colonna mancante (codici PostgREST/Postgres), non per RLS, rete o altri errori di query.
 - Salvataggi impostazioni/produzione riprovano anche con indicatore precedente e lo azzerano al successo; se manca una sola tra `selected_ingredients` e `dough_calculation`, viene salvata l’altra. Nessuna nuova migrazione.
+
+### Rimozione opzione Teglia 31/12/2026 (versione 20261231-produzione7)
+- Rimossa l'opzione **In teglia** da UI, etichette e salvataggi del calcolatore impasto; il calcolo usa sempre la temperatura ambiente senza compensazione teglia.
+- Compatibilità: produzioni e impostazioni vecchie contenenti `pan` vengono aperte ignorando quel valore e ricalcolate senza teglia; al nuovo salvataggio `pan` non viene più scritto.

@@ -1214,7 +1214,6 @@ button:disabled{cursor:wait;opacity:.62}
 .dough-grid,.dough-roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
 .dough-grid label,.dough-roles label{display:grid;gap:6px;font-weight:800}
 .dough-grid input,.dough-roles select{min-height:52px;padding:10px;border-radius:12px;font-size:1.05rem;font-weight:800;width:100%}
-.dough-pan{align-content:end;min-height:52px}
 .dough-outputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:14px}
 .dough-outputs span{padding:10px;border-radius:12px;background:rgba(128,128,128,.12);display:grid;gap:2px}
 .dough-outputs strong{font-size:1.25rem}
