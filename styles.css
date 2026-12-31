@@ -1147,3 +1147,22 @@ button:disabled{cursor:wait;opacity:.62}
 .prod-card{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px;border:1px solid rgba(128,128,128,.35);border-radius:14px}
 .prod-card-actions{display:flex;flex-wrap:wrap;gap:6px}.prod-card-actions button{min-height:44px}
 @media(max-width:640px){.prod-qty{grid-template-columns:44px 44px 1fr 44px 44px}.prod-qty input{font-size:1.7rem}.prod-lot{grid-template-columns:1fr 1fr 1fr;font-size:.85rem}.prod-advanced-grid,.prod-recipe{grid-template-columns:1fr}.prod-actions{grid-template-columns:1fr}.prod-waste{margin-left:0}}
+.prod-ing-wrap{display:grid;gap:0}
+.prod-mode{display:inline-block;font-size:.72rem;font-weight:800;padding:2px 8px;border-radius:999px;background:rgba(34,197,94,.16);color:#15803d;vertical-align:middle}
+.prod-mode.manual{background:rgba(201,162,39,.22);color:#8a6d00}
+.prod-warn{color:#b45309;font-weight:800}
+.prod-choose{min-height:44px;margin-top:6px;font-weight:800}
+.prod-lot-picker{border:1px solid rgba(128,128,128,.35);border-top:0;border-radius:0 0 14px 14px;padding:10px;display:grid;gap:8px;background:rgba(128,128,128,.06)}
+.prod-lot-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.prod-lot-tools button{min-height:44px}
+.prod-lot-row{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:10px;border:1px solid rgba(128,128,128,.3);border-radius:12px}
+.prod-lot-row.selected{border-color:#c9a227;background:rgba(201,162,39,.12)}
+.prod-lot-row.unusable{opacity:.55}
+.prod-lot-check{display:flex;gap:10px;align-items:center;min-height:48px;cursor:pointer}
+.prod-lot-check input{width:26px;height:26px;flex:0 0 auto}
+.prod-lot-check small{display:block;opacity:.78}
+.prod-lot-qty{display:grid;grid-template-columns:auto 96px auto;gap:6px;align-items:center;font-weight:700}
+.prod-lot-qty input{width:96px;padding:10px;border-radius:10px;text-align:right;font-size:1rem}
+.prod-lot-total{margin:2px 0;font-weight:700}
+.prod-lot-total.ok{color:#15803d}.prod-lot-total.warn{color:#b45309}
+@media(max-width:640px){.prod-ing{grid-template-columns:14px 1fr}.prod-ing-qty{grid-column:2;text-align:left}.prod-lot-row{grid-template-columns:1fr}.prod-lot-qty{grid-template-columns:auto 1fr auto}.prod-lot-qty input{width:100%}}

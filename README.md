@@ -490,7 +490,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-produzione1`.
+Versione frontend/cache: `20261231-produzione2`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -719,3 +719,9 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Ingredienti calcolati da ricetta per base (preset Classica farina 0,167 kg, acqua 0,105 kg, sale 0,005 kg, lievito 0,002 kg, assorbitore/busta 1 pz; additivi non preimpostati) con semaforo verde/giallo/rosso, lotto fornitore FEFO e disponibilità. Ricetta modificabile in «Dettagli e ricetta», salvata sul dispositivo (localStorage), nessuna migrazione.
 - Fasi facoltative con timer (Impasto/Lievitazione/Forno/Confezionamento) salvate nelle note; azioni in pochi tocchi: Completa e carica lotto / Avvia / Pianifica. Al completamento scarico ingredienti automatico FEFO (disattivabile), con conferma se insufficienti; nessun doppio scarico se consumi già registrati.
 - Storico a schede con Modifica/Completa nella stessa schermata, Ingredienti manuali ed Elimina admin con conferma forte invariati.
+
+### Scelta lotti materie prime in Produzione 31/12/2026 (versione 20261231-produzione2)
+- Per ogni ingrediente, default **Automatico FEFO**: usa prima il lotto in scadenza e, se non basta, ripartisce automaticamente sui lotti successivi.
+- Pulsante **Scegli lotti** (dettagli collassati): elenco lotti fornitore con fornitore, scadenza e disponibilità; lotti scaduti/esauriti visibili ma non selezionabili. **Scegli io i lotti** parte dalla ripartizione FEFO modificabile: selezione multipla con checkbox e quantità esatta da ciascun lotto, **Ripartisci automaticamente** per adeguare alla quantità prodotta, **Torna automatico FEFO** per annullare la scelta manuale.
+- Totale selezionato vs necessario sempre visibile, con avvisi **Mancano/Eccesso** e blocco se una quantità supera la giacenza o il lotto è scaduto; al completamento conferma esplicita se selezionato insufficiente o in eccesso.
+- Al completamento scarica esattamente i lotti/quantità selezionati tramite `consume_ingredient_lot` e `production_ingredient_usages` (tracciabilità lotto basi → lotti fornitore invariata); anti doppio scarico: consumi già registrati per la produzione vengono sottratti lotto per lotto, quindi una ripresa dopo errore parziale scarica solo il residuo. Nessuna migrazione necessaria.
