@@ -1,6 +1,11 @@
-const CACHE = 'menja-i-mut-v20261230-memoria-database1';
-const ASSETS = ['./','./index.html','./styles.css?v=20261230-memoria-database1','./app.js?v=20261230-memoria-database1','./config.js?v=20261230-memoria-database1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
-self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => Promise.allSettled(ASSETS.map(a => c.add(a)))).then(() => self.skipWaiting())));
+const CACHE = 'menja-i-mut-v20261230-audit1';
+const ASSETS = ['./','./index.html','./styles.css?v=20261230-audit1','./app.js?v=20261230-audit1','./config.js?v=20261230-audit1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
+self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(async c => {
+  const core = ASSETS.slice(0, 6); // guscio app: se manca, meglio non attivare una cache rotta
+  const optional = ASSETS.slice(6);
+  await Promise.all(core.map(a => c.add(a)));
+  await Promise.allSettled(optional.map(a => c.add(a)));
+}).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);

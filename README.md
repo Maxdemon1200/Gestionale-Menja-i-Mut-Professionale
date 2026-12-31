@@ -2,7 +2,7 @@
 
 Web app PWA statica per **Menja i Mut — Pizza Lab**, pensata per essere pubblicata gratis con:
 
-- **GitHub Pages** oppure **Vercel Hobby** per il frontend;
+- **Cloudflare Pages** (link clienti scelto) oppure GitHub Pages/Vercel Hobby per il frontend;
 - **Supabase Free** per database PostgreSQL, autenticazione, Row Level Security (RLS) e realtime.
 
 Obiettivo di sicurezza: **l’amministratore vede tutto; ogni cliente approvato vede solo ordini, consegne/ritiri, fatture, pagamenti e chat collegati al proprio `customer_id`.**
@@ -61,7 +61,7 @@ gestionale-menja-i-mut-web/
 
 Se `config.js` è vuoto, l’app parte in **demo locale**:
 
-- pulsanti “Demo amministratore” e “Demo cliente”;
+- pulsanti “Demo amministratore”, “Demo azienda” e “Demo privato”;
 - dati salvati solo nel `localStorage` del browser;
 - utile per provare interfaccia e flussi;
 - **non** è la modalità sicura multiutente.
@@ -96,9 +96,7 @@ Lo schema crea anche:
 In Supabase:
 
 1. **Authentication → Providers → Email**: abilita email/password.
-2. Decidi se richiedere conferma email:
-   - consigliata per uso reale;
-   - se attiva, il cliente deve confermare l’email prima di accedere.
+2. Conferma email: per Menja i Mut è **disattivata** per scelta di Massimo; il cancello è l’approvazione admin. Non riattivarla senza avvisare i clienti, altrimenti account approvati possono restare bloccati.
 3. **Authentication → URL Configuration**:
    - imposta **Site URL** con l’URL pubblico finale, es. `https://tuonome.github.io/gestionale-menja-i-mut/`;
    - aggiungi lo stesso URL in **Redirect URLs**.
@@ -487,16 +485,16 @@ Correzioni incluse nella stessa migrazione `20261227_audit_migliorie.sql` (da es
 - **Chat:** cliente può modificare solo `read_at`; corpo massimo 2.000 caratteri.
 - **Mobile/UX:** modali sopra header/bottom-nav, selettore cliente in chat admin su telefono, niente modalità demo se la libreria dati non si carica (schermata errore con Riprova), avvio con gestione errori, liste ordinate dalla più recente, guard anti-sovrapposizione caricamenti con banner se dati non aggiornati, navigazione con scroll in alto e hash `#sezione`, approvazione controllata automaticamente, icone PWA quadrate PNG (180/192/512/maskable) derivate dal logo originale con margine nero, service worker più robusto, CSV protetti da formula injection.
 
-Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API da clienti approvati (serve vista/colonne limitate); scadenza punti Fidelity non automatica senza cron; backup JSON limitato alle righe caricate (max 2.000/tabella) e senza ripristino Supabase; reset password senza schermata dedicata di impostazione nuova password; password movimenti magazzino solo protezione interfaccia.
+Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API da clienti approvati (serve vista/colonne limitate); backup JSON limitato alle righe caricate (max 2.000/tabella), senza account Auth e senza ripristino Supabase; password movimenti magazzino solo protezione interfaccia.
 
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261227-classica1`.
+Versione frontend/cache: `20261230-audit1`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
-File da pubblicare su GitHub Pages: `index.html`, `app.js`, `config.js`, `sw.js`, `README.md`, `.gitignore`, `supabase/schema.sql`, `supabase/config.toml`, `supabase/functions/send-push/index.ts`, `supabase/migrations/20261227_web_push.sql`.
+File da pubblicare: tutto il contenuto del repository **tranne** `.push-secrets.local.json` e file `.env*` (inclusi `index.html`, `styles.css`, `app.js`, `config.js`, `manifest.webmanifest`, `sw.js`, `assets/*`, `README.md`, `supabase/schema.sql`, `supabase/config.toml`, `supabase/functions/send-push/index.ts`, `supabase/migrations/*.sql`).
 
 **Non pubblicare mai** `.push-secrets.local.json`: contiene VAPID privata e segreto webhook ed è escluso da `.gitignore`.
 
@@ -686,3 +684,17 @@ Massimo viene avvisato prima che la memoria del database arrivi al limite. In **
 Controllo automatico giornaliero alle **08:00 Europe/Rome** tramite pg_cron. Al superamento di **70%, 85% o 95%** Massimo riceve notifica admin in Dashboard/Avvisi, Web Push e, ad app aperta, allarme con **2 sirene**; anti-duplicato per soglia/mese (`storage_key`), così arriva al massimo un avviso per soglia al mese. Se più soglie vengono saltate insieme, solo la più alta resta non letta e fa partire push/allarme. I consigli compaiono solo quando servono: al 70% controllo tabelle e preparazione archiviazione/paginazione; all'85% backup, archiviazione/pulizia storico e paginazione, piano a pagamento solo se serve davvero; al 95% intervento immediato e valutazione piano prima del blocco.
 
 Backend gratuito: migrazione idempotente `supabase/migrations/20261230_monitoraggio_memoria_database.sql`, da eseguire una volta in Supabase SQL Editor. Aggiunge RPC sicura solo admin `admin_database_storage_status`, chiavi anti-duplicato sulle notifiche, funzioni di controllo e job pg_cron `menja-database-storage-daily`; all'attivazione fa subito un controllo e avvisa se una soglia è già superata. Test sicuro solo admin senza scrivere: `select public.admin_test_database_storage_alerts(true);`. Verifica cron: `select jobname,schedule,active from cron.job where jobname='menja-database-storage-daily';`.
+
+
+### Audit anomalie 30/12/2026 (versione 20261230-audit1)
+
+Controllo completo codice/SQL/RLS/mobile/backup. Correzioni sicure applicate localmente:
+
+- **Approvazione clienti:** stessa ambiguità `customer_type` già vista nel completamento dati era presente anche in `approve_profile_with_price`; variabile rinominata `v_customer_type` in schema, migrazione collegamento e nuova migrazione `supabase/migrations/20261230_audit_anomalie.sql` (da eseguire una volta in Supabase).
+- **Push:** endpoint accettati solo dai provider noti (Google FCM, Mozilla, Apple, Windows); niente INSERT/UPDATE diretti su `push_subscriptions` (solo RPC `claim_push_subscription` + lettura/cancellazione proprie).
+- **Chat/notifiche/ordini:** cliente aggiorna solo `read_at`; riferimenti chat solo a propri ordini/lotti/Club; annullamento ordine cliente non può alterare totale/data/cliente.
+- **Fidelity/Club:** cron giornaliero `menja-fidelity-club-daily` per scadenza punti e refresh Club; timezone database `Europe/Rome` per date intorno a mezzanotte.
+- **Ordini/lotti/scheda:** profilo approvato senza scheda non può ordinare per altri (`is distinct from`); ricalcolo totali cliente consentito con whitelist (annullamento solo stato); allocazioni limitate alla quantità del singolo prodotto anche in UI; lotti scaduti non assegnabili; consumo ingredienti solo >0 con avviso scadenza; cliente disattivato bloccato in app; push scollegate localmente se il logout non riesce a rimuoverle dal server; banner globale se dati troncati a 2.000 righe; escaping card/avvisi dashboard. Scheda cliente: account non approvato non la modifica e data di nascita già registrata non è spostabile dal cliente (correzione admin).
+- **Frontend:** schermata dedicata nuova password dopo reset; backup JSON avvisa se movimenti magazzino bloccati/troncati e dichiara completezza; polling completo ogni 60 secondi (realtime resta immediato) per risparmiare banda gratuita; fingerprint dati su tutte le righe; CSV protetti anche con spazi iniziali; service worker non attiva cache senza guscio app.
+
+Limiti residui prioritari: paginazione/finestra temporale oltre 2.000 righe (chat, notifiche, HACCP, movimenti, storico), costi prodotto leggibili da clienti approvati via API, backup completo paginato lato server con procedura di ripristino provata, libreria Supabase CDN da fissare a versione esatta/SRI o copiare nel repo, test automatici/CI assenti.

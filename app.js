@@ -15,6 +15,7 @@ let dataTruncatedTables = [];
 let databaseStorageStatus=null, databaseStorageLoading=false, databaseStorageError='', databaseStorageFetchedAt=0;
 let loadInFlight=false, loadQueued=false, dataLoadError='', authDraft={}, completeDataDraft=null, completeDataError='';
 let deferredInstallPrompt = null;
+let passwordRecoveryMode=false;
 let pushStatus = 'unknown';
 let pushBusy = false;
 let pushSyncProfileId = null;
@@ -228,6 +229,7 @@ function alarmTypeForNotification(n){
   if(/registrazione|da approvare/.test(text)) return 'registrazione';
   if(/messaggio|chat/.test(text)) return 'chat';
   if(/compleanno/.test(text)) return 'compleanno';
+  if(/memoria database|spazio database/.test(text)) return 'memoria';
   if(/menja club/.test(text)) return 'menja-club';
   if(/domani|promemoria/.test(text)) return 'promemoria';
   return 'generale';
@@ -463,7 +465,7 @@ function pricePreviewHtml(type,product,customRaw,discountRaw){
     const sel=normalizedPriceSelection(list,customRaw,discountRaw);
     const suffix=type==='azienda'?' + IVA':'';
     if(sel.custom_unit_price===null) return `<strong>${euro(list)}${suffix}</strong> a base · listino standard`;
-    return `<strong>${euro(sel.unit)}${suffix}</strong> a base · listino ${euro(list)}${suffix} · sconto ${String(sel.discount_percent).replace('.',',')}% · risparmio ${euro(list-sel.unit)} a base`;
+    return sel.discount_percent>=0?`<strong>${euro(sel.unit)}${suffix}</strong> a base · listino ${euro(list)}${suffix} · sconto ${String(sel.discount_percent).replace('.',',')}% · risparmio ${euro(list-sel.unit)} a base`:`<strong>${euro(sel.unit)}${suffix}</strong> a base · prezzo personalizzato superiore al listino ${euro(list)}${suffix}`;
   }catch(e){ return esc(e.message); }
 }
 const MENJA_CLUB_DEFAULTS = {menja_club_enabled:true,menja_club_price:5,menja_club_double_points_days:30,menja_club_points_multiplier:2,menja_club_membership_days:365,menja_club_welcome_voucher_days:90,menja_club_birthday_voucher_days:30};
@@ -647,10 +649,12 @@ async function refresh(silent=false){
 
 /* ---------- Auth ---------- */
 function dataFingerprint(){
-  return TABLES.map(t=>{
-    const rows=state[t]||[]; const first=rows[0]||{}; const last=rows[rows.length-1]||{};
-    return [t,rows.length,first.id||'',first.updated_at||first.created_at||'',last.id||'',last.updated_at||last.created_at||'',last.read_at||'',last.status||'',last.quantity_available??'',last.points_balance??''].join(':');
-  }).join('|')+'|chat:'+unreadChat()+'|notif:'+unreadNotifications();
+  // Hash leggero di tutte le righe: rileva anche modifiche "in mezzo" alla tabella,
+  // non solo prima/ultima riga. I dati sono già in memoria, nessun traffico extra.
+  let hash=2166136261;
+  const mix=text=>{ for(let i=0;i<text.length;i++){ hash^=text.charCodeAt(i); hash=Math.imul(hash,16777619); } };
+  for(const t of TABLES){ mix(t); mix(JSON.stringify(state[t]||[])); }
+  return (hash>>>0).toString(16)+'|chat:'+unreadChat()+'|notif:'+unreadNotifications();
 }
 async function init(){
   installAdminAlarmUnlock();
@@ -668,7 +672,7 @@ async function init(){
     });
     navigator.serviceWorker.register('sw.js').then(()=>updatePushButtons()).catch(()=>{});
   }
-  const initialHash=(location.hash||'').replace('#',''); if(initialHash) section=initialHash;
+  const initialHash=(location.hash||'').replace('#',''); if(/(^|&)type=recovery(&|$)/.test(initialHash)) passwordRecoveryMode=true; else if(initialHash) section=initialHash;
   window.addEventListener('hashchange',()=>{const h=(location.hash||'').replace('#',''); if(h&&h!==section){section=h; if(profile?.approved){render(); window.scrollTo(0,0);}}});
   if(CONFIGURED && !HAS_SUPABASE){
     app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut"><h1>Connessione non disponibile</h1><p class="muted">Non riesco a caricare il servizio dati. Controlla la connessione internet: nessun dato è stato inserito o modificato.</p><button class="primary" style="width:100%" onclick="location.reload()">Riprova</button></section></main>`;
@@ -679,7 +683,7 @@ async function init(){
       const {data:{session}} = await sb.auth.getSession();
       user=session?.user||null;
       if(user) await refresh(false); else renderAuth();
-      sb.auth.onAuthStateChange(async (event,session)=>{ if(event==='TOKEN_REFRESHED'||event==='INITIAL_SESSION') return; user=session?.user||null; if(user){ if(!isInteracting()) await refresh(false); } else {profile=null;renderAuth();} });
+      sb.auth.onAuthStateChange(async (event,session)=>{ if(event==='PASSWORD_RECOVERY'){ passwordRecoveryMode=true; user=session?.user||null; renderPasswordRecovery(); return; } if(event==='TOKEN_REFRESHED'||event==='INITIAL_SESSION') return; user=session?.user||null; if(user){ if(!isInteracting()) await refresh(false); } else {profile=null;renderAuth();} });
     } else {
       loadDemo();
       if(profile) render(); else renderAuth();
@@ -690,7 +694,7 @@ async function init(){
     return;
   }
   clearInterval(pollTimer);
-  pollTimer=setInterval(async()=>{ if(user && profile && !profile.approved && !document.hidden && navigator.onLine!==false){ try{await refresh(false);}catch(_){} return; } if(user && profile?.approved && !document.hidden && navigator.onLine!==false) { const before=unreadChat(); const beforeFp=dataFingerprint(); await loadData(); const changed=dataFingerprint()!==beforeFp; if(unreadChat()>before&&!isAdmin()) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); if(changed && !isInteracting()) render(); else if(changed) updateBadges(); } },20000);
+  let lastFullPollAt=0; pollTimer=setInterval(async()=>{ if(user && profile && !profile.approved && !document.hidden && navigator.onLine!==false){ try{await refresh(false);}catch(_){} return; } if(user && profile?.approved && !document.hidden && navigator.onLine!==false && Date.now()-lastFullPollAt>=60000) { lastFullPollAt=Date.now(); const before=unreadChat(); const beforeFp=dataFingerprint(); await loadData(); const changed=dataFingerprint()!==beforeFp; if(unreadChat()>before&&!isAdmin()) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); if(changed && !isInteracting()) render(); else if(changed) updateBadges(); } },20000);
 }
 
 function isValidCustomerPhone(value){
@@ -863,6 +867,32 @@ async function solicitMissingData(customerId){
   }catch(err){ toast(friendlyError(err)); }
 }
 
+
+function renderPasswordRecovery(error=''){
+  sidebarWasOpen=false;
+  app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut"><span class="eyebrow">Recupero password</span><h1>Imposta una nuova password</h1><p>Scegli una password di almeno 8 caratteri per il tuo account Menja i Mut.</p></div>
+  ${error?`<div class="notice error">${esc(error)}</div>`:''}
+  <form id="passwordRecoveryForm" class="form">
+    <label>Nuova password<input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+    <label>Ripeti nuova password<input name="password_confirm" type="password" required minlength="8" autocomplete="new-password"></label>
+    <button class="primary">Salva nuova password</button>
+  </form></section></main>`;
+  $('#passwordRecoveryForm').onsubmit=async e=>{
+    e.preventDefault(); const f=new FormData(e.target);
+    const password=String(f.get('password')||''), confirmPassword=String(f.get('password_confirm')||'');
+    if(password.length<8) return renderPasswordRecovery('La password deve avere almeno 8 caratteri.');
+    if(password!==confirmPassword) return renderPasswordRecovery('Le due password non coincidono.');
+    const btn=e.target.querySelector('button.primary'); if(btn){ if(btn.disabled) return; btn.disabled=true; btn.textContent='Salvataggio…'; }
+    try{
+      const {error}=await sb.auth.updateUser({password});
+      if(error) throw error;
+      passwordRecoveryMode=false;
+      history.replaceState(null,'',location.pathname+location.search);
+      toast('Password aggiornata. Ora sei dentro il tuo account.');
+      await refresh(false);
+    }catch(err){ renderPasswordRecovery(friendlyError(err)); }
+  };
+}
 function renderAuth(mode='login',error=''){ sidebarWasOpen=false;
   app.innerHTML = `<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><span class="eyebrow">Pizza Lab · Alghero</span><h1>Benvenuto in Menja i Mut</h1><p>Ordina le tue basi precotte, segui ogni ordine e parla direttamente con noi.</p><div class="auth-perks"><span>Base Ø 30 cm</span><span>Pronta da condire</span><span>Area personale sicura</span></div></div>
     ${!HAS_SUPABASE?'<div class="notice"><strong>Modalità demo locale:</strong> Supabase non è ancora configurato in config.js. I dati restano solo in questo browser.</div>':''}
@@ -919,7 +949,7 @@ async function logout(){
   stopAdminAlarm(true); alarmBaselineReady=false;
   closeModal();
   lockWarehouseMovements(false);
-  try{ await releasePushAssociation(); }catch(err){ console.warn('Scollegamento push',err); }
+  try{ await releasePushAssociation(); }catch(err){ console.warn('Scollegamento push',err); try{ const sub=await currentPushSubscription(); if(sub) await sub.unsubscribe(); }catch(_){} pushStatus='inactive'; }
   try{ if(HAS_SUPABASE) await sb.auth.signOut(); }catch(err){ console.warn('Logout Supabase',err); }
   if(realtimeChannel){ try{ await sb.removeChannel(realtimeChannel); }catch(_){} realtimeChannel=null; }
   localStorage.removeItem('menja-demo-profile');
@@ -983,7 +1013,7 @@ async function syncPushSubscription(force=false){
 async function releasePushAssociation(){
   if(!HAS_SUPABASE || !profile?.id) return;
   const subscription=await currentPushSubscription().catch(()=>null);
-  if(subscription) await sb.from('push_subscriptions').delete().eq('endpoint',subscription.endpoint).eq('profile_id',profile.id);
+  if(subscription){ const {error}=await sb.from('push_subscriptions').delete().eq('endpoint',subscription.endpoint).eq('profile_id',profile.id); if(error) throw error; }
   pushSyncProfileId=null;
 }
 async function enableNotifications(){
@@ -1081,12 +1111,14 @@ function enhanceResponsiveTables(root=document){
 function updateBadges(){ document.querySelectorAll('[data-section=chat] .badge').forEach(b=>b.textContent=unreadChat()); }
 function render(){
   rememberSidebarScroll();
+  if(passwordRecoveryMode) return renderPasswordRecovery();
   if(!profile) return renderAuth();
   if(needsCustomerDataCompletion()) return renderCompleteCustomerData();
   if(!profile.approved){
     app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut"><span class="eyebrow">Grazie per la registrazione</span><h1>Account in attesa di approvazione</h1></div><p class="muted">La registrazione è stata ricevuta. Menja i Mut deve approvare il tuo account prima che tu possa vedere catalogo, ordini e chat.</p>
     <div class="row"><button class="primary" onclick="refresh()">Controlla approvazione</button><button onclick="enableNotifications()"><span data-push-label>Attiva notifiche push</span></button>${logoutButton('logout-btn')}</div><p class="muted">Attiva le push ora: ti avviseremo quando l’account sarà approvato.</p><p class="muted">Se sei stato appena approvato, premi “Controlla approvazione” senza registrarti di nuovo.</p></section></main>`; return;
   }
+  if(!isAdmin()&&myCustomer()&&myCustomer().active===false){ app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut"><span class="eyebrow">Account disattivato</span><h1>Area cliente non attiva</h1></div><p class="muted">Il tuo account è stato disattivato da Menja i Mut: non puoi ordinare o chattare finché non viene riattivato.</p><div class="row">${logoutButton('logout-btn')}</div></section></main>`; return; }
   const items=navItems();
   const allowedSections=new Set([...items.map(i=>i[0]),...(isAdmin()?['new-order']:[])]);
   if(!allowedSections.has(section)) section='dashboard';
@@ -1106,7 +1138,7 @@ function render(){
       <div class="topbar"><div><h1>${esc(items.find(i=>i[0]===section)?.[1]||(section==='new-order'?'Nuovo ordine':'Gestionale'))}</h1>
       <p>${isAdmin()?'Controllo completo di Menja i Mut':'Vedi solo ordini, consegne, fatture e chat della tua area'}</p></div>
       <div class="row desktop-actions"><button class="pill" onclick="showNotifications()" aria-label="Apri notifiche">${unreadNotifications()} notifiche</button><button onclick="refresh()">Aggiorna</button></div></div>
-      ${dataLoadError?`<div class="notice error" role="alert" style="margin-bottom:14px">${esc(dataLoadError)} <button class="small" onclick="refresh()">Aggiorna ora</button></div>`:``}<div id="content">${renderSection()}</div>
+      ${dataLoadError?`<div class="notice error" role="alert" style="margin-bottom:14px">${esc(dataLoadError)} <button class="small" onclick="refresh()">Aggiorna ora</button></div>`:``}${isAdmin()&&dataTruncatedTables.length?`<div class="notice" role="alert" style="margin-bottom:14px">⚠ Alcuni dati superano il limite di caricamento (2.000 righe per tabella: ${esc(dataTruncatedTables.join(', '))}): totali, storico e backup possono essere incompleti finché non viene attivata la paginazione.</div>`:``}<div id="content">${renderSection()}</div>
     </main>${bottomNav(items)}</div>`;
   restoreSidebarScroll();
   document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{closeSidebar();section=b.dataset.section;render();window.scrollTo({top:0,behavior:'smooth'});});
@@ -1357,7 +1389,7 @@ function goOrdersPaymentFiltered(payment='da_pagare'){ goOrdersFiltered('tutti',
 function goTodayOrders(){ goOrdersFiltered('tutti',todayISO()); }
 function clickableCard({icon='',title,value,sub='',action,label='',cls=''}){
   const aria=label||`Apri ${title}`;
-  return `<button type="button" class="card clickable-card ${cls}" onclick="${action}" aria-label="${esc(aria)}">${icon?navIcon(icon):''}<span class="clickable-card-body"><span class="clickable-card-title">${title}</span><span class="kpi">${value}</span>${sub?`<span class="muted clickable-card-sub">${sub}</span>`:''}</span><span class="card-chevron" aria-hidden="true">›</span></button>`;
+  return `<button type="button" class="card clickable-card ${esc(cls)}" onclick="${action}" aria-label="${esc(aria)}">${icon?navIcon(icon):''}<span class="clickable-card-body"><span class="clickable-card-title">${esc(title)}</span><span class="kpi">${esc(value)}</span>${sub?`<span class="muted clickable-card-sub">${esc(sub)}</span>`:''}</span><span class="card-chevron" aria-hidden="true">›</span></button>`;
 }
 function openNotificationSection(sectionName){
   stopAdminAlarm(true);
@@ -1393,7 +1425,7 @@ function tomorrowOrdersSection(){
   const bases=rows.reduce((a,o)=>a+state.order_items.filter(i=>i.order_id===o.id).reduce((x,i)=>x+Number(i.quantity||0),0),0);
   return `<section class="section tomorrow-orders"><div class="section-head"><div><span class="eyebrow">Promemoria automatico</span><h2>Avvisi domani</h2><p class="muted">${fmtDateLong(d)} · ${r.enabled?'avviso alle '+esc(r.reminder_time):'promemoria disattivato'} · solo amministratore</p></div><div class="row"><button onclick="orderReminderSettingsForm()">Impostazioni promemoria</button><button class="primary" onclick="goTomorrowOrders()">Apri ordini domani</button></div></div>
   ${orderReminderMigrationMissing?'<div class="notice error">Per attivare notifica e push automatiche esegui la migrazione Supabase <code>20261227_promemoria_ordini_domani.sql</code>.</div>':''}
-  ${rows.length?`<div class="grid">${rows.map(o=>{const qty=state.order_items.filter(i=>i.order_id===o.id).reduce((a,i)=>a+Number(i.quantity||0),0);return clickableCard({icon:'deliveries',title:esc(customerName(o.customer_id)),value:qty+' basi',sub:(o.fulfillment==='consegna'?'Consegna':'Ritiro')+' domani · '+euro(o.total)+' · '+String(o.status).replaceAll('_',' '),action:"goTomorrowOrders()",label:'Apri ordine di domani di '+customerName(o.customer_id),cls:'alert-card'});}).join('')}</div><p class="muted">Totale domani: <strong>${rows.length} ordini · ${bases} basi</strong>.</p>`:'<div class="empty">Nessun ordine per domani.</div>'}</section>`;
+  ${rows.length?`<div class="grid">${rows.map(o=>{const qty=state.order_items.filter(i=>i.order_id===o.id).reduce((a,i)=>a+Number(i.quantity||0),0);return clickableCard({icon:'deliveries',title:customerName(o.customer_id),value:qty+' basi',sub:(o.fulfillment==='consegna'?'Consegna':'Ritiro')+' domani · '+euro(o.total)+' · '+String(o.status).replaceAll('_',' '),action:"goTomorrowOrders()",label:'Apri ordine di domani di '+customerName(o.customer_id),cls:'alert-card'});}).join('')}</div><p class="muted">Totale domani: <strong>${rows.length} ordini · ${bases} basi</strong>.</p>`:'<div class="empty">Nessun ordine per domani.</div>'}</section>`;
 }
 
 /* ---------- Compleanni: solo Menja Club attivi ---------- */
@@ -1501,7 +1533,7 @@ function dashboardAlertItems(){
 function openDashboardAlerts(){
   if(!isAdmin()){ showNotifications(); return; }
   const items=dashboardAlertItems();
-  openModal('Avvisi e cose da fare',`<p class="muted modal-intro">Tocca un avviso per andare subito alla sezione collegata.</p><div class="alert-list">${items.map(item=>`<button type="button" class="alert-row" onclick="closeModal();${item.action}" aria-label="Apri ${esc(item.title)}">${item.logo==='menja-club'?menjaClubLogo('club-logo club-logo-alert',''):navIcon(item.icon)}<span class="alert-row-body"><strong>${item.title}</strong><small>${item.sub}</small></span><span class="alert-row-value">${item.value}</span><span class="card-chevron" aria-hidden="true">›</span></button>`).join('')}
+  openModal('Avvisi e cose da fare',`<p class="muted modal-intro">Tocca un avviso per andare subito alla sezione collegata.</p><div class="alert-list">${items.map(item=>`<button type="button" class="alert-row" onclick="closeModal();${item.action}" aria-label="Apri ${esc(item.title)}">${item.logo==='menja-club'?menjaClubLogo('club-logo club-logo-alert',''):navIcon(item.icon)}<span class="alert-row-body"><strong>${esc(item.title)}</strong><small>${esc(item.sub)}</small></span><span class="alert-row-value">${esc(item.value)}</span><span class="card-chevron" aria-hidden="true">›</span></button>`).join('')}
   <button type="button" class="alert-row" onclick="closeModal();showNotifications()" aria-label="Apri centro notifiche">${navIcon('notifications')}<span class="alert-row-body"><strong>Centro notifiche</strong><small>messaggi e aggiornamenti ricevuti</small></span><span class="alert-row-value">${unreadNotifications()}</span><span class="card-chevron" aria-hidden="true">›</span></button></div>`);
 }
 
@@ -2171,8 +2203,8 @@ function orderAdmin(id){
     </form>
     <hr><h3>Scegli lotto</h3>
     <form id="allocForm" class="form-grid">
-      <label>Lotto disponibile<select name="lot_id" required>${state.lots.filter(l=>Number(l.quantity_available)>0&&l.status!=='bloccato').sort((a,b)=>String(a.expiry_date).localeCompare(String(b.expiry_date))).map(l=>`<option value="${l.id}">${esc(l.code)} · scad. ${fmtDate(l.expiry_date)} · disp. ${l.quantity_available}</option>`).join('')}</select></label>
-      <label>Quantità<input name="quantity" type="number" min="1" value="${Math.max(1,needed-assigned)}" required></label>
+      <label>Lotto disponibile<select name="lot_id" required>${state.lots.filter(l=>Number(l.quantity_available)>0&&l.status==='in_magazzino'&&items.some(i=>i.product_id===l.product_id)).sort((a,b)=>String(a.expiry_date).localeCompare(String(b.expiry_date))).map(l=>`<option value="${l.id}">${esc(l.code)} · ${esc(productName(l.product_id))} · scad. ${fmtDate(l.expiry_date)} · disp. ${l.quantity_available}</option>`).join('')}</select></label>
+      <label>Quantità<input name="quantity" type="number" min="1" step="1" max="${Math.max(1,needed-assigned)}" value="${Math.max(1,needed-assigned)}" required></label>
       <div class="full"><button class="primary">Assegna lotto</button></div>
     </form>
     <section class="section">${table(['Lotto','Scadenza','Quantità','Azioni'],state.lot_allocations.filter(a=>a.order_id===id).map(a=>`<tr><td>${esc(allocationLotCode(a))}${a.source_deleted_at?'<br><span class="muted">snapshot storico</span>':''}</td><td>${fmtDate(allocationLotExpiry(a))}</td><td>${a.quantity}</td><td><button class="small danger" onclick="removeAllocation('${a.id}','${id}')">Rimuovi</button></td></tr>`))}</section>`);
@@ -2180,8 +2212,14 @@ function orderAdmin(id){
   $('#allocForm').onsubmit=async e=>{
     e.preventDefault();const f=new FormData(e.target);const lot=state.lots.find(l=>l.id===f.get('lot_id'));const qty=Number(f.get('quantity'));
     try{
-      if(!lot) throw new Error('Nessun lotto disponibile: completa una produzione.');
-      if(qty>Number(lot.quantity_available)) throw new Error('Quantità superiore alla giacenza del lotto.'); if(lot.expiry_date<todayISO()&&!confirm('Questo lotto risulta scaduto. Assegnarlo comunque?')) return;
+      if(!lot) throw new Error('Nessun lotto disponibile per il prodotto ordinato: completa una produzione.');
+      if(['annullato','consegnato','ritirato'].includes(o.status)) throw new Error('Ordine chiuso: allocazione non consentita.');
+      const orderedForProduct=items.filter(i=>i.product_id===lot.product_id).reduce((a,i)=>a+Number(i.quantity||0),0);
+      const assignedForProduct=state.lot_allocations.filter(a=>a.order_id===id&&(a.product_id_snapshot||state.lots.find(l=>l.id===a.lot_id)?.product_id)===lot.product_id).reduce((a,x)=>a+Number(x.quantity||0),0);
+      if(!orderedForProduct) throw new Error('Il lotto è di un prodotto diverso da quello ordinato.');
+      if(!Number.isInteger(qty)||qty<1) throw new Error('Inserisci una quantità intera maggiore di zero.');
+      if(assignedForProduct+qty>orderedForProduct) throw new Error('Allocazione oltre la quantità ordinata di questo prodotto ('+(orderedForProduct-assignedForProduct)+' residue).');
+      if(qty>Number(lot.quantity_available)) throw new Error('Quantità superiore alla giacenza del lotto.'); if(lot.expiry_date<todayISO()) throw new Error('Questo lotto risulta scaduto: non può essere assegnato.');
       if(HAS_SUPABASE){ await rpcOrFallback('allocate_lot',{p_order_id:id,p_lot_id:lot.id,p_quantity:qty},async()=>{const existing=state.lot_allocations.find(a=>a.order_id===id&&a.lot_id===lot.id); if(existing) await dbUpdate('lot_allocations',existing.id,{quantity:Number(existing.quantity)+qty}); else await dbInsert('lot_allocations',{order_id:id,lot_id:lot.id,quantity:qty,lot_code_snapshot:lot.code,product_id_snapshot:lot.product_id,product_name_snapshot:productName(lot.product_id),production_id_snapshot:lot.production_id,production_date_snapshot:lot.production_date,expiry_date_snapshot:lot.expiry_date}); await dbUpdate('lots',lot.id,{quantity_available:Number(lot.quantity_available)-qty,status:Number(lot.quantity_available)-qty<=0?'esaurito':lot.status});}); await loadData(); }
       else { const existing=state.lot_allocations.find(a=>a.order_id===id&&a.lot_id===lot.id);
         if(existing) await dbUpdate('lot_allocations',existing.id,{quantity:Number(existing.quantity)+qty});
@@ -2482,7 +2520,7 @@ function exportHaccp(){
   }
   download('haccp-menja-i-mut.csv',rows.map(r=>r.map(csvCell).join(';')).join('\n'),'text/csv');
 }
-function csvCell(v){ let t=String(v??''); if(/^[=+\-@\t\r]/.test(t)) t="'"+t; return '"'+t.replaceAll('"','""')+'"'; }
+function csvCell(v){ let t=String(v??''); if(/^\s*[=+\-@]/.test(t)||/^[\t\r]/.test(t)) t="'"+t; return '"'+t.replaceAll('"','""')+'"'; }
 function download(name,content,type='application/json'){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();URL.revokeObjectURL(a.href);
 }
@@ -3316,18 +3354,18 @@ function viewStats(){
 }
 function viewBackup(){
   return `${databaseStorageSection(true)}<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
-  ${dataTruncatedTables.length?`<div class="notice error">Attenzione: alcune tabelle superano 2.000 righe (${esc(dataTruncatedTables.join(', '))}); l’app mostra le più recenti e il backup JSON potrebbe non essere completo. Usa anche i backup Supabase.</div>`:''}<div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
+  ${dataTruncatedTables.length?`<div class="notice error">Attenzione: alcune tabelle superano 2.000 righe (${esc(dataTruncatedTables.join(', '))}); il backup JSON potrebbe non essere completo. Usa anche i backup Supabase.</div>`:''}${HAS_SUPABASE&&!warehouseMovementsUnlocked?'<div class="notice error">Attenzione: i movimenti di magazzino sono bloccati e NON saranno inclusi nel backup JSON. Sbloccali in Magazzino prima di scaricare un backup completo.</div>':''}<div class="notice">Il file JSON contiene dati personali e aziendali in chiaro: conservalo in un luogo sicuro, fuori dal telefono. Non include password/account di accesso e non si ripristina automaticamente su Supabase.</div><div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
   <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity e il Menja Club sono visibili solo ai clienti privati e solo per i propri punti, richieste e buoni; le aziende sono bloccate in interfaccia, RLS e funzioni database; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
 }
-function exportBackup(){ download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261227-menja-club-logo1',truncated_tables:dataTruncatedTables,state},null,2)); }
+function exportBackup(){ const omitted=HAS_SUPABASE&&!warehouseMovementsUnlocked?['stock_movements']:[]; if(omitted.length&&!confirm('I movimenti di magazzino sono bloccati e NON saranno inclusi. Scaricare comunque un backup incompleto?')) return; download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261230-audit1',truncated_tables:dataTruncatedTables,omitted_tables:omitted,complete:!dataTruncatedTables.length&&!omitted.length,state},null,2)); }
 async function installApp(){
   if(deferredInstallPrompt){ deferredInstallPrompt.prompt(); await deferredInstallPrompt.userChoice.catch(()=>null); deferredInstallPrompt=null; return; }
   toast('Per installarla: menu del browser → Aggiungi a schermata Home / Installa app.');
 }
 async function importBackup(e){
   const file=e.target.files[0]; if(!file) return;
-  const data=JSON.parse(await file.text()); state=data.state||data; saveDemo(); toast('Backup demo ripristinato.'); render();
+  try{ const data=JSON.parse(await file.text()); const incoming=data.state||data; if(!incoming||typeof incoming!=='object'||!Array.isArray(incoming.customers)||!Array.isArray(incoming.products)) throw new Error('File backup non valido'); const seed=demoSeed(); state={...seed}; for(const t of TABLES) state[t]=Array.isArray(incoming[t])?incoming[t]:(seed[t]||[]); saveDemo(); toast('Backup demo ripristinato.'); render(); }catch(err){ toast('Ripristino non riuscito: '+friendlyError(err)); }
 }
 
 /* ---------- Modali e form ---------- */
@@ -4064,10 +4102,12 @@ Questa operazione non è annullabile.`)) return;
 function usageForm(productionId){
   genericForm('Ingredienti usati in produzione',[
     {name:'ingredient_lot_id',label:'Lotto ingrediente',type:'select',options:state.ingredient_lots.filter(l=>Number(l.quantity_available)>0).map(l=>{const i=state.ingredients.find(x=>x.id===l.ingredient_id);return{value:l.id,label:`${i?.name||'Ingrediente'} · ${l.supplier_lot_code} · disp. ${l.quantity_available} ${i?.unit||''}`};})},
-    {name:'quantity_used',label:'Quantità usata',type:'number',step:'0.001',required:true}
+    {name:'quantity_used',label:'Quantità usata',type:'number',step:'0.001',min:'0.001',required:true}
   ],null,async v=>{
     const lot=state.ingredient_lots.find(l=>l.id===v.ingredient_lot_id);
     if(!lot) throw new Error('Nessun lotto ingrediente disponibile.');
+    if(!Number.isFinite(Number(v.quantity_used))||Number(v.quantity_used)<=0) throw new Error('Inserisci una quantità usata maggiore di zero.');
+    if(lot.expiry_date&&lot.expiry_date<todayISO()&&!confirm('Questo lotto ingrediente risulta scaduto. Registrarne comunque il consumo?')) return;
     if(v.quantity_used>Number(lot.quantity_available)) throw new Error('Quantità superiore alla giacenza del lotto.');
     if(HAS_SUPABASE){ await rpcOrFallback('consume_ingredient_lot',{p_production_id:productionId,p_ingredient_lot_id:lot.id,p_quantity:v.quantity_used},async()=>{await dbInsert('production_ingredient_usages',{production_id:productionId,...v}); await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-v.quantity_used});}); await loadData(); }
     else { await dbInsert('production_ingredient_usages',{production_id:productionId,...v}); await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-v.quantity_used}); }
