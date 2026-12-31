@@ -850,3 +850,11 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - **Stampa**: pulsante "Stampa scheda completa" (documento interno con QR + tutti i dati, da non allegare all'etichetta cliente); l'etichetta cliente resta quella completa già esistente con lo stesso QR sicuro; stampa copie QR invariata.
 - QR materia prima: scheda con produzioni che hanno usato quel lotto (data, prodotto, lotto basi apribile, usati/persi) oltre a clienti coinvolti; anche questa solo admin.
 - Nessuna migrazione necessaria; nessun dato reale modificato in fase di implementazione.
+
+### Verifica PC + telefono e nome cliente intero 31/12/2026 (versione 20261231-clienti-nome-intero1)
+
+- **Clienti**: il nome non viene più tagliato con i puntini. Colonna nome più larga su PC, nome a tutta larghezza in prima riga su telefono, font ridotto automaticamente per nomi lunghi/molto lunghi; solo in casi estremi il nome va a capo restando intero, sempre una riga compatta per cliente. Telefono/email/storico restano secondari e abbreviati (`ord.`, `spec.`); su telefono la pillola tipo è nascosta per dare spazio al nome.
+- **PWA/cache**: la libreria Supabase da CDN viene messa in cache dal service worker (avvio anche offline/connessione debole); l'app controlla aggiornamenti al ritorno in primo piano e ricarica da sola quando la nuova versione è attiva, senza interrompere modali o campi in compilazione (in quel caso avvisa).
+- **Telefono**: tab Controlli e QR tutte visibili senza scorrimento laterale nascosto; input sempre ≥16px (niente zoom automatico iOS); altezze chat/modali con `dvh` per non essere tagliate dalla barra del browser.
+- **PC/tablet/orientamento**: layout compatto per finestre basse e telefono in orizzontale, sidebar ridotta su schermi 861–1100px, chat con altezza limitata su monitor grandi.
+- Verifica con harness locale e dati fittizi: tutte le sezioni admin/azienda/privato renderizzate senza `undefined`/`NaN`/ID duplicati; nomi cliente di circa 60 caratteri presenti per intero con classi di riduzione font. Nessun dato reale modificato, nessuna migrazione.

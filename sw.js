@@ -1,15 +1,27 @@
-const CACHE = 'menja-i-mut-v20261231-qr-impasto1';
-const ASSETS = ['./','./index.html','./styles.css?v=20261231-qr-impasto1','./app.js?v=20261231-qr-impasto1','./config.js?v=20261231-qr-impasto1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
+const CACHE = 'menja-i-mut-v20261231-clienti-nome-intero1';
+const CDN_ASSETS = ['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2'];
+const ASSETS = ['./','./index.html','./styles.css?v=20261231-clienti-nome-intero1','./app.js?v=20261231-clienti-nome-intero1','./config.js?v=20261231-clienti-nome-intero1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(async c => {
   const core = ASSETS.slice(0, 6); // guscio app: se manca, meglio non attivare una cache rotta
   const optional = ASSETS.slice(6);
   await Promise.all(core.map(a => c.add(a)));
   await Promise.allSettled(optional.map(a => c.add(a)));
+  await Promise.allSettled(CDN_ASSETS.map(a => c.add(a)));
 }).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.hostname.endsWith('supabase.co') || url.hostname.includes('jsdelivr')) return;
+  if (e.request.method !== 'GET' || url.hostname.endsWith('supabase.co')) return;
+  if (url.hostname === 'cdn.jsdelivr.net') {
+    // Libreria Supabase: cache-first con aggiornamento in background, così
+    // l'app si avvia anche offline o con connessione debole.
+    e.respondWith(caches.open(CACHE).then(async c => {
+      const cached = await c.match(e.request);
+      const network = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; }).catch(() => cached);
+      return cached || network;
+    }));
+    return;
+  }
   e.respondWith(fetch(e.request).then(r => {
     if (r.ok && url.origin === self.location.origin) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
     return r;

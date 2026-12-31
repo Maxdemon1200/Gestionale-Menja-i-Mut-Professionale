@@ -1061,7 +1061,18 @@ async function init(){
       }
       if(e.data?.type==='menja-push-subscription-changed') void syncPushSubscription(true);
     });
-    navigator.serviceWorker.register('sw.js').then(()=>updatePushButtons()).catch(()=>{});
+    navigator.serviceWorker.register('sw.js').then(reg=>{
+      updatePushButtons();
+      // Controlla aggiornamenti al ritorno nell'app: niente più versioni vecchie in cache.
+      const checkUpdate=()=>{ if(!document.hidden) reg.update().catch(()=>{}); };
+      document.addEventListener('visibilitychange',checkUpdate); window.addEventListener('focus',checkUpdate);
+    }).catch(()=>{});
+    let swReloading=false; const hadSwController=Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange',()=>{
+      if(swReloading||!hadSwController) return; // prima installazione: nessun ricaricamento
+      if(isInteracting()){ toast('Aggiornamento pronto: chiudi la finestra aperta o ricarica la pagina per usarlo.'); return; }
+      swReloading=true; location.reload();
+    });
   }
   opsCapturePendingQr();
   const initialHash=(location.hash||'').replace('#',''); if(/(^|&)type=recovery(&|$)/.test(initialHash)) passwordRecoveryMode=true; else if(initialHash) section=initialHash;
@@ -1482,7 +1493,7 @@ function mobilePrimaryItems(items){
 function bottomNav(items){
   const primary=mobilePrimaryItems(items);
   const inPrimary=primary.some(i=>i[0]===section);
-  return `<nav class="bottom-nav" aria-label="Navigazione principale">${primary.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" aria-current="${section===id?'page':'false'}">${navIcon(id)}<span>${shortNavLabel(id,label)}</span>${navBadge(id)?`<span class="badge">${navBadge(id)}</span>`:''}</button>`).join('')}<button class="${!inPrimary?'active':''}" onclick="openMoreMenu()" aria-haspopup="dialog">${navIcon('more')}<span>Altro</span>${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button></nav>`;
+  return `<nav class="bottom-nav" aria-label="Navigazione principale">${primary.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" ${section===id?'aria-current="page"':''}>${navIcon(id)}<span>${shortNavLabel(id,label)}</span>${navBadge(id)?`<span class="badge">${navBadge(id)}</span>`:''}</button>`).join('')}<button class="${!inPrimary?'active':''}" onclick="openMoreMenu()" aria-haspopup="dialog">${navIcon('more')}<span>Altro</span>${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button></nav>`;
 }
 function openMoreMenu(){
   const items=navItems();
@@ -1520,7 +1531,7 @@ function render(){
       <div class="brand"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><h2>Menja i Mut — Pizza Lab</h2>
       <p>${isAdmin()?'Amministratore':esc(myCustomer()?.name||profile.full_name||'Cliente')}</p></div>
       <section class="account-card" aria-label="Account collegato"><div class="account-card-head"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}<span>${esc(accountRole())}</span></div></div>${logoutButton('logout-btn logout-btn-sidebar')}</section>
-      <nav class="nav">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" aria-current="${section===id?'page':'false'}">${navIcon(id)}<span>${label}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}${id==='approvals'&&state.profiles.some(p=>!p.approved)?`<span class="badge">${state.profiles.filter(p=>!p.approved).length}</span>`:''}</button>`).join('')}</nav>
+      <nav class="nav">${items.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" ${section===id?'aria-current="page"':''}>${navIcon(id)}<span>${label}</span>${id==='chat'&&unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}${id==='approvals'&&state.profiles.some(p=>!p.approved)?`<span class="badge">${state.profiles.filter(p=>!p.approved).length}</span>`:''}</button>`).join('')}</nav>
       <div class="form"><button class="sidebar-settings" onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button><button class="sidebar-settings" data-push-test hidden onclick="testPushNotification()">${navIcon('notifications')}<span>Invia push di prova</span></button>${isAdmin()?`<button class="sidebar-settings" onclick="openAdminAlarmSettings()">${navIcon('notifications')}<span>Allarme notifiche</span></button><button class="sidebar-settings" onclick="openDatabaseStorageDetails()">${navIcon('warehouse')}<span>Spazio database${databaseStorageStatus&&Number(databaseStorageStatus.percent)>=70?' · '+formatStoragePercent(databaseStorageStatus.percent):''}</span></button>`:''}</div>
       <p class="muted" style="font-size:.82rem">${HAS_SUPABASE?'Dati protetti da Supabase RLS':'Modalità demo locale'}</p>
     </aside>
@@ -2471,9 +2482,11 @@ function viewCustomers(){
     const active=c.active!==false;
     const secondary=[c.contact_name&&c.contact_name!==c.name?'Referente: '+c.contact_name:'',c.delivery_address||c.address||'',c.vat_number?'P. IVA/CF: '+c.vat_number:'',c.birth_date?'Nascita: '+fmtDate(c.birth_date):''].filter(Boolean).join(' · ');
     const historyText=`${orderCount} ordini · ${euro(spent)} · ultimo ${last?fmtDate(last.created_at):'—'}`;
+    const nameLen=String(c.name||'').length;
+    const nameCls=nameLen>52?' name-xxlong':nameLen>38?' name-xlong':nameLen>26?' name-long':'';
     return `<article class="customer-compact-row ${active?'':'is-inactive'}" aria-label="${esc(c.name)}, ${esc(c.type)}, ${active?'attivo':'non attivo'}">
       <div class="customer-compact-main">
-        <button type="button" class="customer-compact-name" onclick="openCustomer('${c.id}')" title="${esc(secondary||'Apri scheda cliente')}" aria-label="Apri scheda e storico ordini di ${esc(c.name)}">
+        <button type="button" class="customer-compact-name${nameCls}" onclick="openCustomer('${c.id}')" title="${esc(c.name)}${secondary?' · '+esc(secondary):''}" aria-label="Apri scheda e storico ordini di ${esc(c.name)}">
           <span class="customer-status-dot" aria-hidden="true"></span>
           <strong>${esc(c.name)}</strong>
           <span class="customer-type-pill">${esc(c.type)}</span>
@@ -2482,8 +2495,8 @@ function viewCustomers(){
         </button>
         <span class="customer-compact-cell customer-phone" title="${esc(c.phone||'Telefono non indicato')}">${esc(c.phone||'—')}</span>
         <span class="customer-compact-cell customer-email" title="${esc(c.email||'Email non indicata')}">${esc(c.email||'—')}</span>
-        <span class="customer-compact-cell customer-price ${price.hasCustom?'is-custom':''}" title="${esc(priceSummary(c,product))}">${euro(price.unit)}${priceVatSuffix(c)}${price.hasCustom?'<small>speciale</small>':''}</span>
-        <button type="button" class="customer-compact-history" onclick="openCustomer('${c.id}')" title="Apri storico ordini di ${esc(c.name)}" aria-label="Storico ordini di ${esc(c.name)}: ${esc(historyText)}"><strong>${orderCount} ordini</strong><span>${euro(spent)} · ultimo ${last?fmtDate(last.created_at):'—'}</span></button>
+        <span class="customer-compact-cell customer-price ${price.hasCustom?'is-custom':''}" title="${esc(priceSummary(c,product))}">${euro(price.unit)}${priceVatSuffix(c)}${price.hasCustom?'<small title="Prezzo speciale">spec.</small>':''}</span>
+        <button type="button" class="customer-compact-history" onclick="openCustomer('${c.id}')" title="Apri storico ordini di ${esc(c.name)}" aria-label="Storico ordini di ${esc(c.name)}: ${esc(historyText)}"><strong>${orderCount} ord.</strong><span>${euro(spent)} · ${last?fmtDate(last.created_at):'—'}</span></button>
       </div>
       <div class="customer-compact-actions" aria-label="Azioni per ${esc(c.name)}">
         ${customerCompactAction('history','Storico ordini di '+c.name,`openCustomer('${c.id}')`,'is-primary')}

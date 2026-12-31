@@ -1326,3 +1326,77 @@ button:disabled{cursor:wait;opacity:.62}
 .ops-sheet-kv strong{overflow-wrap:anywhere}
 .ops-sheet .table-wrap{overflow-x:auto}
 @media(max-width:640px){.ops-sheet-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ===== Verifica completa PC + telefono 31/12/2026 ===== */
+/* Altezze con dvh: barra del browser mobile e finestre basse non tagliano chat/modali */
+.modal{max-height:92dvh}
+.chat-layout{height:clamp(480px,calc(100dvh - 150px),920px);min-height:0}
+.sidebar{height:100dvh}
+.layout,.auth-wrap{min-height:100dvh}
+@media(max-width:860px){
+  .chat-layout{height:clamp(340px,calc(100dvh - 238px),760px);min-height:0}
+  /* Tab Controlli e QR tutte visibili: niente scorrimento laterale nascosto */
+  .ops-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible;padding:2px 0 10px}
+  .ops-tabs button{min-width:0;padding-inline:6px;white-space:normal;overflow-wrap:break-word}
+  /* Input sempre >=16px su telefono: niente zoom automatico iOS al tocco */
+  input,select,textarea{font-size:max(16px,1em)}
+  .ops-sticky-actions{bottom:calc(96px + env(safe-area-inset-bottom))}
+}
+@media(max-width:430px){.ops-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Telefono in orizzontale / finestre basse: layout compatto, niente tagli */
+@media(max-height:520px) and (min-width:861px){
+  .sidebar{width:230px;padding:12px}
+  .brand img{height:72px}
+  .main{padding:14px 18px}
+  .chat-layout{height:calc(100dvh - 118px)}
+  .modal{max-height:96dvh;padding:14px 18px}
+  .auth-card{padding:16px}.auth-hero .logo{max-height:130px}
+}
+/* Tablet / PC stretto: respiro senza overflow */
+@media(min-width:861px) and (max-width:1100px){
+  .layout{grid-template-columns:232px minmax(0,1fr)}
+  .main{padding:18px}
+  .chat-layout{grid-template-columns:280px minmax(0,1fr)}
+}
+
+/* ===== Clienti: nome sempre completo, una riga per cliente =====
+   Il nome ha priorità: colonna più larga, font ridotto per nomi lunghi,
+   mai ellipsis sul nome (al massimo va a capo restando intero).
+   Telefono/email/storico sono secondari e possono abbreviarsi. */
+.customer-compact-name strong{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:break-word;word-break:normal;hyphens:none;letter-spacing:-.01em}
+.customer-compact-name.name-long strong{font-size:.9rem}
+.customer-compact-name.name-xlong strong{font-size:.82rem}
+.customer-compact-name.name-xxlong strong{font-size:.74rem}
+.customer-compact-name .missing-data-badge{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.68rem;padding:2px 7px}
+@media(min-width:1241px){
+  .customer-compact-main{grid-template-columns:minmax(250px,2.3fr) minmax(112px,.65fr) minmax(118px,.9fr) minmax(86px,.45fr) minmax(138px,.75fr);column-gap:10px}
+  .customer-compact-header{grid-template-columns:minmax(250px,2.3fr) minmax(112px,.65fr) minmax(118px,.9fr) minmax(86px,.45fr) minmax(138px,.75fr) 196px;column-gap:10px}
+  .customer-compact-cell{font-size:.86rem}
+  .customer-compact-history strong{font-size:.86rem}
+  .customer-compact-history span{font-size:.78rem}
+}
+@media(max-width:1240px){
+  /* Nome su due colonne, prezzo a destra; contatti/storico abbreviati sotto */
+  .customer-compact-main{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(84px,auto);grid-template-areas:"name name price" "phone email history";column-gap:10px}
+  .customer-phone{grid-area:phone;padding-left:19px}
+  .customer-email{grid-area:email;padding-left:0}
+  .customer-compact-history{grid-area:history}
+}
+@media(max-width:640px){
+  /* Telefono: nome intero a tutta larghezza in prima riga */
+  .customer-compact-main{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name name" "phone price" "email history";column-gap:9px}
+  .customer-type-pill{display:none}
+  .customer-compact-name{min-height:36px;gap:7px}
+  .customer-compact-name strong{font-size:1rem}
+  .customer-compact-name.name-long strong{font-size:.92rem}
+  .customer-compact-name.name-xlong strong{font-size:.84rem}
+  .customer-compact-name.name-xxlong strong{font-size:.76rem}
+  .customer-phone{padding-left:16px;font-size:.86rem}
+  .customer-email{padding-left:16px;font-size:.8rem}
+  .customer-price{text-align:right}
+  .customer-compact-history{justify-content:flex-end;min-height:32px}
+}
+@media(max-width:360px){
+  .customer-compact-name.name-xxlong strong{font-size:.72rem}
+  .customer-compact-history span{display:none}
+}
