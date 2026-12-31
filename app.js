@@ -539,10 +539,10 @@ function productionStats(id){
     deliveredOrders:new Set(delivered.map(a=>a.order_id)).size};
 }
 function fmtQty(v){ const n=Number(v||0); return Number.isInteger(n)?String(n):String(Math.round(n*1000)/1000).replace('.',','); }
-function ingredientLotUsed(lotId){ return state.production_ingredient_usages.filter(u=>u.ingredient_lot_id===lotId).reduce((a,u)=>a+Number(u.quantity_used||0),0); }
-function ingredientUsed(ingredientId){ const ids=new Set(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId).map(l=>l.id)); return state.production_ingredient_usages.filter(u=>ids.has(u.ingredient_lot_id)||u.ingredient_id_snapshot===ingredientId).reduce((a,u)=>a+Number(u.quantity_used||0),0); }
-function ingredientUsageStats(ingredientId){ const ids=new Set(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId).map(l=>l.id)); const usages=state.production_ingredient_usages.filter(u=>ids.has(u.ingredient_lot_id)); return {usages,used:usages.reduce((a,u)=>a+Number(u.quantity_used||0),0),productions:new Set(usages.map(u=>u.production_id)).size}; }
-function ingredientLotUsageStats(lotId){ const usages=state.production_ingredient_usages.filter(u=>u.ingredient_lot_id===lotId); return {usages,used:usages.reduce((a,u)=>a+Number(u.quantity_used||0),0),productions:new Set(usages.map(u=>u.production_id)).size}; }
+function ingredientLotUsed(lotId){ return state.production_ingredient_usages.filter(u=>u.ingredient_lot_id===lotId).reduce((a,u)=>a+Number(u.quantity_used||0)+Number(u.quantity_lost||0),0); }
+function ingredientUsed(ingredientId){ const ids=new Set(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId).map(l=>l.id)); return state.production_ingredient_usages.filter(u=>ids.has(u.ingredient_lot_id)||u.ingredient_id_snapshot===ingredientId).reduce((a,u)=>a+Number(u.quantity_used||0)+Number(u.quantity_lost||0),0); }
+function ingredientUsageStats(ingredientId){ const ids=new Set(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId).map(l=>l.id)); const usages=state.production_ingredient_usages.filter(u=>ids.has(u.ingredient_lot_id)); return {usages,used:usages.reduce((a,u)=>a+Number(u.quantity_used||0),0),lost:usages.reduce((a,u)=>a+Number(u.quantity_lost||0),0),productions:new Set(usages.map(u=>u.production_id)).size}; }
+function ingredientLotUsageStats(lotId){ const usages=state.production_ingredient_usages.filter(u=>u.ingredient_lot_id===lotId); return {usages,used:usages.reduce((a,u)=>a+Number(u.quantity_used||0),0),lost:usages.reduce((a,u)=>a+Number(u.quantity_lost||0),0),productions:new Set(usages.map(u=>u.production_id)).size}; }
 function snapshotUsage(u,lotId=null){ const l=state.ingredient_lots.find(x=>x.id===(lotId||u.ingredient_lot_id)); const i=state.ingredients.find(x=>x.id===l?.ingredient_id); return {...u,ingredient_lot_id:null,ingredient_id_snapshot:u.ingredient_id_snapshot||i?.id||null,ingredient_name_snapshot:u.ingredient_name_snapshot||i?.name||'Ingrediente eliminato',supplier_snapshot:u.supplier_snapshot||i?.supplier||null,unit_snapshot:u.unit_snapshot||i?.unit||'',supplier_lot_code_snapshot:u.supplier_lot_code_snapshot||l?.supplier_lot_code||'Lotto eliminato',lot_received_date_snapshot:u.lot_received_date_snapshot||l?.received_date||null,lot_expiry_date_snapshot:u.lot_expiry_date_snapshot||l?.expiry_date||null,lot_unit_cost_snapshot:u.lot_unit_cost_snapshot??l?.unit_cost??i?.unit_cost??null,source_deleted_at:u.source_deleted_at||new Date().toISOString()}; }
 function unreadChat(customerId=null){
   if(customerId&&chatSummaries[customerId]) return Number(chatSummaries[customerId].unread_count||0);
@@ -2568,45 +2568,90 @@ function prodDraftInit(){
 function prodSet(k,v){ if(!prodDraft)prodDraftInit(); prodDraft[k]=v; render(); }
 function prodQty(delta){ prodDraft.qty=Math.max(0,(Number(prodDraft.qty)||0)+delta); render(); }
 const prodRound=v=>Math.round((Number(v)||0)*1000)/1000;
+function prodProducedQty(){ return Math.max(0,(Number(prodDraft?.qty)||0)-(Number(prodDraft?.waste)||0)); }
+function prodPickNorm(v){
+  if(v&&typeof v==='object') return {used:prodRound(Math.max(0,Number(v.used??v.qty??0)||0)),lost:prodRound(Math.max(0,Number(v.lost||0)||0)),reason:String(v.reason||'').slice(0,200)};
+  return {used:prodRound(Math.max(0,Number(v)||0)),lost:0,reason:''};
+}
 function prodAutoPicks(r,need){
   const picks={}; let left=prodRound(need);
-  for(const lot of r.lots){ if(left<=0)break; const take=prodRound(Math.min(left,Number(lot.quantity_available))); if(take>0){picks[lot.id]=take; left=prodRound(left-take);} }
+  for(const lot of r.lots){ if(left<=0)break; const take=prodRound(Math.min(left,Number(lot.quantity_available))); if(take>0){picks[lot.id]={used:take,lost:0,reason:''}; left=prodRound(left-take);} }
   return picks;
 }
-function prodSelection(r,need){
+function prodSelection(r,need,existingByLot={}){
   const sel=prodDraft?.lotSelections?.[r.ing.id];
   const manual=sel?.mode==='manual';
   const raw=manual?(sel.picks||{}):prodAutoPicks(r,need);
-  const picks=Object.entries(raw).map(([lotId,qty])=>({lot:r.allLots.find(l=>l.id===lotId),qty:prodRound(qty)})).filter(x=>x.lot&&x.qty>0);
-  const total=prodRound(picks.reduce((a,x)=>a+x.qty,0));
-  const overAvail=picks.filter(x=>x.qty>Number(x.lot.quantity_available)+0.0005||(x.lot.expiry_date&&x.lot.expiry_date<todayISO()));
-  return {manual,picks,total,need:prodRound(need),missing:prodRound(Math.max(0,need-total)),excess:prodRound(Math.max(0,total-need)),overAvail,open:!!sel?.open};
+  const picks=Object.entries(raw).map(([lotId,v])=>{const q=prodPickNorm(v);return {lot:r.allLots.find(l=>l.id===lotId),qty:q.used,used:q.used,lost:q.lost,reason:q.reason,stock:prodRound(q.used+q.lost)};}).filter(x=>x.lot&&(x.used>0||x.lost>0));
+  const totalUsed=prodRound(picks.reduce((a,x)=>a+x.used,0));
+  const totalLost=prodRound(picks.reduce((a,x)=>a+x.lost,0));
+  const totalStock=prodRound(totalUsed+totalLost);
+  const overAvail=picks.filter(x=>x.stock>Number(x.lot.quantity_available)+Number(existingByLot[x.lot.id]?.used||0)+Number(existingByLot[x.lot.id]?.lost||0)+0.0005||(x.used>0&&x.lot.expiry_date&&x.lot.expiry_date<todayISO()));
+  return {manual,picks,total:totalUsed,totalUsed,totalLost,totalStock,need:prodRound(need),missing:prodRound(Math.max(0,need-totalUsed)),excess:prodRound(Math.max(0,totalUsed-need)),overAvail,open:!!sel?.open};
 }
 function prodLotToggleOpen(ingId){ if(!prodDraft.lotSelections)prodDraft.lotSelections={}; const sel=prodDraft.lotSelections[ingId]||(prodDraft.lotSelections[ingId]={mode:'auto',picks:{},open:false}); sel.open=!sel.open; render(); }
-function prodLotManual(ingId){
-  const produced=Math.max(0,(Number(prodDraft.qty)||0)-(Number(prodDraft.waste)||0));
-  const r=prodRecipe(prodDraft.product_id).find(x=>x.ing.id===ingId); if(!r)return;
+function prodLotEnsureManual(ingId,renderAfter=true){
+  const r=prodRecipe(prodDraft.product_id).find(x=>x.ing.id===ingId); if(!r)return null;
   if(!prodDraft.lotSelections)prodDraft.lotSelections={};
-  prodDraft.lotSelections[ingId]={mode:'manual',picks:prodAutoPicks(r,r.per*produced),open:true}; render();
+  let sel=prodDraft.lotSelections[ingId];
+  if(!sel||sel.mode!=='manual'){
+    sel={mode:'manual',picks:prodAutoPicks(r,r.per*prodProducedQty()),open:true};
+    prodDraft.lotSelections[ingId]=sel;
+  }else{
+    sel.open=true;
+    for(const [lotId,v] of Object.entries(sel.picks||{})) sel.picks[lotId]=prodPickNorm(v);
+  }
+  if(renderAfter) render();
+  return sel;
 }
+function prodLotManual(ingId){ prodLotEnsureManual(ingId,true); }
 function prodLotAuto(ingId){ if(!prodDraft.lotSelections)prodDraft.lotSelections={}; prodDraft.lotSelections[ingId]={mode:'auto',picks:{},open:true}; render(); }
-function prodLotRedistribute(ingId){ prodLotManual(ingId); }
-function prodLotCheck(ingId,lotId,checked){
-  const produced=Math.max(0,(Number(prodDraft.qty)||0)-(Number(prodDraft.waste)||0));
+function prodLotRedistribute(ingId){
   const r=prodRecipe(prodDraft.product_id).find(x=>x.ing.id===ingId); if(!r)return;
-  if(!prodDraft.lotSelections?.[ingId]||prodDraft.lotSelections[ingId].mode!=='manual') prodLotManual(ingId);
-  const sel=prodDraft.lotSelections[ingId], lot=r.allLots.find(l=>l.id===lotId); if(!lot)return;
+  const old=prodDraft.lotSelections?.[ingId]?.picks||{};
+  const picks=prodAutoPicks(r,r.per*prodProducedQty());
+  // Mantieni le perdite già scritte: la ripartizione riguarda solo gli usati in produzione.
+  for(const [lotId,v] of Object.entries(old)){ const q=prodPickNorm(v); if(q.lost>0||q.reason){ picks[lotId]=picks[lotId]||{used:0,lost:0,reason:''}; picks[lotId].lost=q.lost; picks[lotId].reason=q.reason; } }
+  if(!prodDraft.lotSelections)prodDraft.lotSelections={};
+  prodDraft.lotSelections[ingId]={mode:'manual',picks,open:true}; render();
+}
+function prodLotCheck(ingId,lotId,checked){
+  const r=prodRecipe(prodDraft.product_id).find(x=>x.ing.id===ingId); if(!r)return;
+  const sel=prodLotEnsureManual(ingId,false), lot=r.allLots.find(l=>l.id===lotId); if(!sel||!lot)return;
   if(!checked) delete sel.picks[lotId];
-  else { const need=prodRound(r.per*produced), total=prodRound(Object.values(sel.picks).reduce((a,v)=>a+Number(v||0),0));
-    sel.picks[lotId]=prodRound(Math.min(Number(lot.quantity_available),Math.max(0,need-total))); }
+  else {
+    const need=prodRound(r.per*prodProducedQty());
+    const totalUsed=prodRound(Object.values(sel.picks).reduce((a,v)=>a+prodPickNorm(v).used,0));
+    const cur=prodPickNorm(sel.picks[lotId]);
+    cur.used=prodRound(Math.min(Math.max(0,Number(lot.quantity_available)-cur.lost),Math.max(0,need-totalUsed)));
+    sel.picks[lotId]=cur;
+  }
   sel.open=true; render();
 }
-function prodLotQty(ingId,lotId,val){
-  if(!prodDraft.lotSelections?.[ingId]) return;
+function prodLotQty(ingId,lotId,kind,val){
+  // Toccare/scrivere nel campo attiva subito la modalità manuale, senza prima cercare un pulsante.
+  const sel=prodLotEnsureManual(ingId,false); if(!sel)return;
   const qty=prodRound(Math.max(0,Number(String(val).replace(',','.'))||0));
-  if(qty>0) prodDraft.lotSelections[ingId].picks[lotId]=qty; else delete prodDraft.lotSelections[ingId].picks[lotId];
-  prodDraft.lotSelections[ingId].open=true; render();
+  const cur=prodPickNorm(sel.picks[lotId]);
+  cur[kind==='lost'?'lost':'used']=qty;
+  if(cur.used>0||cur.lost>0||cur.reason) sel.picks[lotId]=cur; else delete sel.picks[lotId];
+  sel.open=true; render();
 }
+function prodLotStep(ingId,lotId,kind,delta){
+  const sel=prodLotEnsureManual(ingId,false); if(!sel)return;
+  const cur=prodPickNorm(sel.picks[lotId]);
+  const key=kind==='lost'?'lost':'used';
+  cur[key]=prodRound(Math.max(0,cur[key]+delta));
+  if(cur.used>0||cur.lost>0||cur.reason) sel.picks[lotId]=cur; else delete sel.picks[lotId];
+  sel.open=true; render();
+}
+function prodLotReason(ingId,lotId,val){
+  const sel=prodLotEnsureManual(ingId,false); if(!sel)return;
+  const cur=prodPickNorm(sel.picks[lotId]); cur.reason=String(val||'').trim().slice(0,200);
+  if(cur.used>0||cur.lost>0||cur.reason) sel.picks[lotId]=cur; else delete sel.picks[lotId];
+  sel.open=true; render();
+}
+function prodLotStepSize(unit){ const u=String(unit||'').toLowerCase(); if(u==='pz'||u==='pezzi')return 1; if(u==='g')return 10; return 0.1; }
 function prodRecipeEdit(productId,ingId,val){
   const store=prodRecipeStore(); store[productId]=store[productId]||{};
   store[productId][ingId]=Math.max(0,Number(String(val).replace(',','.'))||0);
@@ -2628,23 +2673,46 @@ function prodLotPreview(d){
   let seq=1,code; do{ code=`L-${d.date.replaceAll('-','')}-${String(seq++).padStart(3,'0')}`; }while(state.lots.some(l=>l.code===code));
   return code+' (auto)';
 }
+async function prodConsumeOne(productionId,r,lot,used,lost,reason){
+  const total=prodRound(used+lost); if(total<=0)return;
+  const payload={production_id:productionId,ingredient_lot_id:lot.id,quantity_used:used,quantity_lost:lost,loss_reason:lost>0?(reason||null):null};
+  const movement={item_type:'ingrediente',item_id:r.ing.id,description:`Scarico produzione ${r.ing.name} · lotto ${lot.supplier_lot_code}`,quantity:-total,notes:`Usati in produzione ${fmtQty(used)} ${r.ing.unit||''}; persi/buttati ${fmtQty(lost)} ${r.ing.unit||''}${lost>0&&reason?'; motivo: '+reason:''}.`};
+  if(HAS_SUPABASE){
+    await rpcOrFallback('consume_ingredient_lot_v2',{
+      p_production_id:productionId,p_ingredient_lot_id:lot.id,p_quantity_used:used,p_quantity_lost:lost,p_loss_reason:lost>0?(reason||null):null
+    },async()=>{
+      try{ await dbInsert('production_ingredient_usages',payload); }
+      catch(e){ if(/quantity_lost|loss_reason|column|check/i.test(e.message||'')) throw new Error('Esegui la migrazione 20261231_produzione_perdite_lotti.sql per salvare kg usati e kg persi separati.'); throw e; }
+      await dbUpdate('ingredient_lots',lot.id,{quantity_available:prodRound(Number(lot.quantity_available)-total)});
+      await dbInsert('stock_movements',movement);
+    });
+  }else{
+    await dbInsert('production_ingredient_usages',payload);
+    await dbUpdate('ingredient_lots',lot.id,{quantity_available:prodRound(Number(lot.quantity_available)-total)});
+    await dbInsert('stock_movements',movement);
+  }
+}
 async function prodConsume(productionId,recipe,produced){
   const missing=[];
   const existing={};
-  for(const u of state.production_ingredient_usages.filter(u=>u.production_id===productionId))
-    existing[u.ingredient_lot_id]=prodRound((existing[u.ingredient_lot_id]||0)+Number(u.quantity_used||0));
+  for(const u of state.production_ingredient_usages.filter(u=>u.production_id===productionId)){
+    const cur=existing[u.ingredient_lot_id]||{used:0,lost:0};
+    cur.used=prodRound(cur.used+Number(u.quantity_used||0));
+    cur.lost=prodRound(cur.lost+Number(u.quantity_lost||0));
+    existing[u.ingredient_lot_id]=cur;
+  }
   for(const r of recipe){
     const need=prodRound(r.per*produced), sel=prodSelection(r,need);
-    let consumedNow=0;
-    for(const {lot,qty} of sel.picks){
-      const take=prodRound(qty-(existing[lot.id]||0)); // anti doppio scarico / ripresa dopo errore parziale
-      if(take<=0) continue;
-      if(HAS_SUPABASE) await rpcOrFallback('consume_ingredient_lot',{p_production_id:productionId,p_ingredient_lot_id:lot.id,p_quantity:take},async()=>{await dbInsert('production_ingredient_usages',{production_id:productionId,ingredient_lot_id:lot.id,quantity_used:take}); await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-take});});
-      else { await dbInsert('production_ingredient_usages',{production_id:productionId,ingredient_lot_id:lot.id,quantity_used:take}); await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-take}); }
-      existing[lot.id]=prodRound((existing[lot.id]||0)+take); consumedNow=prodRound(consumedNow+take);
+    for(const pick of sel.picks){
+      const already=existing[pick.lot.id]||{used:0,lost:0};
+      const used=prodRound(Math.max(0,pick.used-already.used));
+      const lost=prodRound(Math.max(0,pick.lost-already.lost));
+      if(used<=0&&lost<=0) continue; // anti doppio scarico / ripresa dopo errore parziale
+      await prodConsumeOne(productionId,r,pick.lot,used,lost,pick.reason);
+      existing[pick.lot.id]={used:prodRound(already.used+used),lost:prodRound(already.lost+lost)};
     }
-    const alreadyTotal=prodRound(r.allLots.reduce((a,l)=>a+(existing[l.id]||0),0));
-    if(alreadyTotal<need) missing.push(`${r.ing.name}: mancano ${fmtQty(prodRound(need-alreadyTotal))} ${r.ing.unit||''}`);
+    const alreadyUsed=prodRound(r.allLots.reduce((a,l)=>a+(existing[l.id]?.used||0),0));
+    if(alreadyUsed<need) missing.push(`${r.ing.name}: mancano ${fmtQty(prodRound(need-alreadyUsed))} ${r.ing.unit||''} usati`);
   }
   return missing;
 }
@@ -2655,16 +2723,18 @@ async function prodSave(status){
   if(waste<0||waste>qty) return toast('Scarti non validi.');
   const produced=status==='completata'?qty-waste:0;
   const recipe=prodRecipe(d.product_id);
-  const plans=recipe.map(r=>({r,sel:prodSelection(r,r.per*produced)}));
-  const existingByLot={}; if(d.id) for(const u of state.production_ingredient_usages.filter(u=>u.production_id===d.id)) existingByLot[u.ingredient_lot_id]=prodRound((existingByLot[u.ingredient_lot_id]||0)+Number(u.quantity_used||0));
-  const willConsume=status==='completata'&&d.consume&&plans.some(({sel})=>sel.picks.some(({lot,qty})=>qty-(existingByLot[lot.id]||0)>0.0005));
+  const existingByLot={}; if(d.id) for(const u of state.production_ingredient_usages.filter(u=>u.production_id===d.id)){const cur=existingByLot[u.ingredient_lot_id]||{used:0,lost:0};cur.used=prodRound(cur.used+Number(u.quantity_used||0));cur.lost=prodRound(cur.lost+Number(u.quantity_lost||0));existingByLot[u.ingredient_lot_id]=cur;}
+  const plans=recipe.map(r=>({r,sel:prodSelection(r,r.per*produced,existingByLot)}));
+  const willConsume=status==='completata'&&d.consume&&plans.some(({sel})=>sel.picks.some(p=>p.used-(existingByLot[p.lot.id]?.used||0)>0.0005||p.lost-(existingByLot[p.lot.id]?.lost||0)>0.0005));
   if(status==='completata'&&d.consume){
     const invalid=plans.filter(({sel})=>sel.overAvail.length);
-    if(invalid.length) return toast('Controlla i lotti scelti: quantità superiore alla giacenza o lotto scaduto per '+invalid.map(({r})=>r.ing.name).join(', ')+'.');
-    const short=plans.filter(({r,sel})=>{const already=prodRound(r.allLots.reduce((a,l)=>a+(existingByLot[l.id]||0),0)); return prodRound(already+sel.picks.reduce((a,{lot,qty})=>a+Math.max(0,qty-(existingByLot[lot.id]||0)),0))<sel.need;});
-    if(short.length&&!confirm('Lotti selezionati insufficienti:\n'+short.map(({r,sel})=>`• ${r.ing.name}: servono ${fmtQty(sel.need)}, selezionati ${fmtQty(sel.total)} ${r.ing.unit||''}`).join('\n')+'\n\nCompletare comunque scaricando solo i lotti selezionati?')) return;
+    if(invalid.length) return toast('Controlla i lotti scelti: usati + persi superano la giacenza oppure lotto scaduto usato in produzione per '+invalid.map(({r})=>r.ing.name).join(', ')+'.');
+    const short=plans.filter(({r,sel})=>{const already=prodRound(r.allLots.reduce((a,l)=>a+(existingByLot[l.id]?.used||0),0)); return prodRound(already+sel.picks.reduce((a,p)=>a+Math.max(0,p.used-(existingByLot[p.lot.id]?.used||0)),0))<sel.need;});
+    if(short.length&&!confirm('Kg usati in produzione insufficienti (i persi non contano nella ricetta):\n'+short.map(({r,sel})=>`• ${r.ing.name}: servono ${fmtQty(sel.need)}, usati ${fmtQty(sel.totalUsed)} ${r.ing.unit||''}`).join('\n')+'\n\nCompletare comunque scaricando usati + persi selezionati?')) return;
     const excess=plans.filter(({sel})=>sel.excess>0);
-    if(excess.length&&!confirm('Hai selezionato più del necessario:\n'+excess.map(({r,sel})=>`• ${r.ing.name}: servono ${fmtQty(sel.need)}, selezionati ${fmtQty(sel.total)} ${r.ing.unit||''}`).join('\n')+'\n\nScaricare esattamente le quantità selezionate?')) return;
+    if(excess.length&&!confirm('Hai indicato più kg usati del necessario:\n'+excess.map(({r,sel})=>`• ${r.ing.name}: servono ${fmtQty(sel.need)}, usati ${fmtQty(sel.totalUsed)} ${r.ing.unit||''}`).join('\n')+'\n\nScaricare esattamente usati + persi selezionati?')) return;
+    const losses=plans.filter(({sel})=>sel.totalLost>0);
+    if(losses.length&&!confirm('Kg persi/buttati da scaricare dal magazzino:\n'+losses.map(({r,sel})=>`• ${r.ing.name}: persi ${fmtQty(sel.totalLost)} ${r.ing.unit||''} · scarico totale ${fmtQty(sel.totalStock)}`).join('\n')+'\n\nConfermi?')) return;
   }
   if(d.id){ const st=productionStats(d.id);
     if(st.allocated>0&&(status!=='completata'||produced<st.allocated)&&!confirm(`Ci sono ${st.allocated} basi allocate a ordini. Continuare? La giacenza disponibile può diventare 0.`)) return;
@@ -2692,36 +2762,53 @@ function viewProduction(){
   const produced=Math.max(0,(Number(d.qty)||0)-(Number(d.waste)||0));
   const expiry=addDaysISO(d.date,Number(product?.shelf_life_days||40));
   const phases=['Impasto','Lievitazione','Forno','Confezionamento'];
+  const existingByLot={}; if(d.id) for(const u of state.production_ingredient_usages.filter(u=>u.production_id===d.id)){const cur=existingByLot[u.ingredient_lot_id]||{used:0,lost:0};cur.used=prodRound(cur.used+Number(u.quantity_used||0));cur.lost=prodRound(cur.lost+Number(u.quantity_lost||0));existingByLot[u.ingredient_lot_id]=cur;}
   const ingRows=recipe.length?recipe.map(r=>{
-    const need=prodRound(r.per*produced), sel=prodSelection(r,need);
-    const ok=sel.missing<=0&&!sel.overAvail.length, low=!ok&&sel.total>0;
+    const need=prodRound(r.per*produced), sel=prodSelection(r,need,existingByLot);
+    const ok=sel.missing<=0&&!sel.overAvail.length, low=!ok&&sel.totalUsed>0; const step=prodLotStepSize(r.ing.unit);
     const supplier=ingredientSupplierName(r.ing);
-    const chosen=sel.picks.length?sel.picks.map(({lot,qty})=>`lotto ${esc(lot.supplier_lot_code)}: ${fmtQty(qty)} ${esc(r.ing.unit||'')}${lot.expiry_date?' · scad. '+fmtDate(lot.expiry_date):''}`).join('<br>'):'nessun lotto selezionato';
+    const chosen=sel.picks.length?sel.picks.map(x=>`lotto ${esc(x.lot.supplier_lot_code)}: usati ${fmtQty(x.used)}${x.lost?` · persi ${fmtQty(x.lost)}`:''} ${esc(r.ing.unit||'')}${x.lot.expiry_date?' · scad. '+fmtDate(x.lot.expiry_date):''}`).join('<br>'):'nessun lotto selezionato';
     const already=d.id?state.production_ingredient_usages.filter(u=>u.production_id===d.id&&r.allLots.some(l=>l.id===u.ingredient_lot_id)):[];
     const lotRows=r.allLots.length?r.allLots.map(lot=>{
-      const expired=lot.expiry_date&&lot.expiry_date<todayISO(), empty=Number(lot.quantity_available)<=0;
+      const expired=lot.expiry_date&&lot.expiry_date<todayISO(), empty=Number(lot.quantity_available)<=0&&!sel.picks.some(x=>x.lot.id===lot.id);
       const pick=sel.picks.find(x=>x.lot.id===lot.id);
-      return `<div class="prod-lot-row ${expired||empty?'unusable':''} ${pick?'selected':''}">
-        <label class="prod-lot-check"><input type="checkbox" ${pick?'checked':''} ${expired||empty?'disabled':''} onchange="prodLotCheck('${r.ing.id}','${lot.id}',this.checked)">
-        <span><strong>Lotto ${esc(lot.supplier_lot_code)}</strong><small>${supplier?esc(supplier)+' · ':''}${lot.expiry_date?'scad. '+fmtDate(lot.expiry_date):'senza scadenza'}${expired?' · SCADUTO':''} · disp. ${fmtQty(lot.quantity_available)} ${esc(r.ing.unit||'')}</small></span></label>
-        <label class="prod-lot-qty">Uso<input inputmode="decimal" type="number" min="0" max="${lot.quantity_available}" step="0.001" value="${pick?pick.qty:''}" placeholder="0" ${expired||empty||!sel.manual?'disabled':''} onchange="prodLotQty('${r.ing.id}','${lot.id}',this.value)"><span>${esc(r.ing.unit||'')}</span></label>
+      const used=pick?.used||0, lost=pick?.lost||0, stock=prodRound(used+lost);
+      const alreadyLot=existingByLot[lot.id]||{used:0,lost:0}; const effectiveAvail=prodRound(Number(lot.quantity_available)+alreadyLot.used+alreadyLot.lost); const over=stock>effectiveAvail+0.0005;
+      const qtyField=(kind,label,value)=>`<div class="prod-lot-qty ${kind}">
+          <span>${label}</span>
+          <div class="prod-stepper">
+            <button type="button" aria-label="Diminuisci ${label} lotto ${esc(lot.supplier_lot_code)}" ${empty?'disabled':''} onclick="prodLotStep('${r.ing.id}','${lot.id}','${kind}',-${step})">−</button>
+            <input aria-label="${label} ${esc(r.ing.unit||'')} lotto ${esc(lot.supplier_lot_code)}" inputmode="decimal" type="number" min="0" step="0.001" value="${value||''}" placeholder="0" ${empty?'disabled':''} onfocus="prodLotEnsureManual('${r.ing.id}',false)" onchange="prodLotQty('${r.ing.id}','${lot.id}','${kind}',this.value)">
+            <button type="button" aria-label="Aumenta ${label} lotto ${esc(lot.supplier_lot_code)}" ${empty?'disabled':''} onclick="prodLotStep('${r.ing.id}','${lot.id}','${kind}',${step})">+</button>
+          </div><small>${esc(r.ing.unit||'')}</small>
+        </div>`;
+      return `<div class="prod-lot-row ${empty?'unusable':''} ${pick?'selected':''} ${over?'over':''}">
+        <label class="prod-lot-check"><input type="checkbox" ${pick?'checked':''} ${empty||expired?'disabled':''} onchange="prodLotCheck('${r.ing.id}','${lot.id}',this.checked)">
+        <span><strong>Lotto ${esc(lot.supplier_lot_code)}</strong><small>${supplier?esc(supplier)+' · ':''}${lot.expiry_date?'scad. '+fmtDate(lot.expiry_date):'senza scadenza'}${expired?' · SCADUTO (solo persi/buttati)':''} · giacenza ${fmtQty(lot.quantity_available)} ${esc(r.ing.unit||'')}${alreadyLot.used||alreadyLot.lost?` · già scaricati usati ${fmtQty(alreadyLot.used)} / persi ${fmtQty(alreadyLot.lost)}`:''}</small></span></label>
+        <div class="prod-lot-qtys">
+          ${qtyField('used','Usati in produzione',used)}
+          ${qtyField('lost','Persi / buttati',lost)}
+        </div>
+        ${lost>0?`<label class="prod-loss-reason">Motivo perdita (facoltativo)<input value="${esc(pick?.reason||'')}" placeholder="Es. caduti a terra e buttati" maxlength="200" onfocus="prodLotEnsureManual('${r.ing.id}',false)" onchange="prodLotReason('${r.ing.id}','${lot.id}',this.value)"></label>`:''}
+        <p class="prod-lot-stock ${over?'warn':''}">Scarico magazzino da questo lotto: <strong>${fmtQty(stock)} ${esc(r.ing.unit||'')}</strong> = usati ${fmtQty(used)} + persi ${fmtQty(lost)}${over?' · oltre giacenza!':''}</p>
       </div>`;}).join(''):'<p class="muted">Nessun lotto fornitore registrato.</p>';
     return `<div class="prod-ing-wrap ${ok?'ok':low?'low':'missing'}">
       <div class="prod-ing ${ok?'ok':low?'low':'missing'}"><span class="prod-dot" aria-hidden="true"></span>
         <div><strong>${esc(r.ing.name)}</strong> <span class="prod-mode ${sel.manual?'manual':''}">${sel.manual?'Lotti scelti da te':'Automatico FEFO'}</span><small>${chosen}</small>
-        ${sel.missing>0?`<small class="prod-warn">Mancano ${fmtQty(sel.missing)} ${esc(r.ing.unit||'')}</small>`:''}
-        ${sel.excess>0?`<small class="prod-warn">Eccesso ${fmtQty(sel.excess)} ${esc(r.ing.unit||'')}</small>`:''}
-        ${sel.overAvail.length?'<small class="prod-warn">Quantità oltre giacenza o lotto scaduto</small>':''}
-        ${already.length?`<small>Già scaricato: ${already.map(u=>{const l=r.allLots.find(x=>x.id===u.ingredient_lot_id);return esc(l?.supplier_lot_code||'lotto')+' '+fmtQty(u.quantity_used)}).join(', ')} ${esc(r.ing.unit||'')} (non verrà scaricato due volte)</small>`:''}</div>
-        <div class="prod-ing-qty"><strong>${fmtQty(sel.total)} / ${fmtQty(need)} ${esc(r.ing.unit||'')}</strong><small>selezionato / necessario · disp. ${fmtQty(r.avail)}</small>
+        ${sel.missing>0?`<small class="prod-warn">Mancano ${fmtQty(sel.missing)} ${esc(r.ing.unit||'')} usati (i persi non contano nella ricetta)</small>`:''}
+        ${sel.excess>0?`<small class="prod-warn">Eccesso usati ${fmtQty(sel.excess)} ${esc(r.ing.unit||'')}</small>`:''}
+        ${sel.totalLost>0?`<small>Persi/buttati: ${fmtQty(sel.totalLost)} ${esc(r.ing.unit||'')} · scarico magazzino totale ${fmtQty(sel.totalStock)}</small>`:''}
+        ${sel.overAvail.length?'<small class="prod-warn">Usati + persi oltre giacenza, oppure lotto scaduto usato in produzione</small>':''}
+        ${already.length?`<small>Già scaricato: ${already.map(u=>{const l=r.allLots.find(x=>x.id===u.ingredient_lot_id);return esc(l?.supplier_lot_code||'lotto')+' usati '+fmtQty(u.quantity_used)+(Number(u.quantity_lost||0)?' · persi '+fmtQty(u.quantity_lost):'')}).join(', ')} ${esc(r.ing.unit||'')} (non verrà scaricato due volte)</small>`:''}</div>
+        <div class="prod-ing-qty"><strong>${fmtQty(sel.totalUsed)} / ${fmtQty(need)} ${esc(r.ing.unit||'')}</strong><small>usati / necessari ricetta · persi ${fmtQty(sel.totalLost)} · scarico ${fmtQty(sel.totalStock)} · disp. ${fmtQty(r.avail)}</small>
         <button type="button" class="small prod-choose" onclick="prodLotToggleOpen('${r.ing.id}')">${sel.open?'Chiudi lotti':'Scegli lotti'}</button></div></div>
       ${sel.open?`<div class="prod-lot-picker">
         <div class="prod-lot-tools">
           ${sel.manual?`<button type="button" class="small" onclick="prodLotRedistribute('${r.ing.id}')">Ripartisci automaticamente</button><button type="button" class="small" onclick="prodLotAuto('${r.ing.id}')">Torna automatico FEFO</button>`
-                      :`<button type="button" class="small primary" onclick="prodLotManual('${r.ing.id}')">Scegli io i lotti</button><span class="muted">Ora usa prima i lotti in scadenza; se uno non basta passa al successivo.</span>`}
+                      :`<button type="button" class="small primary" onclick="prodLotManual('${r.ing.id}')">Scegli io i lotti</button><span class="muted">Oppure tocca direttamente un campo kg: diventa manuale subito. Automatico usa prima i lotti in scadenza.</span>`}
         </div>
         ${lotRows}
-        <p class="prod-lot-total ${sel.missing>0||sel.excess>0||sel.overAvail.length?'warn':'ok'}">Totale selezionato <strong>${fmtQty(sel.total)} ${esc(r.ing.unit||'')}</strong> su <strong>${fmtQty(need)} ${esc(r.ing.unit||'')}</strong> necessari${sel.missing>0?` · mancano ${fmtQty(sel.missing)}`:sel.excess>0?` · eccesso ${fmtQty(sel.excess)}`:' · esatto ✓'}</p>
+        <p class="prod-lot-total ${sel.missing>0||sel.excess>0||sel.overAvail.length?'warn':'ok'}">Usati in produzione <strong>${fmtQty(sel.totalUsed)} ${esc(r.ing.unit||'')}</strong> su <strong>${fmtQty(need)} ${esc(r.ing.unit||'')}</strong> necessari${sel.missing>0?` · mancano ${fmtQty(sel.missing)} usati`:sel.excess>0?` · eccesso usati ${fmtQty(sel.excess)}`:' · ricetta esatta ✓'}<br>Persi/buttati <strong>${fmtQty(sel.totalLost)} ${esc(r.ing.unit||'')}</strong> · Scarico magazzino <strong>${fmtQty(sel.totalStock)} ${esc(r.ing.unit||'')}</strong> (usati + persi)</p>
       </div>`:''}
     </div>`;
   }).join(''):'<p class="muted">Nessuna ricetta: apri “Dettagli e ricetta” e imposta le quantità per base una sola volta.</p>';
@@ -2782,7 +2869,7 @@ async function deleteProduction(id){
   const usageText=stats.usages.length?stats.usages.map(u=>{
     const il=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);
     const ing=state.ingredients.find(x=>x.id===il?.ingredient_id);
-    return `• ${ing?.name||u.ingredient_name_snapshot||'Ingrediente'}: ${fmtQty(u.quantity_used)} ${ing?.unit||u.unit_snapshot||''} (lotto ${il?.supplier_lot_code||u.supplier_lot_code_snapshot||'eliminato'})`;
+    return `• ${ing?.name||u.ingredient_name_snapshot||'Ingrediente'}: usati ${fmtQty(u.quantity_used)}${Number(u.quantity_lost||0)?` · persi/buttati ${fmtQty(u.quantity_lost)}${u.loss_reason?' ('+u.loss_reason+')':''}`:''} ${ing?.unit||u.unit_snapshot||''} (lotto ${il?.supplier_lot_code||u.supplier_lot_code_snapshot||'eliminato'})`;
   }).join('\n'):'• nessun consumo registrato';
   const summary=`Eliminare definitivamente questa produzione?
 
@@ -4035,7 +4122,19 @@ async function syncProductionLotLocal(p){
 function productionForm(id=null){
   if(!isAdmin()) return toast('Solo amministratore.');
   const p=id?state.productions.find(x=>x.id===id):null;
-  if(p) prodDraft={id:p.id,product_id:p.product_id,qty:p.planned_quantity,waste:p.waste_quantity||0,date:p.production_date,responsible:p.responsible||'',notes:p.notes||'',phase:null,phases:{},consume:true,lotSelections:{}};
+  if(p){
+    const lotSelections={};
+    for(const u of state.production_ingredient_usages.filter(u=>u.production_id===p.id&&u.ingredient_lot_id)){
+      const lot=state.ingredient_lots.find(l=>l.id===u.ingredient_lot_id); if(!lot)continue;
+      const sel=lotSelections[lot.ingredient_id]||(lotSelections[lot.ingredient_id]={mode:'manual',picks:{},open:false});
+      const cur=sel.picks[lot.id]||{used:0,lost:0,reason:''};
+      cur.used=prodRound(cur.used+Number(u.quantity_used||0));
+      cur.lost=prodRound(cur.lost+Number(u.quantity_lost||0));
+      if(u.loss_reason) cur.reason=[cur.reason,u.loss_reason].filter(Boolean).join('; ');
+      sel.picks[lot.id]=cur;
+    }
+    prodDraft={id:p.id,product_id:p.product_id,qty:p.planned_quantity,waste:p.waste_quantity||0,date:p.production_date,responsible:p.responsible||'',notes:p.notes||'',phase:null,phases:{},consume:true,lotSelections};
+  }
   else prodDraft=null;
   go('production'); window.scrollTo({top:0,behavior:'smooth'});
 }
@@ -4629,18 +4728,22 @@ Questa operazione non è annullabile.`)) return;
   }catch(e){ toast(friendlyError(e)); }
 }
 function usageForm(productionId){
-  genericForm('Ingredienti usati in produzione',[
+  genericForm('Materie prime usate / perse in produzione',[
     {name:'ingredient_lot_id',label:'Lotto ingrediente',type:'select',options:state.ingredient_lots.filter(l=>Number(l.quantity_available)>0).map(l=>{const i=state.ingredients.find(x=>x.id===l.ingredient_id);return{value:l.id,label:`${i?.name||'Ingrediente'} · ${l.supplier_lot_code} · disp. ${l.quantity_available} ${i?.unit||''}`};})},
-    {name:'quantity_used',label:'Quantità usata',type:'number',step:'0.001',min:'0.001',required:true}
+    {name:'quantity_used',label:'Quantità usata in produzione',type:'number',step:'0.001',min:'0',value:0},
+    {name:'quantity_lost',label:'Quantità persa / buttata',type:'number',step:'0.001',min:'0',value:0},
+    {name:'loss_reason',label:'Motivo perdita (facoltativo, es. caduti a terra)',full:true}
   ],null,async v=>{
     const lot=state.ingredient_lots.find(l=>l.id===v.ingredient_lot_id);
     if(!lot) throw new Error('Nessun lotto ingrediente disponibile.');
-    if(!Number.isFinite(Number(v.quantity_used))||Number(v.quantity_used)<=0) throw new Error('Inserisci una quantità usata maggiore di zero.');
-    if(lot.expiry_date&&lot.expiry_date<todayISO()&&!confirm('Questo lotto ingrediente risulta scaduto. Registrarne comunque il consumo?')) return;
-    if(v.quantity_used>Number(lot.quantity_available)) throw new Error('Quantità superiore alla giacenza del lotto.');
-    if(HAS_SUPABASE){ await rpcOrFallback('consume_ingredient_lot',{p_production_id:productionId,p_ingredient_lot_id:lot.id,p_quantity:v.quantity_used},async()=>{await dbInsert('production_ingredient_usages',{production_id:productionId,...v}); await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-v.quantity_used});}); await loadData(); }
-    else { await dbInsert('production_ingredient_usages',{production_id:productionId,...v}); await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-v.quantity_used}); }
-    toast('Consumo ingrediente registrato e lotto scaricato.');
+    const ing=state.ingredients.find(i=>i.id===lot.ingredient_id)||{id:lot.ingredient_id,name:'Ingrediente',unit:''};
+    const used=Math.max(0,Number(v.quantity_used)||0), lost=Math.max(0,Number(v.quantity_lost)||0), total=prodRound(used+lost);
+    if(total<=0) throw new Error('Inserisci kg usati e/o kg persi maggiori di zero.');
+    if(used>0&&lot.expiry_date&&lot.expiry_date<todayISO()&&!confirm('Questo lotto ingrediente risulta scaduto. Registrarne comunque l’uso in produzione?')) return;
+    if(total>Number(lot.quantity_available)) throw new Error('Usati + persi superano la giacenza del lotto.');
+    await prodConsumeOne(productionId,{ing},lot,used,lost,String(v.loss_reason||'').trim());
+    if(HAS_SUPABASE) await loadData();
+    toast(`Registrati usati ${fmtQty(used)} · persi ${fmtQty(lost)} ${ing.unit||''}; scarico magazzino ${fmtQty(total)}.`);
   });
 }
 function deliveryForm(id){
@@ -4905,7 +5008,7 @@ function printDelivery(id){ const d=state.deliveries.find(x=>x.id===id); if(!d)r
 function printLotLabel(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const p=state.products.find(x=>x.id===l.product_id);
  printDocument('Etichetta lotto',`<div style="border:2px solid #111;padding:22px;max-width:560px"><h2>${esc(p?.name||'Base pizza precotta')}</h2><p class="big">Lotto ${esc(l.code)}</p><p>Formato: ${esc(p?.format||'Ø 30 cm')} · Peso netto da verificare: ${esc(p?.weight_g||'')} g<br>Produzione: ${fmtDate(l.production_date)}<br>Da consumarsi preferibilmente entro: <strong>${fmtDate(l.expiry_date)}</strong><br>Conservare in luogo fresco e asciutto, lontano da calore e luce diretta.<br>Allergeni: <strong>${esc(p?.allergens||'Glutine')}</strong><br>Assorbitore di ossigeno: non commestibile, rimuovere prima dell’uso.</p></div>`); }
 function lotTrace(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const usages=state.production_ingredient_usages.filter(u=>u.production_id===l.production_id); const allocs=state.lot_allocations.filter(a=>a.lot_id===id);
- openModal('Tracciabilità lotto '+l.code,`<p>Prodotto ${esc(productName(l.product_id))} · produzione ${fmtDate(l.production_date)} · scadenza ${fmtDate(l.expiry_date)} · disponibili ${l.quantity_available}</p><h3>Ingredienti usati</h3>${table(['Ingrediente','Lotto fornitore','Quantità'],usages.map(u=>{const il=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);const ing=state.ingredients.find(x=>x.id===il?.ingredient_id);return `<tr><td>${esc(ing?.name||u.ingredient_name_snapshot||'Ingrediente eliminato')}${u.source_deleted_at?'<br><span class="muted">snapshot storico</span>':''}</td><td>${esc(il?.supplier_lot_code||u.supplier_lot_code_snapshot||'Lotto eliminato')}</td><td>${u.quantity_used} ${esc(ing?.unit||u.unit_snapshot||'')}</td></tr>`;}))}<h3>Clienti destinatari</h3>${table(['Cliente','Ordine','Quantità'],allocs.map(a=>{const o=state.orders.find(x=>x.id===a.order_id);return `<tr><td>${esc(customerName(o?.customer_id))}</td><td>${fmtDate(o?.requested_date)} · ${esc(o?.status||'')}</td><td>${a.quantity}</td></tr>`;}))}`); }
+ openModal('Tracciabilità lotto '+l.code,`<p>Prodotto ${esc(productName(l.product_id))} · produzione ${fmtDate(l.production_date)} · scadenza ${fmtDate(l.expiry_date)} · disponibili ${l.quantity_available}</p><h3>Materie prime: usate e perse</h3>${table(['Ingrediente','Lotto fornitore','Usati','Persi / buttati','Scarico magazzino'],usages.map(u=>{const il=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);const ing=state.ingredients.find(x=>x.id===il?.ingredient_id);const unit=esc(ing?.unit||u.unit_snapshot||'');return `<tr><td>${esc(ing?.name||u.ingredient_name_snapshot||'Ingrediente eliminato')}${u.source_deleted_at?'<br><span class="muted">snapshot storico</span>':''}</td><td>${esc(il?.supplier_lot_code||u.supplier_lot_code_snapshot||'Lotto eliminato')}</td><td>${fmtQty(u.quantity_used)} ${unit}</td><td>${fmtQty(u.quantity_lost||0)} ${unit}${u.loss_reason?'<br><span class="muted">'+esc(u.loss_reason)+'</span>':''}</td><td>${fmtQty(Number(u.quantity_used||0)+Number(u.quantity_lost||0))} ${unit}</td></tr>`;}))}<h3>Clienti destinatari</h3>${table(['Cliente','Ordine','Quantità'],allocs.map(a=>{const o=state.orders.find(x=>x.id===a.order_id);return `<tr><td>${esc(customerName(o?.customer_id))}</td><td>${fmtDate(o?.requested_date)} · ${esc(o?.status||'')}</td><td>${a.quantity}</td></tr>`;}))}`); }
 async function toggleHaccpClose(id){ const d=state.haccp_days.find(x=>x.id===id); await dbUpdate('haccp_days',id,{closed:!d.closed,closed_at:!d.closed?new Date().toISOString():null}); toast(!d.closed?'Giornata HACCP chiusa e salvata.':'Giornata HACCP riaperta.'); render(); }
 function printHaccpDay(){ const day=state.haccp_days.find(d=>d.day===haccpDate); const checks=day?state.haccp_checks.filter(c=>c.day_id===day.id):[];
  printDocument('HACCP '+haccpDate,`<h2>Checklist HACCP ${fmtDate(haccpDate)}</h2><table><tr><th>Attrezzatura</th><th>Controllo</th><th>Esito</th><th>Valore</th><th>Note</th></tr>${checks.map(c=>{const i=state.haccp_items.find(x=>x.id===c.item_id);return `<tr><td>${esc(i?.equipment||'')}</td><td>${esc(i?.check_type||'')}</td><td>${c.done===true?'Fatto':c.done===false?'Non fatto':'—'}</td><td>${esc(c.value||'')}</td><td>${esc(c.notes||'')}</td></tr>`;}).join('')}</table>`); }

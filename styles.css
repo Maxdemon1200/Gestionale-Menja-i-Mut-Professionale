@@ -1166,3 +1166,20 @@ button:disabled{cursor:wait;opacity:.62}
 .prod-lot-total{margin:2px 0;font-weight:700}
 .prod-lot-total.ok{color:#15803d}.prod-lot-total.warn{color:#b45309}
 @media(max-width:640px){.prod-ing{grid-template-columns:14px 1fr}.prod-ing-qty{grid-column:2;text-align:left}.prod-lot-row{grid-template-columns:1fr}.prod-lot-qty{grid-template-columns:auto 1fr auto}.prod-lot-qty input{width:100%}}
+
+/* Produzione: kg usati/persi sempre editabili (20261231-produzione3) */
+.prod-lot-row{grid-template-columns:1fr;gap:10px}
+.prod-lot-qtys{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.prod-lot-qty{display:grid;grid-template-columns:1fr;gap:6px;font-weight:800}
+.prod-lot-qty>span{font-size:.95rem}
+.prod-lot-qty.lost>span{color:#b45309}
+.prod-stepper{display:grid;grid-template-columns:52px 1fr 52px;gap:6px;align-items:stretch}
+.prod-stepper button{min-height:56px;font-size:1.5rem;font-weight:900;border-radius:12px;touch-action:manipulation}
+.prod-stepper input{width:100%;min-height:56px;padding:10px;border-radius:12px;text-align:center;font-size:1.35rem;font-weight:800}
+.prod-lot-qty small{text-align:center;opacity:.75}
+.prod-loss-reason{display:grid;gap:6px;font-weight:700}
+.prod-loss-reason input{min-height:52px;padding:10px;border-radius:12px;font-size:1rem}
+.prod-lot-stock{margin:0;font-weight:700}
+.prod-lot-stock.warn,.prod-lot-row.over{color:#b91c1c}
+.prod-lot-row.over{border-color:#b91c1c}
+@media(max-width:640px){.prod-lot-qtys{grid-template-columns:1fr}.prod-stepper{grid-template-columns:56px 1fr 56px}.prod-stepper input{font-size:1.45rem}}

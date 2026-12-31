@@ -490,7 +490,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-produzione2`.
+Versione frontend/cache: `20261231-produzione3`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -725,3 +725,10 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Pulsante **Scegli lotti** (dettagli collassati): elenco lotti fornitore con fornitore, scadenza e disponibilità; lotti scaduti/esauriti visibili ma non selezionabili. **Scegli io i lotti** parte dalla ripartizione FEFO modificabile: selezione multipla con checkbox e quantità esatta da ciascun lotto, **Ripartisci automaticamente** per adeguare alla quantità prodotta, **Torna automatico FEFO** per annullare la scelta manuale.
 - Totale selezionato vs necessario sempre visibile, con avvisi **Mancano/Eccesso** e blocco se una quantità supera la giacenza o il lotto è scaduto; al completamento conferma esplicita se selezionato insufficiente o in eccesso.
 - Al completamento scarica esattamente i lotti/quantità selezionati tramite `consume_ingredient_lot` e `production_ingredient_usages` (tracciabilità lotto basi → lotti fornitore invariata); anti doppio scarico: consumi già registrati per la produzione vengono sottratti lotto per lotto, quindi una ripresa dopo errore parziale scarica solo il residuo. Nessuna migrazione necessaria.
+
+
+### Kg usati e kg persi per lotto in Produzione 31/12/2026 (versione 20261231-produzione3)
+- Correzione segnalata da Massimo: in **Produzione → Scegli lotti** i campi kg erano disabilitati finché non si premeva **Scegli io i lotti**. Ora i campi sono **sempre visibili e modificabili**, grandi su telefono, con stepper −/+; toccare o scrivere in un campo attiva subito la modalità manuale partendo dalla ripartizione FEFO.
+- Per ogni lotto materia prima due quantità separate: **Usati in produzione** e **Persi / buttati** (es. kg caduti a terra), con **motivo perdita facoltativo**. Il necessario ricetta e gli avvisi **Mancano/Eccesso** confrontano solo gli usati; lo **scarico magazzino = usati + persi** e non può superare la giacenza del lotto. Lotto scaduto: non usabile in produzione, ma registrabile come perso/buttato.
+- Al completamento conferma esplicita se ci sono kg persi. Tracciabilità lotto basi e storico movimenti mostrano usati, persi/motivo e scarico totale; anti doppio scarico separato per usati e persi (ripresa dopo errore parziale scarica solo il residuo).
+- Backend: migrazione idempotente `supabase/migrations/20261231_produzione_perdite_lotti.sql`, da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione. Aggiunge `quantity_lost` e `loss_reason` a `production_ingredient_usages`, consente usati = 0 se persi > 0, e RPC atomica solo admin `consume_ingredient_lot_v2` che valida giacenza, salva snapshot/tracciabilità, scarica il lotto e scrive il movimento di magazzino. Stessa logica in `supabase/schema.sql`.
