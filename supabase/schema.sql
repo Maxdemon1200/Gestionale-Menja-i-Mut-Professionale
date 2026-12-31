@@ -62,7 +62,7 @@ create table if not exists public.productions (
   planned_quantity int not null, produced_quantity int not null default 0, waste_quantity int not null default 0,
   production_date date not null default current_date,
   responsible text, status text not null default 'pianificata' check (status in ('pianificata','in_corso','completata','annullata')),
-  notes text, created_at timestamptz not null default now()
+  notes text, selected_ingredients jsonb, created_at timestamptz not null default now()
 );
 create table if not exists public.lots (
   id uuid primary key default gen_random_uuid(),
@@ -7110,3 +7110,10 @@ revoke all on function public.receive_supplier_order_item_admin(uuid,numeric,num
 grant execute on function public.receive_supplier_order_item_admin(uuid,numeric,numeric,text,date,date,text) to authenticated;
 
 commit;
+
+
+-- Produzione: ingredienti selezionati Usa/Non usato + extra (20261231-produzione4)
+alter table public.productions
+  add column if not exists selected_ingredients jsonb;
+comment on column public.productions.selected_ingredients is
+  'Ingredienti selezionati (Usa) per questa produzione: array di {ingredient_id,name,unit,quantity_per_base,extra}. Gli ingredienti non presenti sono ignorati in calcolo, scarico e tracciabilita. Null = produzione precedente alla funzione.';
