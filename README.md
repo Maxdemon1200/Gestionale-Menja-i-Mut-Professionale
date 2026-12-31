@@ -491,7 +491,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-produzione7`.
+Versione frontend/cache: `20261231-produzione8`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -774,3 +774,11 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 ### Rimozione opzione Teglia 31/12/2026 (versione 20261231-produzione7)
 - Rimossa l'opzione **In teglia** da UI, etichette e salvataggi del calcolatore impasto; il calcolo usa sempre la temperatura ambiente senza compensazione teglia.
 - Compatibilità: produzioni e impostazioni vecchie contenenti `pan` vengono aperte ignorando quel valore e ricalcolate senza teglia; al nuovo salvataggio `pan` non viene più scritto.
+
+
+### Ingredienti ricetta automatici da magazzino 31/12/2026 (versione 20261231-produzione8)
+- In **Produzione** tutti gli ingredienti attivi esistenti in magazzino vengono caricati automaticamente nella ricetta, senza inserire nomi a mano e senza duplicati; un nuovo ingrediente attivo aggiunto in magazzino compare da solo alla riapertura/aggiornamento della produzione.
+- Riconoscimento automatico per categoria dal nome (accenti/maiuscole ignorati): farine/semole nel **blend in percentuale** (totale selezionate 100%), acqua/sale/olio/lievito collegati al calcolatore impasto, altri ingredienti (es. busta/assorbitore) in lista per base.
+- Se ci sono più candidati della stessa categoria, la scelta è **precompilata** (nome più preciso, disponibilità e ricetta) e modificabile dal menu nel calcolatore oppure toccando **Usa** sull'alternativa in elenco; solo l'ingrediente collegato riceve la quantità del calcolo.
+- Ogni ingrediente ha **Usa / Non usato** e scelta lotti; le nuove farine entrano come Non usato 0% per non rompere il blend 100% già impostato. Rimossi i pulsanti manuali “Aggiungi farina/ingrediente extra”: non servono più.
+- Nessuna migrazione necessaria; nessun dato reale modificato in fase di implementazione.
