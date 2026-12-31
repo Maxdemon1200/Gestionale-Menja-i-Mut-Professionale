@@ -490,7 +490,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-paginazione2`.
+Versione frontend/cache: `20261231-produzione1`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -713,3 +713,9 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - **Limiti residui:** anagrafiche di riferimento in finestra iniziale (clienti 500, lotti/ingredienti 500, prezzi/account Fidelity 1.000, produzioni 100); filtro pagamento ordini applicato alla pagina; ricerca nome cliente usa clienti caricati; costi prodotto ancora leggibili via API da clienti approvati.
 
 - **Correzione 31/12/2026 (20261231-paginazione2):** indice movimenti su `(movement_date,id)` (la prima migrazione falliva per `created_at` inesistente su `stock_movements`, rollback completo); dashboard admin non si blocca più senza RPC paginazione (`statsPaid` definito con fallback sui dati caricati); cursore/ordinamento movimenti su `movement_date`; backup/CSV ordinati per chiave primaria stabile.
+
+### Produzione rapida 31/12/2026 (versione 20261231-produzione1)
+- Schermata unica mobile-first ispirata a shop-floor Odoo/Katana/MRPeasy/FlexiBake: chip prodotto (Classica prima), stepper quantità grande con preset 50/100/150/200, scarti, lotto e scadenza automatici in anteprima.
+- Ingredienti calcolati da ricetta per base (preset Classica farina 0,167 kg, acqua 0,105 kg, sale 0,005 kg, lievito 0,002 kg, assorbitore/busta 1 pz; additivi non preimpostati) con semaforo verde/giallo/rosso, lotto fornitore FEFO e disponibilità. Ricetta modificabile in «Dettagli e ricetta», salvata sul dispositivo (localStorage), nessuna migrazione.
+- Fasi facoltative con timer (Impasto/Lievitazione/Forno/Confezionamento) salvate nelle note; azioni in pochi tocchi: Completa e carica lotto / Avvia / Pianifica. Al completamento scarico ingredienti automatico FEFO (disattivabile), con conferma se insufficienti; nessun doppio scarico se consumi già registrati.
+- Storico a schede con Modifica/Completa nella stessa schermata, Ingredienti manuali ed Elimina admin con conferma forte invariati.

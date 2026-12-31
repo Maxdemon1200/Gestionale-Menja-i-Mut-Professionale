@@ -2532,15 +2532,156 @@ async function removeAllocation(id,orderId){
   closeModal(); render();
 }
 
+
+/* Produzione rapida (ispirata a shop-floor Odoo/Katana/MRPeasy/FlexiBake):
+   una schermata, preset ricetta, stepper grande, semaforo ingredienti,
+   lotto/scadenza automatici, fasi/timer opzionali, dettagli collassati. */
+let prodDraft=null, prodTimerInt=null;
+function prodRecipeStore(){ try{return JSON.parse(localStorage.getItem('menja-prod-recipes')||'{}')}catch{return{}} }
+function prodDefaultPerBase(ing){
+  const n=(ing.name||'').toLowerCase(), u=(ing.unit||'kg').toLowerCase();
+  const kg=v=>u==='g'?v*1000:u==='kg'||u==='l'||u==='lt'?v:0;
+  if(/farina/.test(n)) return kg(0.167);
+  if(/acqua/.test(n)) return kg(0.105);
+  if(/sale/.test(n)) return kg(0.005);
+  if(/lievito/.test(n)) return kg(0.002);
+  if(/assorbitore|busta|sacchetto|etichetta/.test(n)) return 1;
+  return 0;
+}
+function prodRecipe(productId){
+  const saved=prodRecipeStore()[productId]||{};
+  return state.ingredients.filter(i=>i.active!==false).map(ing=>{
+    const per=saved[ing.id]!==undefined?Number(saved[ing.id]):prodDefaultPerBase(ing);
+    const lots=state.ingredient_lots.filter(l=>l.ingredient_id===ing.id&&Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=todayISO()))
+      .sort((a,b)=>String(a.expiry_date||'9999').localeCompare(String(b.expiry_date||'9999')));
+    const avail=lots.reduce((a,l)=>a+Number(l.quantity_available),0);
+    return {ing,per,lots,avail};
+  }).filter(r=>r.per>0);
+}
+function prodDraftInit(){
+  const prod=sortedProducts(true)[0]||sortedProducts()[0];
+  const last=[...state.productions].sort((a,b)=>String(b.production_date).localeCompare(String(a.production_date)))[0];
+  prodDraft={id:null,product_id:prod?.id||'',qty:last?.planned_quantity||100,waste:0,date:todayISO(),responsible:last?.responsible||'',notes:'',phase:null,phases:{},consume:true};
+  return prodDraft;
+}
+function prodSet(k,v){ if(!prodDraft)prodDraftInit(); prodDraft[k]=v; render(); }
+function prodQty(delta){ prodDraft.qty=Math.max(0,(Number(prodDraft.qty)||0)+delta); render(); }
+function prodRecipeEdit(productId,ingId,val){
+  const store=prodRecipeStore(); store[productId]=store[productId]||{};
+  store[productId][ingId]=Math.max(0,Number(String(val).replace(',','.'))||0);
+  localStorage.setItem('menja-prod-recipes',JSON.stringify(store)); render();
+}
+function prodPhase(name){
+  const d=prodDraft, now=Date.now();
+  if(d.phase&&d.phase!==name){ d.phases[d.phase]=(d.phases[d.phase]||0)+Math.round((now-d.phaseStart)/1000); }
+  if(d.phase===name){ d.phases[name]=(d.phases[name]||0)+Math.round((now-d.phaseStart)/1000); d.phase=null; }
+  else { d.phase=name; d.phaseStart=now; }
+  clearInterval(prodTimerInt);
+  if(d.phase) prodTimerInt=setInterval(()=>{const el=document.getElementById('prod-timer'); if(el&&prodDraft?.phase) el.textContent=prodFmtSecs((prodDraft.phases[prodDraft.phase]||0)+Math.round((Date.now()-prodDraft.phaseStart)/1000)); else clearInterval(prodTimerInt);},1000);
+  render();
+}
+function prodFmtSecs(sec){ sec=Math.max(0,Math.round(sec)); const m=Math.floor(sec/60),s=sec%60; return m?`${m} min ${String(s).padStart(2,'0')} s`:`${s} s`; }
+function prodLotPreview(d){
+  const existing=d.id?state.lots.find(l=>l.production_id===d.id):null;
+  if(existing) return existing.code;
+  let seq=1,code; do{ code=`L-${d.date.replaceAll('-','')}-${String(seq++).padStart(3,'0')}`; }while(state.lots.some(l=>l.code===code));
+  return code+' (auto)';
+}
+async function prodConsume(productionId,recipe,produced){
+  const missing=[];
+  for(const r of recipe){
+    let need=Math.round(r.per*produced*1000)/1000;
+    for(const lot of r.lots){
+      if(need<=0) break;
+      const take=Math.min(need,Number(lot.quantity_available));
+      if(HAS_SUPABASE) await rpcOrFallback('consume_ingredient_lot',{p_production_id:productionId,p_ingredient_lot_id:lot.id,p_quantity:take},async()=>{await dbInsert('production_ingredient_usages',{production_id:productionId,ingredient_lot_id:lot.id,quantity_used:take}); await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-take});});
+      else { await dbInsert('production_ingredient_usages',{production_id:productionId,ingredient_lot_id:lot.id,quantity_used:take}); await dbUpdate('ingredient_lots',lot.id,{quantity_available:Number(lot.quantity_available)-take}); }
+      need=Math.round((need-take)*1000)/1000;
+    }
+    if(need>0) missing.push(`${r.ing.name}: mancano ${fmtQty(need)} ${r.ing.unit||''}`);
+  }
+  return missing;
+}
+async function prodSave(status){
+  const d=prodDraft; if(!d?.product_id) return toast('Seleziona un prodotto.');
+  const qty=Math.trunc(Number(d.qty)||0), waste=Math.trunc(Number(d.waste)||0);
+  if(qty<=0) return toast('Inserisci quante basi produci.');
+  if(waste<0||waste>qty) return toast('Scarti non validi.');
+  const produced=status==='completata'?qty-waste:0;
+  const recipe=prodRecipe(d.product_id);
+  const alreadyUsages=d.id?state.production_ingredient_usages.some(u=>u.production_id===d.id):false;
+  const willConsume=status==='completata'&&d.consume&&!alreadyUsages&&recipe.length;
+  if(willConsume){
+    const short=recipe.filter(r=>r.avail<r.per*produced);
+    if(short.length&&!confirm('Ingredienti insufficienti:\n'+short.map(r=>`• ${r.ing.name}: servono ${fmtQty(r.per*produced)}, disponibili ${fmtQty(r.avail)} ${r.ing.unit||''}`).join('\n')+'\n\nCompletare comunque scaricando solo il disponibile?')) return;
+  }
+  if(d.id){ const st=productionStats(d.id);
+    if(st.allocated>0&&(status!=='completata'||produced<st.allocated)&&!confirm(`Ci sono ${st.allocated} basi allocate a ordini. Continuare? La giacenza disponibile può diventare 0.`)) return;
+  }
+  const phases={...d.phases};
+  if(d.phase) phases[d.phase]=(phases[d.phase]||0)+Math.round((Date.now()-d.phaseStart)/1000);
+  const phaseNote=Object.entries(phases).filter(([,v])=>v>0).map(([k,v])=>`${k} ${prodFmtSecs(v)}`).join(' · ');
+  const notes=[d.notes,phaseNote?('Fasi: '+phaseNote):''].filter(Boolean).join('\n');
+  try{
+    const id=await saveProduction(d.id,{product_id:d.product_id,planned_quantity:qty,produced_quantity:produced,waste_quantity:waste,production_date:d.date,responsible:d.responsible||'',status,notes});
+    let missing=[];
+    if(willConsume&&id) missing=await prodConsume(id,recipe,produced);
+    if(HAS_SUPABASE) await loadData();
+    const lot=state.lots.find(l=>l.production_id===id);
+    clearInterval(prodTimerInt); prodDraft=null;
+    toast(status==='completata'?`Completata: ${produced} basi nel lotto ${lot?.code||''}${missing.length?' · '+missing.join('; '):' · ingredienti scaricati'}`:status==='in_corso'?'Produzione avviata.':'Produzione pianificata.');
+    render();
+  }catch(e){ toast(friendlyError(e)); }
+}
 function viewProduction(){
   if(!isAdmin()) return '<div class="card">Sezione riservata all’amministratore.</div>';
-  return `<div class="section-head"><h2>Produzione</h2><button class="primary" onclick="productionForm()">+ Produzione</button></div>
-  <div class="notice">Ogni produzione genera automaticamente un lotto. Come amministratore puoi <strong>modificare ed eliminare in ogni momento</strong> ogni produzione, anche completata o collegata a ordini, consegne e consumi ingredienti. L’eliminazione chiede conferma forte, libera le allocazioni non consegnate, conserva lo snapshot di quelle consegnate e ripristina gli ingredienti consumati.</div>
-  <section class="section">${table(['Data','Prodotto','Pianificate','Prodotte','Scarti','Lotto','Stato','Azioni'],[...state.productions].map(p=>{
+  const d=prodDraft||prodDraftInit();
+  const product=state.products.find(p=>p.id===d.product_id);
+  const recipe=prodRecipe(d.product_id);
+  const produced=Math.max(0,(Number(d.qty)||0)-(Number(d.waste)||0));
+  const expiry=addDaysISO(d.date,Number(product?.shelf_life_days||40));
+  const phases=['Impasto','Lievitazione','Forno','Confezionamento'];
+  const ingRows=recipe.length?recipe.map(r=>{
+    const need=r.per*produced, ok=r.avail>=need, low=!ok&&r.avail>0;
+    return `<div class="prod-ing ${ok?'ok':low?'low':'missing'}"><span class="prod-dot" aria-hidden="true"></span><div><strong>${esc(r.ing.name)}</strong><small>${r.lots[0]?('lotto '+esc(r.lots[0].supplier_lot_code)+(r.lots[0].expiry_date?' · scad. '+fmtDate(r.lots[0].expiry_date):'')):'nessun lotto disponibile'}</small></div><div class="prod-ing-qty"><strong>${fmtQty(need)} ${esc(r.ing.unit||'')}</strong><small>disp. ${fmtQty(r.avail)}</small></div></div>`;
+  }).join(''):'<p class="muted">Nessuna ricetta: apri “Dettagli e ricetta” e imposta le quantità per base una sola volta.</p>';
+  const history=[...state.productions].map(p=>{
     const lot=state.lots.find(l=>l.production_id===p.id);
-    return `<tr><td>${fmtDate(p.production_date)}${p.responsible?`<br><span class="muted">${esc(p.responsible)}</span>`:''}</td><td>${esc(productName(p.product_id))}${p.notes?`<br><span class="muted">${esc(p.notes)}</span>`:''}</td><td>${p.planned_quantity}</td><td>${p.produced_quantity||0}</td><td>${p.waste_quantity||0}</td><td>${esc(lot?.code||'generazione…')}<br><span class="muted">scad. ${fmtDate(lot?.expiry_date)} · disp. ${lot?.quantity_available??0}</span></td><td>${statusPill(p.status)}</td>
-    <td><button class="small" onclick="productionForm('${p.id}')">Modifica</button> ${p.status!=='completata'?`<button class="small primary" onclick="completeProduction('${p.id}')">Completa</button>`:''} <button class="small" onclick="usageForm('${p.id}')">Ingredienti usati</button> <button class="small danger" onclick="deleteProduction('${p.id}')">Elimina</button></td></tr>`;}))}</section>`;
+    return `<article class="prod-card"><div><strong>${esc(productName(p.product_id))}</strong> <span class="muted">${fmtDate(p.production_date)}</span><br><small>Lotto ${esc(lot?.code||'—')} · scad. ${fmtDate(lot?.expiry_date)} · disp. ${lot?.quantity_available??0} · prodotte ${p.produced_quantity||0}/${p.planned_quantity}${p.waste_quantity?` · scarti ${p.waste_quantity}`:''}</small></div>${statusPill(p.status)}<div class="prod-card-actions"><button class="small" onclick="productionForm('${p.id}')">Modifica</button>${p.status!=='completata'?`<button class="small primary" onclick="productionForm('${p.id}')">Completa</button>`:''}<button class="small" onclick="usageForm('${p.id}')">Ingredienti</button><button class="small danger" onclick="deleteProduction('${p.id}')">Elimina</button></div></article>`;
+  }).join('')||'<p class="muted">Nessuna produzione registrata.</p>';
+  return `<div class="section-head"><h2>Produzione</h2><span class="muted">3 tocchi: prodotto · quantità · completa</span></div>
+  <section class="prod-quick card">
+    <div class="prod-products" role="group" aria-label="Prodotto">${sortedProducts().map(p=>`<button type="button" class="${p.id===d.product_id?'active':''}" onclick="prodSet('product_id','${p.id}')">${esc(p.name.replace(/^Base pizza precotta\s*/i,''))}${p.active===false?' (off)':''}</button>`).join('')}</div>
+    <div class="prod-qty"><button type="button" aria-label="Meno 10" onclick="prodQty(-10)">−10</button><button type="button" aria-label="Meno 1" onclick="prodQty(-1)">−</button>
+      <label>Basi da produrre<input inputmode="numeric" type="number" min="0" value="${d.qty}" onchange="prodSet('qty',Math.max(0,Math.trunc(Number(this.value)||0)))"></label>
+      <button type="button" aria-label="Più 1" onclick="prodQty(1)">+</button><button type="button" aria-label="Più 10" onclick="prodQty(10)">+10</button></div>
+    <div class="prod-presets">${[50,100,150,200].map(n=>`<button type="button" class="${Number(d.qty)===n?'active':''}" onclick="prodSet('qty',${n})">${n}</button>`).join('')}
+      <label class="prod-waste">Scarti <input inputmode="numeric" type="number" min="0" value="${d.waste}" onchange="prodSet('waste',Math.max(0,Math.trunc(Number(this.value)||0)))"></label></div>
+    <div class="prod-lot"><div><small>Lotto automatico</small><strong>${esc(prodLotPreview(d))}</strong></div><div><small>Scadenza automatica</small><strong>${fmtDate(expiry)}</strong></div><div><small>Basi buone</small><strong>${produced}</strong></div></div>
+    <h3>Ingredienti calcolati</h3><div class="prod-ings">${ingRows}</div>
+    <div class="prod-phases"><span>Fasi (facoltative)</span>${phases.map(ph=>`<button type="button" class="${d.phase===ph?'active':''}" onclick="prodPhase('${ph}')">${d.phase===ph?'■':'▶'} ${ph}${d.phases[ph]?` · ${prodFmtSecs(d.phases[ph])}`:''}</button>`).join('')}${d.phase?`<strong id="prod-timer">${prodFmtSecs((d.phases[d.phase]||0)+Math.round((Date.now()-d.phaseStart)/1000))}</strong>`:''}</div>
+    <div class="prod-actions">
+      <button type="button" class="primary prod-complete" onclick="prodSave('completata')">✓ Completa e carica lotto (${produced})</button>
+      <button type="button" onclick="prodSave('in_corso')">▶ Avvia produzione</button>
+      <button type="button" onclick="prodSave('pianificata')">Pianifica</button>
+      ${d.id?`<button type="button" onclick="prodDraft=null;render()">Annulla modifica</button>`:''}
+    </div>
+    <details class="prod-advanced"><summary>Dettagli e ricetta (una tantum)</summary>
+      <div class="prod-advanced-grid">
+        <label>Data<input type="date" value="${d.date}" onchange="prodSet('date',this.value||todayISO())"></label>
+        <label>Responsabile<input value="${esc(d.responsible||'')}" placeholder="Massimo" onchange="prodDraft.responsible=this.value"></label>
+        <label class="full">Note<textarea rows="2" onchange="prodDraft.notes=this.value">${esc(d.notes||'')}</textarea></label>
+        <label class="full prod-check"><input type="checkbox" ${d.consume?'checked':''} onchange="prodDraft.consume=this.checked"> Al completamento scarica automaticamente gli ingredienti (lotti in scadenza prima)</label>
+      </div>
+      <h4>Ricetta per 1 base — salvata sul dispositivo</h4>
+      <div class="prod-recipe">${state.ingredients.filter(i=>i.active!==false).map(ing=>{const r=recipe.find(x=>x.ing.id===ing.id);return `<label>${esc(ing.name)} <span class="muted">(${esc(ing.unit||'')}/base)</span><input inputmode="decimal" type="number" min="0" step="0.001" value="${r?r.per:0}" onchange="prodRecipeEdit('${d.product_id}','${ing.id}',this.value)"></label>`}).join('')||'<p class="muted">Aggiungi prima gli ingredienti in magazzino.</p>'}</div>
+      <p class="muted">Preset Classica: farina 0,167 kg, acqua 0,105 kg, sale 0,005 kg, lievito 0,002 kg, assorbitore/busta 1 pz — correggili qui se la tua ricetta è diversa. Additivi non preimpostati finché il dosaggio non è confermato.</p>
+    </details>
+  </section>
+  <section class="section"><h3>Produzioni recenti</h3><div class="prod-list">${history}</div>
+  <p class="muted">Modifica/elimina sempre disponibili da amministratore; eliminazione con conferma forte, allocazioni liberate e ingredienti ripristinati.</p></section>`;
 }
+
 async function completeProduction(id){
   if(!isAdmin()) return;
   const p=state.productions.find(x=>x.id===id); if(!p) return;
@@ -3777,12 +3918,12 @@ async function saveProduction(id,v){
       await dbUpdate('productions',id,v);
       await syncProductionLotLocal({...current,...v,id});
     });
-    await loadData(); return;
+    await loadData(); return id;
   }
   if(id){
     await dbUpdate('productions',id,v);
     await syncProductionLotLocal({...current,...v,id});
-    saveDemo(); return;
+    saveDemo(); return id;
   }
   const prod=await dbInsert('productions',v);
   if(!HAS_SUPABASE){
@@ -3791,6 +3932,7 @@ async function saveProduction(id,v){
     do{ code=`L-${v.production_date.replaceAll('-','')}-${String(seq++).padStart(3,'0')}`; }while(state.lots.some(l=>l.code===code));
     await dbInsert('lots',{code,product_id:v.product_id,production_id:prod.id,production_date:v.production_date,expiry_date:addDaysISO(v.production_date,Number(product?.shelf_life_days||40)),quantity_initial:v.status==='completata'?v.produced_quantity:v.planned_quantity,quantity_available:v.status==='completata'?v.produced_quantity:0,status:v.status==='completata'?(v.produced_quantity>0?'in_magazzino':'esaurito'):'da_produrre'});
   }else { await loadData(); if(v.status==='completata') await saveProduction(prod.id,v); }
+  return prod.id;
 }
 async function syncProductionLotLocal(p){
   let lot=state.lots.find(l=>l.production_id===p.id);
@@ -3813,30 +3955,9 @@ async function syncProductionLotLocal(p){
 function productionForm(id=null){
   if(!isAdmin()) return toast('Solo amministratore.');
   const p=id?state.productions.find(x=>x.id===id):null;
-  const stats=p?productionStats(id):null;
-  genericForm(p?'Modifica produzione':'Nuova produzione',[
-    {name:'product_id',label:'Prodotto',type:'select',options:sortedProducts().map(x=>({value:x.id,label:x.name+(x.active===false?' (non attivo)':'')}))},
-    {name:'planned_quantity',label:'Basi pianificate',type:'number',required:true,min:0,value:100},
-    {name:'produced_quantity',label:'Basi prodotte',type:'number',required:true,min:0,value:0},
-    {name:'waste_quantity',label:'Scarti',type:'number',required:true,min:0,value:0},
-    {name:'production_date',label:'Data produzione',type:'date',required:true,value:todayISO()},
-    {name:'status',label:'Stato',type:'select',options:['pianificata','in_corso','completata','annullata'].map(x=>({value:x,label:x.replaceAll('_',' ')}))},
-    {name:'responsible',label:'Responsabile'},
-    {name:'notes',label:'Note',type:'textarea'}
-  ],p,async v=>{
-    for(const k of ['planned_quantity','produced_quantity','waste_quantity']){
-      if(!Number.isInteger(v[k])||v[k]<0) throw new Error('Le quantità devono essere intere e non negative.');
-    }
-    if(!v.production_date) throw new Error('Inserisci la data di produzione.');
-    if(p&&stats.allocated>0&&(v.status!=='completata'||v.produced_quantity<stats.allocated)){
-      const msg=v.status!=='completata'
-        ?`Questa produzione ha ${stats.allocated} basi allocate (${stats.deliveredQty} già consegnate/ritirate). Riportandola a “${v.status}” le allocazioni restano collegate ma la giacenza disponibile diventa 0. Continuare?`
-        :`Hai indicato ${v.produced_quantity} basi prodotte ma ne risultano allocate ${stats.allocated} (${stats.deliveredQty} già consegnate/ritirate). La giacenza disponibile sarà 0 e le allocazioni resteranno collegate. Continuare?`;
-      if(!confirm(msg)) throw new Error('Modifica annullata.');
-    }
-    await saveProduction(id,v);
-    toast(p?'Produzione e lotto aggiornati.':'Produzione creata e lotto generato.');
-  });
+  if(p) prodDraft={id:p.id,product_id:p.product_id,qty:p.planned_quantity,waste:p.waste_quantity||0,date:p.production_date,responsible:p.responsible||'',notes:p.notes||'',phase:null,phases:{},consume:true};
+  else prodDraft=null;
+  go('production'); window.scrollTo({top:0,behavior:'smooth'});
 }
 async function saveIngredient(id,v){
   const current=id?state.ingredients.find(x=>x.id===id):null;
