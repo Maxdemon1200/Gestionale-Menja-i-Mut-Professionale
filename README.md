@@ -471,7 +471,7 @@ supabase/migrations/20261227_audit_migliorie.sql
 ### Limiti residui noti
 
 - Web Push ad app chiusa implementate; restano da deployare Edge Function, secrets e Vault sul progetto Supabase attivo come descritto in fondo.
-- L'app carica al massimo 2.000 righe per tabella per restare gratuita e veloce: oltre quel volume serviranno paginazione server e statistiche aggregate lato database.
+- Ordini, chat, notifiche, storico cliente, Fidelity, HACCP, consegne, fatture, pagamenti e movimenti sono caricati a pagine con cursore; KPI e totali cliente arrivano da aggregati server. Alcune anagrafiche di riferimento restano in finestra iniziale (clienti/lotti/prezzi/account Fidelity) e vanno paginate se cresceranno oltre la finestra.
 - Documenti fiscali/etichette restano da validare con commercialista/consulente HACCP prima dell'uso ufficiale.
 
 ### Audit sicurezza/UX — seconda passata (versione 20261227-audit2)
@@ -485,12 +485,12 @@ Correzioni incluse nella stessa migrazione `20261227_audit_migliorie.sql` (da es
 - **Chat:** cliente può modificare solo `read_at`; corpo massimo 2.000 caratteri.
 - **Mobile/UX:** modali sopra header/bottom-nav, selettore cliente in chat admin su telefono, niente modalità demo se la libreria dati non si carica (schermata errore con Riprova), avvio con gestione errori, liste ordinate dalla più recente, guard anti-sovrapposizione caricamenti con banner se dati non aggiornati, navigazione con scroll in alto e hash `#sezione`, approvazione controllata automaticamente, icone PWA quadrate PNG (180/192/512/maskable) derivate dal logo originale con margine nero, service worker più robusto, CSV protetti da formula injection.
 
-Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API da clienti approvati (serve vista/colonne limitate); backup JSON limitato alle righe caricate (max 2.000/tabella), senza account Auth e senza ripristino Supabase; password movimenti magazzino solo protezione interfaccia.
+Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API da clienti approvati (serve vista/colonne limitate); backup JSON letto a blocchi server da 1.000 righe, senza account Auth/Vault/Storage e senza ripristino Supabase automatico; password movimenti magazzino solo protezione interfaccia.
 
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261230-audit1`.
+Versione frontend/cache: `20261231-paginazione1`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -697,4 +697,17 @@ Controllo completo codice/SQL/RLS/mobile/backup. Correzioni sicure applicate loc
 - **Ordini/lotti/scheda:** profilo approvato senza scheda non può ordinare per altri (`is distinct from`); ricalcolo totali cliente consentito con whitelist (annullamento solo stato); allocazioni limitate alla quantità del singolo prodotto anche in UI; lotti scaduti non assegnabili; consumo ingredienti solo >0 con avviso scadenza; cliente disattivato bloccato in app; push scollegate localmente se il logout non riesce a rimuoverle dal server; banner globale se dati troncati a 2.000 righe; escaping card/avvisi dashboard. Scheda cliente: account non approvato non la modifica e data di nascita già registrata non è spostabile dal cliente (correzione admin).
 - **Frontend:** schermata dedicata nuova password dopo reset; backup JSON avvisa se movimenti magazzino bloccati/troncati e dichiara completezza; polling completo ogni 60 secondi (realtime resta immediato) per risparmiare banda gratuita; fingerprint dati su tutte le righe; CSV protetti anche con spazi iniziali; service worker non attiva cache senza guscio app.
 
-Limiti residui prioritari: paginazione/finestra temporale oltre 2.000 righe (chat, notifiche, HACCP, movimenti, storico), costi prodotto leggibili da clienti approvati via API, backup completo paginato lato server con procedura di ripristino provata, libreria Supabase CDN da fissare a versione esatta/SRI o copiare nel repo, test automatici/CI assenti.
+Limiti residui prioritari: costi prodotto leggibili da clienti approvati via API, procedura di ripristino backup provata, libreria Supabase CDN da fissare a versione esatta/SRI o copiare nel repo, test automatici/CI assenti.
+
+
+### Paginazione storico 31/12/2026 (versione 20261231-paginazione1)
+
+Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app non carica più 2.000 righe per tabella:
+
+- **Caricamento iniziale per ruolo/sezione:** ordini recenti 50 più ordini aperti, chat recenti 50, notifiche recenti 50, Fidelity 50, HACCP ultime 62 giornate, consegne/fatture/pagamenti/movimenti 100; relazioni (righe ordine, allocazioni, fatture, consegne, pagamenti, controlli HACCP) caricate solo per gli ID già in pagina.
+- **Cursore stabile `(created_at,id)`:** pulsanti **Carica altri ordini**, **Carica messaggi precedenti**, **Carica notifiche precedenti**, storico cliente, Fidelity, HACCP, consegne, fatture, pagamenti e movimenti magazzino. Realtime/polling fondono le righe per ID senza duplicati e conservano le pagine già caricate.
+- **Ricerca/filtri server:** ordini e storico cliente interrogano Supabase per cliente, stato, periodo e testo/data; il filtro pagamento resta verificato sulle relazioni della pagina caricata. Chat caricata per conversazione (ultimi 50, poi precedenti); notifiche recenti più storico a pagine.
+- **Aggregati RPC:** `pagination_dashboard_aggregates`, `pagination_customer_aggregates`, `pagination_chat_summaries` calcolano KPI, stock basi, ingredienti sotto soglia, incassato/da incassare, non letti, totali/basi/spesa/ultimo ordine per cliente e riepiloghi chat. Admin vede tutto; cliente solo la propria scheda (controllo server, oltre a RLS).
+- **Backup/CSV completi:** lettura server a blocchi `range` da 1.000 righe fino a esaurimento; backup dichiara conteggi e completezza (movimenti omessi solo se bloccati). Non include Auth/Vault/Storage e il ripristino Supabase resta da provare.
+- **Migrazione:** `supabase/migrations/20261231_paginazione_storico.sql`, idempotente, da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione frontend. Aggiunge indici cursore e le tre RPC aggregate; stessa logica in `supabase/schema.sql`.
+- **Limiti residui:** anagrafiche di riferimento in finestra iniziale (clienti 500, lotti/ingredienti 500, prezzi/account Fidelity 1.000, produzioni 100); filtro pagamento ordini applicato alla pagina; ricerca nome cliente usa clienti caricati; costi prodotto ancora leggibili via API da clienti approvati.

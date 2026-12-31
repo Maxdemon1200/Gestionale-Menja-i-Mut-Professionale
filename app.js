@@ -12,6 +12,21 @@ let suppliersMigrationMissing = false;
 let orderReminderMigrationMissing = false;
 let auditMigrationMissing = false;
 let dataTruncatedTables = [];
+const PAGE_SIZE=50, CHAT_PAGE_SIZE=50, NOTIFICATION_PAGE_SIZE=50;
+let dashboardAggregates=null, customerAggregates={}, chatSummaries={}, paginationMigrationMissing=false;
+let pagination={
+  orders:{cursor:null,hasMore:false,loading:false,ids:null,key:'recent',total:null},
+  customerHistory:{cursor:null,hasMore:false,loading:false,ids:null,customerId:null,key:''},
+  notifications:{cursor:null,hasMore:false,loading:false},
+  chat:{},
+  fidelity:{cursor:null,hasMore:false,loading:false,customerId:null},
+  haccpDays:{cursor:null,hasMore:false,loading:false},
+  deliveries:{cursor:null,hasMore:false,loading:false},
+  invoices:{cursor:null,hasMore:false,loading:false},
+  payments:{cursor:null,hasMore:false,loading:false},
+  stockMovements:{cursor:null,hasMore:false,loading:false}
+};
+let ordersSearchTimer=null, customerHistorySearchTimer=null;
 let databaseStorageStatus=null, databaseStorageLoading=false, databaseStorageError='', databaseStorageFetchedAt=0;
 let loadInFlight=false, loadQueued=false, dataLoadError='', authDraft={}, completeDataDraft=null, completeDataError='';
 let deferredInstallPrompt = null;
@@ -530,9 +545,14 @@ function ingredientUsageStats(ingredientId){ const ids=new Set(state.ingredient_
 function ingredientLotUsageStats(lotId){ const usages=state.production_ingredient_usages.filter(u=>u.ingredient_lot_id===lotId); return {usages,used:usages.reduce((a,u)=>a+Number(u.quantity_used||0),0),productions:new Set(usages.map(u=>u.production_id)).size}; }
 function snapshotUsage(u,lotId=null){ const l=state.ingredient_lots.find(x=>x.id===(lotId||u.ingredient_lot_id)); const i=state.ingredients.find(x=>x.id===l?.ingredient_id); return {...u,ingredient_lot_id:null,ingredient_id_snapshot:u.ingredient_id_snapshot||i?.id||null,ingredient_name_snapshot:u.ingredient_name_snapshot||i?.name||'Ingrediente eliminato',supplier_snapshot:u.supplier_snapshot||i?.supplier||null,unit_snapshot:u.unit_snapshot||i?.unit||'',supplier_lot_code_snapshot:u.supplier_lot_code_snapshot||l?.supplier_lot_code||'Lotto eliminato',lot_received_date_snapshot:u.lot_received_date_snapshot||l?.received_date||null,lot_expiry_date_snapshot:u.lot_expiry_date_snapshot||l?.expiry_date||null,lot_unit_cost_snapshot:u.lot_unit_cost_snapshot??l?.unit_cost??i?.unit_cost??null,source_deleted_at:u.source_deleted_at||new Date().toISOString()}; }
 function unreadChat(customerId=null){
+  if(customerId&&chatSummaries[customerId]) return Number(chatSummaries[customerId].unread_count||0);
+  if(!customerId&&dashboardAggregates?.unread_chat!==undefined) return Number(dashboardAggregates.unread_chat||0);
   return state.chat_messages.filter(m=>!m.read_at && (isAdmin() ? m.sender_role==='cliente' : m.sender_role==='admin') && (!customerId || m.customer_id===customerId)).length;
 }
-function unreadNotifications(){ return state.notifications.filter(n=>!n.read_at && (isAdmin() ? n.recipient_role==='admin' : n.recipient_role==='cliente' && n.recipient_customer_id===profile?.customer_id)).length; }
+function unreadNotifications(){
+  if(dashboardAggregates?.unread_notifications!==undefined) return Number(dashboardAggregates.unread_notifications||0);
+  return state.notifications.filter(n=>!n.read_at && (isAdmin() ? n.recipient_role==='admin' : n.recipient_role==='cliente' && n.recipient_customer_id===profile?.customer_id)).length;
+}
 
 /* ---------- DEMO locale ---------- */
 function demoSeed(){
@@ -570,48 +590,303 @@ async function loadData(){
   loadInFlight=true;
   try{ await loadDataInner(); } finally { loadInFlight=false; if(loadQueued){loadQueued=false; setTimeout(()=>loadData().then(()=>{if(!isInteracting())render();}),60);} }
 }
+function rowCursor(row){ return row?{created_at:row.created_at,id:row.id}:null; }
+function applyCursor(query,cursor){
+  if(!cursor?.created_at||!cursor?.id) return query;
+  const ts=String(cursor.created_at).replace(/"/g,'');
+  return query.or(`created_at.lt."${ts}",and(created_at.eq."${ts}",id.lt.${cursor.id})`);
+}
+function sortNewest(rows){ return [...rows].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))||String(b.id||'').localeCompare(String(a.id||''))); }
+function mergeRows(table,rows){
+  const keyOf=r=>r?.id||r?.customer_id; const map=new Map((state[table]||[]).map(r=>[keyOf(r),r]));
+  for(const row of rows||[]) if(keyOf(row)) map.set(keyOf(row),row);
+  state[table]=[...map.values()];
+  if(['orders','chat_messages','notifications','fidelity_transactions','deliveries','invoices','payments','stock_movements'].includes(table)) state[table]=sortNewest(state[table]);
+  return rows||[];
+}
+async function fetchRows(table,{limit=PAGE_SIZE,order=['created_at',false],apply=null,cursor=null}={}){
+  let query=sb.from(table).select('*');
+  if(apply) query=apply(query);
+  query=applyCursor(query,cursor);
+  if(order){ query=query.order(order[0],{ascending:order[1],nullsFirst:false}); if(table!=='fidelity_accounts') query=query.order('id',{ascending:order[1]}); }
+  const {data,error}=await query.limit(limit);
+  if(error) throw error;
+  return data||[];
+}
+async function fetchInChunks(table,column,ids,{limit=1000}={}){
+  const unique=[...new Set((ids||[]).filter(Boolean))]; const out=[];
+  for(let i=0;i<unique.length;i+=100){
+    const {data,error}=await sb.from(table).select('*').in(column,unique.slice(i,i+100)).limit(limit);
+    if(error) throw error; out.push(...(data||[]));
+  }
+  return out;
+}
+async function loadOrderRelations(orderIds){
+  if(!HAS_SUPABASE||!orderIds?.length) return;
+  const [items,allocs,invoices,deliveries]=await Promise.all([
+    fetchInChunks('order_items','order_id',orderIds),
+    fetchInChunks('lot_allocations','order_id',orderIds),
+    fetchInChunks('invoices','order_id',orderIds),
+    fetchInChunks('deliveries','order_id',orderIds)
+  ]);
+  mergeRows('order_items',items); mergeRows('lot_allocations',allocs);
+  mergeRows('invoices',invoices); mergeRows('deliveries',deliveries);
+  const invoiceIds=invoices.map(i=>i.id);
+  if(invoiceIds.length) mergeRows('payments',await fetchInChunks('payments','invoice_id',invoiceIds));
+}
+async function loadPaginationAggregates(){
+  if(!HAS_SUPABASE||!profile?.approved) return;
+  const [dash,customers,chats]=await Promise.all([
+    sb.rpc('pagination_dashboard_aggregates'),
+    sb.rpc('pagination_customer_aggregates',{p_customer_id:null}),
+    sb.rpc('pagination_chat_summaries')
+  ]);
+  const errors=[dash.error,customers.error,chats.error].filter(Boolean);
+  paginationMigrationMissing=errors.some(e=>/function|schema cache|PGRST202/i.test(e.message||''));
+  if(!dash.error) dashboardAggregates=dash.data||null;
+  if(!customers.error) customerAggregates=Object.fromEntries((customers.data||[]).map(r=>[r.customer_id,r]));
+  if(!chats.error) chatSummaries=Object.fromEntries((chats.data||[]).map(r=>[r.customer_id,r]));
+}
 async function loadDataInner(){
   if(!HAS_SUPABASE){ saveDemo(); processAdminAlarmNotifications(); return; }
-  fidelityMigrationMissing = false;
-  menjaClubMigrationMissing = false;
-  pricingMigrationMissing = false;
-  suppliersMigrationMissing = false;
-  orderReminderMigrationMissing = false;
-  dataTruncatedTables = [];
-  const orderBy={
-    profiles:['created_at',false],customers:['name',true],products:['name',true],orders:['created_at',false],
-    order_items:['id',false],productions:['production_date',false],lots:['expiry_date',true],
-    lot_allocations:['created_at',false],ingredients:['name',true],suppliers:['name',true],ingredient_lots:['expiry_date',true],
-    production_ingredient_usages:['created_at',false],stock_movements:['movement_date',false],
-    deliveries:['scheduled_date',false],invoices:['issue_date',false],payments:['paid_at',false],
-    haccp_items:['sort_order',true],haccp_days:['day',false],haccp_checks:['checked_at',false],
-    chat_messages:['created_at',false],notifications:['created_at',false],
-    customer_product_prices:['updated_at',false],fidelity_transactions:['created_at',false],
-    fidelity_point_lots:['expires_at',true],menja_club_memberships:['created_at',false],
-    menja_club_vouchers:['valid_from',true]
-  };
-  const results = await Promise.all(TABLES.map(async t=>{
-    if(t==='stock_movements' && !warehouseMovementsUnlocked) return [t,[]];
-    let query=sb.from(t).select('*');
-    const ordering=orderBy[t];
-    if(ordering) query=query.order(ordering[0],{ascending:ordering[1],nullsFirst:false});
-    const {data,error} = await query.limit(2001);
-    if(error){
-      console.warn(t,error.message);
-      if(OPTIONAL_TABLES.has(t)){ if(t==='suppliers') suppliersMigrationMissing=true; else if(t==='customer_product_prices') pricingMigrationMissing=true; else if(t==='order_reminder_settings') orderReminderMigrationMissing=true; else if(t.startsWith('menja_club_')) menjaClubMigrationMissing=true; else fidelityMigrationMissing=true; }
-      return [t,null,error];
-    }
-    if((data||[]).length>2000) dataTruncatedTables.push(t);
-    return [t,(data||[]).slice(0,2000),null];
-  }));
-  const failed=results.filter(([,rows])=>rows===null);
+  fidelityMigrationMissing=false; menjaClubMigrationMissing=false; pricingMigrationMissing=false;
+  suppliersMigrationMissing=false; orderReminderMigrationMissing=false; dataTruncatedTables=[];
   const previous=state;
-  state = Object.fromEntries(results.map(([t,rows])=>[t,rows===null?(previous[t]||[]):rows]));
+  const specs={
+    customers:{limit:500,order:['name',true]},products:{limit:200,order:['name',true]},
+    productions:{limit:100,order:['production_date',false]},
+    lots:{limit:500,order:['expiry_date',true]},ingredients:{limit:500,order:['name',true]},
+    suppliers:{limit:500,order:['name',true]},ingredient_lots:{limit:500,order:['expiry_date',true]},
+    production_ingredient_usages:{limit:100},deliveries:{limit:100},invoices:{limit:100},payments:{limit:100},
+    haccp_items:{limit:500,order:['sort_order',true]},haccp_days:{limit:62,order:['day',false]},
+    customer_product_prices:{limit:1000,order:['updated_at',false]},fidelity_settings:{limit:1,order:null},
+    fidelity_accounts:{limit:1000,order:['updated_at',false]},fidelity_transactions:{limit:PAGE_SIZE},
+    fidelity_point_lots:{limit:500,order:['expires_at',true],apply:q=>q.gt('points_remaining',0)},
+    menja_club_memberships:{limit:500},menja_club_vouchers:{limit:500,order:['valid_from',true]},
+    order_reminder_settings:{limit:1,order:null}
+  };
+  if(warehouseMovementsUnlocked) specs.stock_movements={limit:100,order:['movement_date',false]};
+  const failed=[];
+  const loadSpec=async(table,spec)=>{
+    try{ return [table,await fetchRows(table,spec),null]; }
+    catch(error){
+      console.warn(table,error.message);
+      if(OPTIONAL_TABLES.has(table)){
+        if(table==='suppliers') suppliersMigrationMissing=true;
+        else if(table==='customer_product_prices') pricingMigrationMissing=true;
+        else if(table==='order_reminder_settings') orderReminderMigrationMissing=true;
+        else if(table.startsWith('menja_club_')) menjaClubMigrationMissing=true;
+        else fidelityMigrationMissing=true;
+      }
+      return [table,null,error];
+    }
+  };
+  const [profileRows,orderPage,openOrders,chatPage,notificationPage,...specResults]=await Promise.all([
+    (async()=>{ try{
+      const [pending,recent]=await Promise.all([
+        isAdmin()?fetchRows('profiles',{limit:500,apply:q=>q.eq('approved',false)}):Promise.resolve([]),
+        fetchRows('profiles',{limit:500})
+      ]);
+      const map=new Map([...recent,...pending].map(r=>[r.id,r])); return [...map.values()];
+    }catch(e){ failed.push('profiles'); return previous.profiles||[]; } })(),
+    fetchRows('orders',{limit:PAGE_SIZE}).catch(e=>{failed.push('orders');return previous.orders?.slice(0,PAGE_SIZE)||[];}),
+    fetchRows('orders',{limit:500,order:['requested_date',true],apply:q=>q.in('status',['nuovo','confermato','in_produzione','pronto'])}).catch(()=>[]),
+    fetchRows('chat_messages',{limit:CHAT_PAGE_SIZE}).catch(e=>{failed.push('chat_messages');return [];}),
+    fetchRows('notifications',{limit:NOTIFICATION_PAGE_SIZE}).catch(e=>{failed.push('notifications');return [];}),
+    ...Object.entries(specs).map(([t,spec])=>loadSpec(t,spec))
+  ]);
+  state=Object.fromEntries(TABLES.map(t=>[t,previous[t]||[]]));
+  state.profiles=profileRows;
+  // Mantieni righe già caricate con "Carica altri" durante realtime/polling,
+  // aggiornandole con la prima pagina e aggiungendo eventuali nuove.
+  const keepMerged=(table,rows)=>{ const map=new Map((previous[table]||[]).map(r=>[r.id,r])); for(const r of rows||[]) map.set(r.id,r); return [...map.values()]; };
+  state.orders=sortNewest(keepMerged('orders',[...orderPage,...openOrders]));
+  state.chat_messages=sortNewest(keepMerged('chat_messages',chatPage));
+  state.notifications=sortNewest(keepMerged('notifications',notificationPage));
+  for(const [table,rows,error] of specResults){
+    if(rows===null){ if(!OPTIONAL_TABLES.has(table)) failed.push(table); state[table]=previous[table]||[]; }
+    else if(['deliveries','invoices','payments','fidelity_transactions','stock_movements'].includes(table)) state[table]=sortNewest(keepMerged(table,rows));
+    else state[table]=rows;
+    if(rows&&specs[table]?.limit&&rows.length>=specs[table].limit&&['customers','lots','ingredient_lots','customer_product_prices','fidelity_accounts'].includes(table)) dataTruncatedTables.push(table);
+  }
+  if(!warehouseMovementsUnlocked) state.stock_movements=[];
+  pagination.orders={...pagination.orders,cursor:rowCursor(orderPage[orderPage.length-1]),hasMore:orderPage.length===PAGE_SIZE,ids:pagination.orders.key==='recent'?null:pagination.orders.ids};
+  pagination.notifications={...pagination.notifications,cursor:rowCursor(notificationPage[notificationPage.length-1]),hasMore:notificationPage.length===NOTIFICATION_PAGE_SIZE};
+  pagination.fidelity={...pagination.fidelity,cursor:rowCursor((state.fidelity_transactions||[]).filter(t=>!pagination.fidelity.customerId||t.customer_id===pagination.fidelity.customerId).at(-1)),hasMore:(specResults.find(([t])=>t==='fidelity_transactions')?.[1]?.length||0)===PAGE_SIZE};
+  pagination.haccpDays={...pagination.haccpDays,cursor:state.haccp_days.length?{day:[...state.haccp_days].sort((a,b)=>a.day.localeCompare(b.day))[0].day,id:[...state.haccp_days].sort((a,b)=>a.day.localeCompare(b.day))[0].id}:null,hasMore:(specResults.find(([t])=>t==='haccp_days')?.[1]?.length||0)===62};
+  for(const table of ['deliveries','invoices','payments','stock_movements']){
+    const key=table==='stock_movements'?'stockMovements':table;
+    const rows=specResults.find(([t])=>t===table)?.[1]||[];
+    pagination[key]={...pagination[key],cursor:rowCursor(rows[rows.length-1]),hasMore:rows.length===100};
+  }
+  // Relazioni solo per ordini/giornate caricati: niente storico completo.
+  try{
+    await loadOrderRelations(state.orders.map(o=>o.id));
+    const dayIds=state.haccp_days.map(d=>d.id);
+    state.haccp_checks=dayIds.length?await fetchInChunks('haccp_checks','day_id',dayIds):[];
+  }catch(error){ console.warn('relazioni paginate',error.message); failed.push('relazioni'); }
   state.products=sortedProducts();
-  const realFailed=failed.filter(([t])=>!OPTIONAL_TABLES.has(t)).map(([t])=>t);
-  dataLoadError=realFailed.length?('Alcuni dati non sono stati aggiornati ('+realFailed.join(', ')+'). Controlla la connessione e premi Aggiorna.'):'';
+  dataLoadError=failed.length?('Alcuni dati non sono stati aggiornati ('+[...new Set(failed)].join(', ')+'). Controlla la connessione e premi Aggiorna.'):'';
+  await loadPaginationAggregates().catch(e=>console.warn('aggregati paginazione',e.message));
   processAdminAlarmNotifications();
   if(isAdmin()) void loadDatabaseStorageStatus(false);
+}
+function loadMoreButton(kind,label='Carica altri'){
+  const p=pagination[kind]; if(!HAS_SUPABASE||!p?.hasMore) return '';
+  return `<div class="load-more-row"><button type="button" class="glass-btn" ${p.loading?'disabled':''} onclick="loadMorePage('${kind}')">${p.loading?'Caricamento…':label}</button><span class="muted">Caricamento a pagine, senza troncare lo storico.</span></div>`;
+}
+async function loadMorePage(kind){
+  if(kind==='orders') return loadMoreOrders();
+  if(kind==='customerHistory') return loadMoreCustomerHistory();
+  if(kind==='notifications') return loadMoreNotifications(true);
+  if(kind==='fidelity') return loadMoreFidelity();
+  if(kind==='haccpDays') return loadMoreHaccpDays();
+  const table={deliveries:'deliveries',invoices:'invoices',payments:'payments',stockMovements:'stock_movements'}[kind];
+  const p=pagination[kind]; if(!table||!p?.hasMore||p.loading) return;
+  p.loading=true; render();
+  try{ const rows=await fetchRows(table,{limit:100,cursor:p.cursor}); mergeRows(table,rows); p.cursor=rowCursor(rows[rows.length-1])||p.cursor; p.hasMore=rows.length===100; }
+  catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; render(); }
+}
+function orderSearchCustomerIds(q){
+  const needle=q.trim().toLowerCase(); if(!needle) return [];
+  return state.customers.filter(c=>JSON.stringify(c).toLowerCase().includes(needle)).map(c=>c.id).slice(0,100);
+}
+function applyOrderQueryFilters(query,{search='',status='tutti',customerId=null,period='tutti'}={}){
+  let q=query;
+  if(customerId) q=q.eq('customer_id',customerId);
+  if(status&&status!=='tutti') q=q.eq('status',status);
+  if(period==='30') q=q.gte('created_at',addDaysISO(todayISO(),-30)+'T00:00:00');
+  if(period==='90') q=q.gte('created_at',addDaysISO(todayISO(),-90)+'T00:00:00');
+  if(period==='anno') q=q.gte('created_at',todayISO().slice(0,4)+'-01-01T00:00:00');
+  if(period==='anno-scorso'){ const y=Number(todayISO().slice(0,4))-1; q=q.gte('created_at',y+'-01-01T00:00:00').lt('created_at',(y+1)+'-01-01T00:00:00'); }
+  const term=String(search||'').trim();
+  if(term){
+    const safe=term.replace(/[%_,()"]/g,' ').trim();
+    const clauses=[];
+    const ids=orderSearchCustomerIds(term);
+    if(ids.length) clauses.push(`customer_id.in.(${ids.join(',')})`);
+    if(/^\d{4}-\d{2}-\d{2}$/.test(term)) clauses.push(`requested_date.eq.${term}`);
+    if(safe){ clauses.push(`status.ilike.%${safe}%`,`notes.ilike.%${safe}%`,`address.ilike.%${safe}%`,`fulfillment.ilike.%${safe}%`); }
+    if(clauses.length) q=q.or(clauses.join(','));
+  }
+  return q;
+}
+async function fetchOrderPage(pageState,options){
+  const rows=await fetchRows('orders',{limit:PAGE_SIZE,cursor:pageState.cursor,apply:q=>applyOrderQueryFilters(q,options)});
+  mergeRows('orders',rows); await loadOrderRelations(rows.map(o=>o.id));
+  pageState.cursor=rowCursor(rows[rows.length-1])||pageState.cursor;
+  pageState.hasMore=rows.length===PAGE_SIZE;
+  pageState.ids=[...(pageState.ids||[]),...rows.map(o=>o.id).filter(id=>!(pageState.ids||[]).includes(id))];
+  return rows;
+}
+async function refreshOrdersPage(reset=true){
+  if(!HAS_SUPABASE) return;
+  const p=pagination.orders; if(p.loading) return;
+  const key=JSON.stringify([filters.orders,filters.orderStatus,filters.orderPayment,isAdmin()?null:profile.customer_id]);
+  if(reset){ p.cursor=null; p.ids=[]; p.key=key; p.hasMore=true; }
+  p.loading=true;
+  try{ await fetchOrderPage(p,{search:filters.orders,status:filters.orderStatus,customerId:isAdmin()?null:profile.customer_id}); }
+  catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; if(section==='orders'&&!isInteracting()) render(); else if(section==='orders') updateBadges(); }
+}
+function scheduleOrdersSearch(){ clearTimeout(ordersSearchTimer); ordersSearchTimer=setTimeout(()=>refreshOrdersPage(true),350); }
+async function loadMoreOrders(){
+  const p=pagination.orders; if(!p.hasMore||p.loading) return;
+  if(p.key==='recent'&&!filters.orders&&filters.orderStatus==='tutti'&&filters.orderPayment==='tutti'){ p.ids=state.orders.map(o=>o.id); p.key='recent-more'; }
+  p.loading=true; render();
+  try{ await fetchOrderPage(p,{search:filters.orders,status:filters.orderStatus,customerId:isAdmin()?null:profile.customer_id}); }
+  catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; render(); }
+}
+async function refreshCustomerHistoryPage(reset=true){
+  if(!HAS_SUPABASE||!selectedCustomerId) return;
+  const p=pagination.customerHistory;
+  const key=JSON.stringify([selectedCustomerId,filters.customerHistory,filters.customerHistoryStatus,filters.customerHistoryPeriod,filters.customerHistoryPayment]);
+  if(reset){ p.cursor=null; p.ids=[]; p.customerId=selectedCustomerId; p.key=key; p.hasMore=true; }
+  if(p.loading) return; p.loading=true;
+  try{ await fetchOrderPage(p,{search:filters.customerHistory,status:filters.customerHistoryStatus,customerId:selectedCustomerId,period:filters.customerHistoryPeriod}); }
+  catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; if(section==='customers') render(); }
+}
+function scheduleCustomerHistorySearch(){ clearTimeout(customerHistorySearchTimer); customerHistorySearchTimer=setTimeout(()=>refreshCustomerHistoryPage(true),350); }
+async function loadMoreCustomerHistory(){
+  const p=pagination.customerHistory; if(!p.hasMore||p.loading) return;
+  p.loading=true; render();
+  try{ await fetchOrderPage(p,{search:filters.customerHistory,status:filters.customerHistoryStatus,customerId:selectedCustomerId,period:filters.customerHistoryPeriod}); }
+  catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; render(); }
+}
+async function loadMoreNotifications(reopen=false){
+  const p=pagination.notifications; if(!HAS_SUPABASE||!p.hasMore||p.loading) return;
+  p.loading=true; if(reopen) showNotifications();
+  try{
+    const rows=await fetchRows('notifications',{limit:NOTIFICATION_PAGE_SIZE,cursor:p.cursor,apply:q=>isAdmin()?q.eq('recipient_role','admin'):q.eq('recipient_role','cliente').eq('recipient_customer_id',profile.customer_id)});
+    mergeRows('notifications',rows); p.cursor=rowCursor(rows[rows.length-1])||p.cursor; p.hasMore=rows.length===NOTIFICATION_PAGE_SIZE;
+  }catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; if(reopen) showNotifications(); }
+}
+async function ensureChatConversation(customerId){
+  if(!HAS_SUPABASE||!customerId) return;
+  let p=pagination.chat[customerId];
+  if(p?.loaded||p?.loading) return;
+  p=pagination.chat[customerId]={cursor:null,hasMore:false,loading:true,loaded:false};
+  try{
+    const rows=await fetchRows('chat_messages',{limit:CHAT_PAGE_SIZE,apply:q=>q.eq('customer_id',customerId)});
+    mergeRows('chat_messages',rows); p.cursor=rowCursor(rows[rows.length-1]); p.hasMore=rows.length===CHAT_PAGE_SIZE; p.loaded=true;
+  }catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; if(section==='chat'&&selectedCustomerChat===customerId&&!isInteracting()) render(); }
+}
+async function loadOlderChat(){
+  const customerId=selectedCustomerChat; const p=pagination.chat[customerId];
+  if(!HAS_SUPABASE||!p?.hasMore||p.loading) return;
+  const box=$('#messages'); const oldHeight=box?.scrollHeight||0;
+  p.loading=true; render();
+  try{
+    const rows=await fetchRows('chat_messages',{limit:CHAT_PAGE_SIZE,cursor:p.cursor,apply:q=>q.eq('customer_id',customerId)});
+    mergeRows('chat_messages',rows); p.cursor=rowCursor(rows[rows.length-1])||p.cursor; p.hasMore=rows.length===CHAT_PAGE_SIZE;
+  }catch(e){ toast(friendlyError(e)); } finally{
+    p.loading=false; render();
+    requestAnimationFrame(()=>{ const next=$('#messages'); if(next) next.scrollTop=next.scrollHeight-oldHeight; });
+  }
+}
+async function loadMoreFidelity(customerId=null){
+  const p=pagination.fidelity; if(!HAS_SUPABASE||!p.hasMore||p.loading) return;
+  p.loading=true; render();
+  try{
+    const rows=await fetchRows('fidelity_transactions',{limit:PAGE_SIZE,cursor:p.cursor,apply:q=>customerId?q.eq('customer_id',customerId):q});
+    mergeRows('fidelity_transactions',rows); p.cursor=rowCursor(rows[rows.length-1])||p.cursor; p.hasMore=rows.length===PAGE_SIZE; p.customerId=customerId;
+  }catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; render(); }
+}
+async function loadMoreHaccpDays(){
+  const p=pagination.haccpDays; if(!HAS_SUPABASE||!p.hasMore||p.loading) return;
+  p.loading=true; render();
+  try{
+    let query=sb.from('haccp_days').select('*');
+    if(p.cursor?.day) query=query.or(`day.lt.${p.cursor.day},and(day.eq.${p.cursor.day},id.lt.${p.cursor.id})`);
+    const {data,error}=await query.order('day',{ascending:false}).order('id',{ascending:false}).limit(62);
+    if(error) throw error;
+    mergeRows('haccp_days',data||[]);
+    if(data?.length){ const last=data[data.length-1]; p.cursor={day:last.day,id:last.id}; }
+    p.hasMore=(data||[]).length===62;
+    if(data?.length) mergeRows('haccp_checks',await fetchInChunks('haccp_checks','day_id',data.map(d=>d.id)));
+  }catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; render(); }
+}
+async function ensureHaccpDateData(date){
+  if(!HAS_SUPABASE||!date||state.haccp_days.some(d=>d.day===date)) return;
+  try{
+    const {data,error}=await sb.from('haccp_days').select('*').eq('day',date).maybeSingle();
+    if(error) throw error;
+    if(data){ mergeRows('haccp_days',[data]); mergeRows('haccp_checks',await fetchInChunks('haccp_checks','day_id',[data.id])); if(section==='haccp') render(); }
+  }catch(e){ toast(friendlyError(e)); }
+}
+async function fetchAllRowsPaginated(table,{order=['created_at',true],apply=null}={}){
+  if(!HAS_SUPABASE) return state[table]||[];
+  const out=[]; let from=0; const size=1000;
+  while(true){
+    let query=sb.from(table).select('*');
+    if(apply) query=apply(query);
+    if(order) query=query.order(order[0],{ascending:order[1],nullsFirst:false});
+    const {data,error}=await query.range(from,from+size-1);
+    if(error) throw error;
+    out.push(...(data||[]));
+    if(!data||data.length<size) break;
+    from+=size;
+  }
+  return out;
 }
 async function dbInsert(table,row){
   row = {...row};
@@ -1138,7 +1413,7 @@ function render(){
       <div class="topbar"><div><h1>${esc(items.find(i=>i[0]===section)?.[1]||(section==='new-order'?'Nuovo ordine':'Gestionale'))}</h1>
       <p>${isAdmin()?'Controllo completo di Menja i Mut':'Vedi solo ordini, consegne, fatture e chat della tua area'}</p></div>
       <div class="row desktop-actions"><button class="pill" onclick="showNotifications()" aria-label="Apri notifiche">${unreadNotifications()} notifiche</button><button onclick="refresh()">Aggiorna</button></div></div>
-      ${dataLoadError?`<div class="notice error" role="alert" style="margin-bottom:14px">${esc(dataLoadError)} <button class="small" onclick="refresh()">Aggiorna ora</button></div>`:``}${isAdmin()&&dataTruncatedTables.length?`<div class="notice" role="alert" style="margin-bottom:14px">⚠ Alcuni dati superano il limite di caricamento (2.000 righe per tabella: ${esc(dataTruncatedTables.join(', '))}): totali, storico e backup possono essere incompleti finché non viene attivata la paginazione.</div>`:``}<div id="content">${renderSection()}</div>
+      ${dataLoadError?`<div class="notice error" role="alert" style="margin-bottom:14px">${esc(dataLoadError)} <button class="small" onclick="refresh()">Aggiorna ora</button></div>`:``}${isAdmin()&&dataTruncatedTables.length?`<div class="notice" role="alert" style="margin-bottom:14px">⚠ Alcune anagrafiche di riferimento sono caricate in finestra (${esc(dataTruncatedTables.join(', '))}); ordini, chat, notifiche e storico sono paginati e i totali arrivano dagli aggregati server.</div>`:``}<div id="content">${renderSection()}</div>
     </main>${bottomNav(items)}</div>`;
   restoreSidebarScroll();
   document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{closeSidebar();section=b.dataset.section;render();window.scrollTo({top:0,behavior:'smooth'});});
@@ -1342,12 +1617,13 @@ async function openDatabaseStorageDetails(){
 
 function viewDashboard(){
   const orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
-  const revenue=orders.filter(o=>o.status!=='annullato').reduce((a,o)=>a+Number(o.total||0),0);
-  const bases=state.lots.filter(l=>l.status==='in_magazzino'&&l.expiry_date>=todayISO()).reduce((a,l)=>a+Number(l.quantity_available||0),0);
+  const revenue=dashboardAggregates?Number(dashboardAggregates.revenue_valid||0):orders.filter(o=>o.status!=='annullato').reduce((a,o)=>a+Number(o.total||0),0);
+  const bases=dashboardAggregates&&isAdmin()?Number(dashboardAggregates.bases_stock||0):state.lots.filter(l=>l.status==='in_magazzino'&&l.expiry_date>=todayISO()).reduce((a,l)=>a+Number(l.quantity_available||0),0);
   const low=state.ingredients.filter(i=>state.ingredient_lots.filter(l=>l.ingredient_id===i.id).reduce((a,l)=>a+Number(l.quantity_available||0),0)<=Number(i.min_stock||0));
+  const lowCount=dashboardAggregates&&isAdmin()?Number(dashboardAggregates.low_ingredients||0):low.length;
   if(!isAdmin()){
     const customer=myCustomer(); const firstName=String(profile.full_name||customer?.name||'').trim().split(/\s+/)[0]||'';
-    const open=orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status));
+    const open=orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)); const openCount=dashboardAggregates?Number(dashboardAggregates.orders_open||0):open.length;
     const latest=[...orders].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
     const fidelity=isPrivateCustomer()?fidelityProgress(profile.customer_id):null;
     const heroProduct=mainProduct(); const heroPrice=effectivePrice(customer,heroProduct);
@@ -1362,7 +1638,7 @@ function viewDashboard(){
     </section>
     <div class="quick-actions" aria-label="Azioni rapide">
       <button onclick="go('new-order')">${navIcon('new-order')}<span><strong>Ordina basi</strong><small>${customer?.type==='azienda'?'Consegna in azienda':'Prenota il ritiro'}</small></span></button>
-      <button onclick="go('orders')">${navIcon('orders')}<span><strong>I miei ordini</strong><small>${open.length?open.length+' in corso':'Storico e stati'}</small></span></button>
+      <button onclick="go('orders')">${navIcon('orders')}<span><strong>I miei ordini</strong><small>${openCount?openCount+' in corso':'Storico e stati'}</small></span></button>
       ${fidelity?`<button onclick="go('fidelity')">${menjaClubLogo('club-logo club-logo-quick','')}<span><strong>Fidelity</strong><small>${fidelity.balance} punti · premio a ${fidelity.threshold}</small></span></button>`:''}
       <button onclick="go('chat')">${navIcon('chat')}<span><strong>Scrivici</strong><small>Risposta diretta</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button>
     </div>
@@ -1374,7 +1650,7 @@ function viewDashboard(){
   return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>${new Date().getHours()<12?'Buongiorno':new Date().getHours()<18?'Buon pomeriggio':'Buonasera'}, ${esc(String(accountName()).trim().split(/\s+/)[0]||'Massimo')}</h2><p class="hero-summary"><button type="button" onclick="goOrdersFiltered('nuovo')">${orders.filter(o=>o.status==='nuovo').length} nuovi ordini <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="go('chat')">${unreadChat()} messaggi da leggere <span aria-hidden="true">›</span></button></p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button></div></section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
     ${clickableCard({icon:'orders',title:'Ordini',value:orders.length,sub:orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length+' da gestire · tocca per aprire',action:orders.some(o=>o.status==='nuovo')?"goOrdersFiltered('nuovo')":"goOrdersFiltered('tutti')",label:'Apri ordini da gestire',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(revenue),sub:'totale storico · statistiche e margini',action:"go('stats')",label:'Apri statistiche e fatturato',cls:'kpi-card'})}
-    ${clickableCard({icon:'invoices',title:'Incassato',value:euro(paymentSummaryForOrders(orders).paid),sub:'pagamenti ordini registrati',action:"goOrdersPaymentFiltered('pagato')",label:'Apri ordini pagati',cls:'kpi-card'})}
+    ${clickableCard({icon:'invoices',title:'Incassato',value:euro(statsPaid),sub:'pagamenti ordini registrati',action:"goOrdersPaymentFiltered('pagato')",label:'Apri ordini pagati',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Da incassare',value:euro(paymentSummaryForOrders(orders).residual),sub:paymentSummaryForOrders(orders).openCount+' ordini/fatture da saldare',action:"goOrdersPaymentFiltered('da_pagare')",label:'Apri ordini da pagare',cls:'kpi-card alert-kpi'})}
     ${clickableCard({icon:'warehouse',title:'Basi in magazzino',value:bases,sub:state.lots.filter(l=>l.status==='in_magazzino').length+' lotti disponibili',action:"go('warehouse')",label:'Apri magazzino basi',cls:'kpi-card'})}
     ${clickableCard({icon:'notifications',title:'Avvisi',value:dashboardAlertItems().filter(i=>Number(i.value)>0).length+unreadNotifications(),sub:'scorte, approvazioni e notifiche',action:'openDashboardAlerts()',label:'Apri avvisi e cose da fare',cls:'kpi-card alert-kpi'})}
@@ -1384,7 +1660,7 @@ function viewDashboard(){
   ${ordersTable(orders.slice(0,8))}</section>`;
 }
 function go(s){ closeSidebar(); section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); }
-function goOrdersFiltered(status='tutti',query='',payment='tutti'){ filters.orderStatus=status; filters.orders=query; filters.orderPayment=payment; go('orders'); }
+function goOrdersFiltered(status='tutti',query='',payment='tutti'){ filters.orderStatus=status; filters.orders=query; filters.orderPayment=payment; go('orders'); void refreshOrdersPage(true); }
 function goOrdersPaymentFiltered(payment='da_pagare'){ goOrdersFiltered('tutti','',payment); }
 function goTodayOrders(){ goOrdersFiltered('tutti',todayISO()); }
 function clickableCard({icon='',title,value,sub='',action,label='',cls=''}){
@@ -1710,6 +1986,7 @@ function openCustomer(id){
   selectedCustomerId=id;
   filters.customerHistory=''; filters.customerHistoryStatus='tutti'; filters.customerHistoryPeriod='tutti';
   section='customers'; render(); window.scrollTo(0,0);
+ void refreshCustomerHistoryPage(true);
 }
 function closeCustomer(){ selectedCustomerId=null; render(); window.scrollTo(0,0); }
 function newOrderForCustomer(id){
@@ -1866,12 +2143,15 @@ function customerHistoryOrderCard(order){
   </article>`;
 }
 function viewCustomerDetail(customer){
-  const orders=customerOrderRows(customer.id);
-  const valid=orders.filter(o=>o.status!=='annullato');
-  const bases=valid.reduce((a,o)=>a+orderBases(o.id),0);
-  const spent=roundMoney(valid.reduce((a,o)=>a+Number(o.total||0),0));
-  const last=orders[0]||null;
-  const payments=customerPaymentSummary(customer.id);
+  const allLoadedOrders=customerOrderRows(customer.id);
+  const agg=customerAggregates[customer.id]||null;
+  const historyIds=pagination.customerHistory.customerId===customer.id?pagination.customerHistory.ids:null;
+  const orders=historyIds?historyIds.map(id=>state.orders.find(o=>o.id===id)).filter(Boolean):allLoadedOrders;
+  const valid=allLoadedOrders.filter(o=>o.status!=='annullato');
+  const bases=agg?Number(agg.bases_ordered||0):valid.reduce((a,o)=>a+orderBases(o.id),0);
+  const spent=agg?roundMoney(agg.spent):roundMoney(valid.reduce((a,o)=>a+Number(o.total||0),0));
+  const last=allLoadedOrders[0]||(agg?.last_order_at?{created_at:agg.last_order_at,status:agg.last_order_status,total:agg.last_order_total}:null);
+  const payments=agg?{label:Number(agg.payment_residual||0)>0.005?'Da incassare':'Pagato',total:Number(agg.payment_total||0),paid:Number(agg.payment_paid||0),residual:Number(agg.payment_residual||0),openCount:Number(agg.payment_open_count||0)}:customerPaymentSummary(customer.id);
   const q=filters.customerHistory.trim().toLowerCase();
   const filtered=orders.filter(o=>
     (filters.customerHistoryStatus==='tutti'||o.status===filters.customerHistoryStatus)&&
@@ -1889,7 +2169,7 @@ function viewCustomerDetail(customer){
     <div class="customer-profile-actions"><button class="small primary" onclick="customerPriceForm('${customer.id}')">Prezzo / sconto</button><button class="small" onclick="customerForm('${customer.id}')">Modifica cliente</button><button class="small" onclick="openChat('${customer.id}')">Chat</button><button class="small" onclick="toggleCustomer('${customer.id}')">${customer.active===false?'Riattiva':'Disattiva'}</button></div>
   </section>
   <div class="grid customer-history-kpis">
-    <div class="card"><span class="clickable-card-title">Ordini totali</span><div class="kpi">${orders.length}</div><span class="muted">${valid.length} validi · ${orders.length-valid.length} annullati</span></div>
+    <div class="card"><span class="clickable-card-title">Ordini totali</span><div class="kpi">${agg?Number(agg.orders_total||0):allLoadedOrders.length}</div><span class="muted">${agg?Number(agg.orders_valid||0):valid.length} validi · ${agg?Number(agg.orders_cancelled||0):allLoadedOrders.length-valid.length} annullati</span></div>
     <div class="card"><span class="clickable-card-title">Basi ordinate</span><div class="kpi">${bases}</div><span class="muted">esclusi ordini annullati</span></div>
     <div class="card"><span class="clickable-card-title">Totale speso</span><div class="kpi">${euro(spent)}</div><span class="muted">valore ordini non annullati</span></div>
     <div class="card"><span class="clickable-card-title">Ultimo ordine</span><div class="kpi customer-history-date">${last?fmtDate(last.created_at):'—'}</div><span class="muted">${last?esc(String(last.status||'').replaceAll('_',' '))+' · '+euro(last.total):'nessun ordine'}</span></div>
@@ -1897,18 +2177,18 @@ function viewCustomerDetail(customer){
   </div>
   ${customerFidelitySection(customer)}
   <section class="section customer-history-section">
-    <div class="section-head"><div><span class="eyebrow">Cronologia completa</span><h2>Storico ordini</h2></div><span class="muted">${filtered.length} di ${orders.length} ordini</span></div>
+    <div class="section-head"><div><span class="eyebrow">Cronologia completa</span><h2>Storico ordini</h2></div><span class="muted">${filtered.length} mostrati${agg?' · '+Number(agg.orders_total||0)+' totali':''} · pagine da ${PAGE_SIZE}</span></div>
     <div class="toolbar customer-history-toolbar">
-      <input aria-label="Cerca nello storico ordini" placeholder="Cerca prodotto, lotto, nota, fattura…" value="${esc(filters.customerHistory)}" oninput="filters.customerHistory=this.value;render();restoreFocus(this)">
-      <select aria-label="Filtro stato storico" onchange="filters.customerHistoryStatus=this.value;render()">${statusOptions.map(x=>`<option value="${x}" ${filters.customerHistoryStatus===x?'selected':''}>${x==='tutti'?'Tutti gli stati':x.replaceAll('_',' ')}</option>`).join('')}</select>
-      <select aria-label="Filtro periodo storico" onchange="filters.customerHistoryPeriod=this.value;render()">
+      <input aria-label="Cerca nello storico ordini" placeholder="Cerca prodotto, lotto, nota, fattura…" value="${esc(filters.customerHistory)}" oninput="filters.customerHistory=this.value;scheduleCustomerHistorySearch();render();restoreFocus(this)">
+      <select aria-label="Filtro stato storico" onchange="filters.customerHistoryStatus=this.value;refreshCustomerHistoryPage(true);render()">${statusOptions.map(x=>`<option value="${x}" ${filters.customerHistoryStatus===x?'selected':''}>${x==='tutti'?'Tutti gli stati':x.replaceAll('_',' ')}</option>`).join('')}</select>
+      <select aria-label="Filtro periodo storico" onchange="filters.customerHistoryPeriod=this.value;refreshCustomerHistoryPage(true);render()">
         <option value="tutti" ${filters.customerHistoryPeriod==='tutti'?'selected':''}>Tutto il periodo</option>
         <option value="30" ${filters.customerHistoryPeriod==='30'?'selected':''}>Ultimi 30 giorni</option>
         <option value="90" ${filters.customerHistoryPeriod==='90'?'selected':''}>Ultimi 90 giorni</option>
         <option value="anno" ${filters.customerHistoryPeriod==='anno'?'selected':''}>Anno corrente</option>
         <option value="anno-scorso" ${filters.customerHistoryPeriod==='anno-scorso'?'selected':''}>Anno scorso</option>
       </select>
-      <select aria-label="Filtro pagamento storico" onchange="filters.customerHistoryPayment=this.value;render()">
+      <select aria-label="Filtro pagamento storico" onchange="filters.customerHistoryPayment=this.value;refreshCustomerHistoryPage(true);render()">
         <option value="tutti" ${filters.customerHistoryPayment==='tutti'?'selected':''}>Pagati e da pagare</option>
         <option value="pagato" ${filters.customerHistoryPayment==='pagato'?'selected':''}>Solo pagati</option>
         <option value="da_pagare" ${filters.customerHistoryPayment==='da_pagare'?'selected':''}>Solo da pagare</option>
@@ -1916,8 +2196,9 @@ function viewCustomerDetail(customer){
       </select>
     </div>
     ${filtered.length?`<div class="customer-history-list">${filtered.map(customerHistoryOrderCard).join('')}</div>`:
-      orders.length?emptyState('Nessun ordine con questi filtri','Prova a cambiare ricerca, stato o periodo.'):
+      (agg?Number(agg.orders_total||0):allLoadedOrders.length)?emptyState('Nessun ordine con questi filtri','Prova a cambiare ricerca, stato o periodo.'):
       emptyState('Nessun ordine ancora','Quando questo cliente ordinerà, qui troverai tutto lo storico completo.')}
+    ${loadMoreButton('customerHistory','Carica altri ordini')}
   </section>`;
 }
 function customerCompactIcon(name){
@@ -1947,13 +2228,15 @@ function viewCustomers(){
   const product=mainProduct();
   const rowHtml=rows.map(c=>{
     const orders=customerOrderRows(c.id);
+    const agg=customerAggregates[c.id]||null;
     const valid=orders.filter(o=>o.status!=='annullato');
-    const spent=valid.reduce((a,o)=>a+Number(o.total||0),0);
-    const last=orders[0];
+    const spent=agg?Number(agg.spent||0):valid.reduce((a,o)=>a+Number(o.total||0),0);
+    const orderCount=agg?Number(agg.orders_total||0):orders.length;
+    const last=orders[0]||(agg?.last_order_at?{created_at:agg.last_order_at}:null);
     const price=effectivePrice(c,product);
     const active=c.active!==false;
     const secondary=[c.contact_name&&c.contact_name!==c.name?'Referente: '+c.contact_name:'',c.delivery_address||c.address||'',c.vat_number?'P. IVA/CF: '+c.vat_number:'',c.birth_date?'Nascita: '+fmtDate(c.birth_date):''].filter(Boolean).join(' · ');
-    const historyText=`${orders.length} ordini · ${euro(spent)} · ultimo ${last?fmtDate(last.created_at):'—'}`;
+    const historyText=`${orderCount} ordini · ${euro(spent)} · ultimo ${last?fmtDate(last.created_at):'—'}`;
     return `<article class="customer-compact-row ${active?'':'is-inactive'}" aria-label="${esc(c.name)}, ${esc(c.type)}, ${active?'attivo':'non attivo'}">
       <div class="customer-compact-main">
         <button type="button" class="customer-compact-name" onclick="openCustomer('${c.id}')" title="${esc(secondary||'Apri scheda cliente')}" aria-label="Apri scheda e storico ordini di ${esc(c.name)}">
@@ -1966,7 +2249,7 @@ function viewCustomers(){
         <span class="customer-compact-cell customer-phone" title="${esc(c.phone||'Telefono non indicato')}">${esc(c.phone||'—')}</span>
         <span class="customer-compact-cell customer-email" title="${esc(c.email||'Email non indicata')}">${esc(c.email||'—')}</span>
         <span class="customer-compact-cell customer-price ${price.hasCustom?'is-custom':''}" title="${esc(priceSummary(c,product))}">${euro(price.unit)}${priceVatSuffix(c)}${price.hasCustom?'<small>speciale</small>':''}</span>
-        <button type="button" class="customer-compact-history" onclick="openCustomer('${c.id}')" title="Apri storico ordini di ${esc(c.name)}" aria-label="Storico ordini di ${esc(c.name)}: ${esc(historyText)}"><strong>${orders.length} ordini</strong><span>${euro(spent)} · ultimo ${last?fmtDate(last.created_at):'—'}</span></button>
+        <button type="button" class="customer-compact-history" onclick="openCustomer('${c.id}')" title="Apri storico ordini di ${esc(c.name)}" aria-label="Storico ordini di ${esc(c.name)}: ${esc(historyText)}"><strong>${orderCount} ordini</strong><span>${euro(spent)} · ultimo ${last?fmtDate(last.created_at):'—'}</span></button>
       </div>
       <div class="customer-compact-actions" aria-label="Azioni per ${esc(c.name)}">
         ${customerCompactAction('history','Storico ordini di '+c.name,`openCustomer('${c.id}')`,'is-primary')}
@@ -2045,13 +2328,13 @@ function ordersTable(orders){
   }));
 }
 function viewOrders(){
-  let orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
+  let orders=pagination.orders.ids?pagination.orders.ids.map(id=>state.orders.find(o=>o.id===id)).filter(Boolean):(isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id));
   const q=filters.orders.toLowerCase(); orders=orders.filter(o=>(filters.orderStatus==='tutti'||o.status===filters.orderStatus)&&orderPaymentMatches(o,filters.orderPayment)&&(!q||(customerName(o.customer_id)+' '+o.status+' '+o.requested_date+' '+orderPaymentLabel(o)).toLowerCase().includes(q)));
   const sorted=[...orders];
   if(!isAdmin()) return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>I miei ordini</h2><p>Segui preparazione, lotti e stato di ogni ordine.</p></div><button class="primary big-btn" onclick="go('new-order')">+ Nuovo ordine</button></section>
-  <div class="toolbar customer-toolbar"><input aria-label="Cerca ordini" placeholder="Cerca per data o stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>
-  ${sorted.length?customerOrderCards(sorted):emptyState('Nessun ordine trovato','Prova a cambiare filtro oppure crea un nuovo ordine.','Nuovo ordine','new-order')}`;
-  return `<div class="section-head"><h2>Ordini</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>${ordersTable(sorted)}`;
+  <div class="toolbar customer-toolbar"><input aria-label="Cerca ordini" placeholder="Cerca per data o stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;scheduleOrdersSearch();render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;refreshOrdersPage(true);render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;refreshOrdersPage(true);render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>
+  ${sorted.length?customerOrderCards(sorted):emptyState('Nessun ordine trovato','Prova a cambiare filtro oppure crea un nuovo ordine.','Nuovo ordine','new-order')}${loadMoreButton('orders','Carica altri ordini')}`;
+  return `<div class="section-head"><h2>Ordini</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;scheduleOrdersSearch();render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;refreshOrdersPage(true);render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;refreshOrdersPage(true);render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>${ordersTable(sorted)}${loadMoreButton('orders','Carica altri ordini')}`;
 }
 function viewNewOrder(){
   const customer=isAdmin()?(state.customers.find(c=>c.id===pendingOrderCustomerId&&c.active!==false)||state.customers.find(c=>c.active!==false)||null):myCustomer();
@@ -2439,9 +2722,9 @@ function lockWarehouseMovements(rerender=true){
 }
 function viewWarehouse(){
   if(!isAdmin()) return '<div class="card">Sezione riservata all’amministratore.</div>';
-  const bases=state.lots.filter(l=>l.status==='in_magazzino'&&l.expiry_date>=todayISO()).reduce((a,l)=>a+Number(l.quantity_available||0),0);
+  const bases=dashboardAggregates?Number(dashboardAggregates.bases_stock||0):state.lots.filter(l=>l.status==='in_magazzino'&&l.expiry_date>=todayISO()).reduce((a,l)=>a+Number(l.quantity_available||0),0);
   const movements=warehouseMovementsUnlocked
-    ? `<section class="section"><div class="section-head"><h2>Movimenti</h2><button onclick="lockWarehouseMovements()">Blocca movimenti</button></div>${table(['Data','Tipo','Descrizione','Quantità','Note'],[...state.stock_movements].map(m=>`<tr><td>${fmtDate(m.movement_date||m.created_at)}</td><td>${esc(m.item_type)}</td><td>${esc(m.description)}</td><td>${m.quantity}</td><td>${esc(m.notes||'')}</td></tr>`))}</section>`
+    ? `<section class="section"><div class="section-head"><h2>Movimenti</h2><button onclick="lockWarehouseMovements()">Blocca movimenti</button></div>${table(['Data','Tipo','Descrizione','Quantità','Note'],[...state.stock_movements].map(m=>`<tr><td>${fmtDate(m.movement_date||m.created_at)}</td><td>${esc(m.item_type)}</td><td>${esc(m.description)}</td><td>${m.quantity}</td><td>${esc(m.notes||'')}</td></tr>`))}${loadMoreButton('stockMovements','Carica altri movimenti')}</section>`
     : `<section class="section"><div class="card warehouse-lock"><div class="warehouse-lock-icon" aria-hidden="true">${navIcon('lock')}</div><div><h2>Movimenti protetti</h2><p class="muted">Inserisci la password amministratore per vedere i movimenti di magazzino. Lo sblocco resta attivo solo per questa sessione del browser.</p>
       ${warehouseMovementsError?`<div class="notice error" role="alert">${esc(warehouseMovementsError)}</div>`:''}
       <form class="warehouse-unlock-form" onsubmit="unlockWarehouseMovements(event)"><label>Password movimenti<input name="warehouse_password" type="password" inputmode="numeric" autocomplete="current-password" required autofocus></label><button class="primary" type="submit">Sblocca movimenti</button></form></div></div></section>`;
@@ -2457,24 +2740,24 @@ function viewDeliveries(){
   if(!isAdmin()){
     const sorted=[...rows].sort((a,b)=>String(b.scheduled_date||'').localeCompare(String(a.scheduled_date||''))||new Date(b.created_at)-new Date(a.created_at));
     return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>Consegne / ritiri</h2><p>Date e documenti dei tuoi ordini.</p></div><button class="primary big-btn" onclick="go('new-order')">Nuovo ordine</button></section>
-    ${sorted.length?`<div class="info-cards">${sorted.map(d=>`<article class="info-card"><div class="info-icon">${navIcon('deliveries')}</div><div><span class="eyebrow">${fmtDate(d.scheduled_date)}</span><h3>${esc(d.address||'Ritiro in sede')}</h3><p>${d.ddt_number?'DDT '+esc(d.ddt_number):'Documento in preparazione'}</p></div><div class="info-side">${statusPill(d.status)}<button onclick="printDelivery('${d.id}')">Documento</button></div></article>`).join('')}</div>`:emptyState('Nessuna consegna o ritiro','I prossimi appuntamenti dei tuoi ordini appariranno qui.','Ordina ora','new-order')}`;
+    ${sorted.length?`<div class="info-cards">${sorted.map(d=>`<article class="info-card"><div class="info-icon">${navIcon('deliveries')}</div><div><span class="eyebrow">${fmtDate(d.scheduled_date)}</span><h3>${esc(d.address||'Ritiro in sede')}</h3><p>${d.ddt_number?'DDT '+esc(d.ddt_number):'Documento in preparazione'}</p></div><div class="info-side">${statusPill(d.status)}<button onclick="printDelivery('${d.id}')">Documento</button></div></article>`).join('')}</div>`:emptyState('Nessuna consegna o ritiro','I prossimi appuntamenti dei tuoi ordini appariranno qui.','Ordina ora','new-order')}${loadMoreButton('deliveries','Carica altre consegne/ritiri')}`;
   }
   return `<div class="section-head"><h2>Consegne / ritiri</h2></div>
   ${table(['Data','Cliente','Fascia','Indirizzo','DDT','Stato','Azioni'],[...rows].map(d=>`<tr><td>${fmtDate(d.scheduled_date)}</td><td>${esc(customerName(d.customer_id))}</td><td>${esc(d.time_slot||'—')}</td><td>${esc(d.address||'—')}</td><td>${esc(d.ddt_number||'—')}</td><td>${statusPill(d.status)}</td>
-  <td><button class="small" onclick="deliveryForm('${d.id}')">Gestisci</button> <button class="small" onclick="printDelivery('${d.id}')">DDT</button></td></tr>`))}`;
+  <td><button class="small" onclick="deliveryForm('${d.id}')">Gestisci</button> <button class="small" onclick="printDelivery('${d.id}')">DDT</button></td></tr>`))}${loadMoreButton('deliveries','Carica altre consegne/ritiri')}`;
 }
 function viewInvoices(){
   const invoices=isAdmin()?state.invoices:state.invoices.filter(i=>i.customer_id===profile.customer_id);
   if(!isAdmin()){
     const payments=state.payments.filter(p=>p.customer_id===profile.customer_id);
-    const open=paymentSummaryForOrders(state.orders.filter(o=>o.customer_id===profile.customer_id),profile.customer_id).residual;
+    const open=dashboardAggregates?Number(dashboardAggregates.unpaid_residual||0):paymentSummaryForOrders(state.orders.filter(o=>o.customer_id===profile.customer_id),profile.customer_id).residual;
     return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>Fatture e pagamenti</h2><p>Documenti e saldo sempre disponibili nella tua area.</p></div><div class="balance-card"><span>Da pagare</span><strong>${euro(open)}</strong></div></section>
     ${invoices.length?`<div class="info-cards">${[...invoices].map(i=>`<article class="info-card"><div class="info-icon">${navIcon('invoices')}</div><div><span class="eyebrow">Fattura ${esc(i.number||'—')} · ${fmtDate(i.issue_date)}</span><h3>${euro(i.amount)}</h3><p>Pagato ${euro(i.paid_amount)} · residuo ${euro(i.status==='annullata'?0:Math.max(0,Number(i.amount)-Number(i.paid_amount||0)))} · scadenza ${fmtDate(i.due_date)}${i.order_id?' · ordine collegato':''}</p></div><div class="info-side">${statusPill(i.status)}</div></article>`).join('')}</div>`:emptyState('Nessuna fattura presente','Le fatture dei tuoi ordini appariranno qui.','Vai agli ordini','orders')}
-    <section class="section"><h2>Pagamenti</h2>${payments.length?`<div class="info-cards">${[...payments].map(p=>`<article class="info-card compact"><div><span class="eyebrow">${fmtDate(p.paid_at)} · ${esc(p.method||'Pagamento')}</span><h3>${euro(p.amount)}</h3><p>${esc(p.notes||'Pagamento registrato')}${p.voided_at?' · <strong>annullato</strong>'+(p.void_reason?' ('+esc(p.void_reason)+')':''):''}</p></div></article>`).join('')}</div>`:emptyState('Nessun pagamento registrato','Quando registreremo un pagamento lo vedrai in questa sezione.','','')}</section>`;
+    <section class="section"><h2>Pagamenti</h2>${payments.length?`<div class="info-cards">${[...payments].map(p=>`<article class="info-card compact"><div><span class="eyebrow">${fmtDate(p.paid_at)} · ${esc(p.method||'Pagamento')}</span><h3>${euro(p.amount)}</h3><p>${esc(p.notes||'Pagamento registrato')}${p.voided_at?' · <strong>annullato</strong>'+(p.void_reason?' ('+esc(p.void_reason)+')':''):''}</p></div></article>`).join('')}</div>`:emptyState('Nessun pagamento registrato','Quando registreremo un pagamento lo vedrai in questa sezione.','','')}${loadMoreButton('invoices','Carica altre fatture')}${loadMoreButton('payments','Carica altri pagamenti')}</section>`;
   }
-  return `<div class="section-head"><div><h2>Fatture e pagamenti</h2><p class="muted">Incassato ${euro(paymentSummaryForOrders(state.orders).paid)} · da incassare ${euro(paymentSummaryForOrders(state.orders).residual)}</p></div><div class="row"><button onclick="paymentForm()">+ Pagamento</button><button class="primary" onclick="invoiceForm()">+ Fattura</button></div></div>
+  return `<div class="section-head"><div><h2>Fatture e pagamenti</h2><p class="muted">Incassato ${euro(dashboardAggregates?dashboardAggregates.collected:paymentSummaryForOrders(state.orders).paid)} · da incassare ${euro(dashboardAggregates?dashboardAggregates.unpaid_residual:paymentSummaryForOrders(state.orders).residual)}</p></div><div class="row"><button onclick="paymentForm()">+ Pagamento</button><button class="primary" onclick="invoiceForm()">+ Fattura</button></div></div>
   ${table(['Numero','Cliente','Emissione','Scadenza','Importo','Pagato','Residuo','Stato'],[...invoices].map(i=>`<tr><td>${esc(i.number||'—')}</td><td>${esc(customerName(i.customer_id))}</td><td>${fmtDate(i.issue_date)}</td><td>${fmtDate(i.due_date)}</td><td>${euro(i.amount)}</td><td>${euro(i.paid_amount)}</td><td>${euro(i.status==='annullata'?0:Math.max(0,Number(i.amount)-Number(i.paid_amount||0)))}</td><td>${statusPill(i.status)}${i.order_id?'<br><span class="muted">ordine collegato</span>':''}</td></tr>`))}
-  <section class="section"><h2>Pagamenti</h2>${table(['Data','Cliente','Importo','Metodo','Note'],[...state.payments].map(p=>`<tr class="${p.voided_at?'payment-row-voided':''}"><td>${fmtDate(p.paid_at)}</td><td>${esc(customerName(p.customer_id))}</td><td>${euro(p.amount)}${p.voided_at?'<br><span class="pill red">annullato</span>':''}</td><td>${esc(p.method||'—')}</td><td>${esc(p.notes||'')}${p.void_reason?'<br><span class="muted">Annullo: '+esc(p.void_reason)+'</span>':''}</td></tr>`))}</section>`;
+  <section class="section"><h2>Pagamenti</h2>${table(['Data','Cliente','Importo','Metodo','Note'],[...state.payments].map(p=>`<tr class="${p.voided_at?'payment-row-voided':''}"><td>${fmtDate(p.paid_at)}</td><td>${esc(customerName(p.customer_id))}</td><td>${euro(p.amount)}${p.voided_at?'<br><span class="pill red">annullato</span>':''}</td><td>${esc(p.method||'—')}</td><td>${esc(p.notes||'')}${p.void_reason?'<br><span class="muted">Annullo: '+esc(p.void_reason)+'</span>':''}</td></tr>`))}${loadMoreButton('invoices','Carica altre fatture')}${loadMoreButton('payments','Carica altri pagamenti')}</section>`;
 }
 function viewHaccp(){
   const day=state.haccp_days.find(d=>d.day===haccpDate);
@@ -2493,7 +2776,7 @@ function viewHaccp(){
   <section class="section"><div class="section-head"><h2>Storico</h2><button onclick="exportHaccp()">Esporta CSV</button></div>
   ${table(['Giorno','Completamento','Chiusa','Azioni'],[...state.haccp_days].sort((a,b)=>b.day.localeCompare(a.day)).map(d=>{
     const cs=state.haccp_checks.filter(c=>c.day_id===d.id);const pc=cs.length?Math.round(cs.filter(c=>c.done).length/cs.length*100):0;
-    return `<tr><td>${fmtDate(d.day)}</td><td>${pc}% (${cs.filter(c=>c.done).length}/${cs.length})</td><td>${d.closed?'Sì':'No'}</td><td><button class="small" onclick="haccpDate='${d.day}';render()">Apri</button></td></tr>`;}))}</section>`;
+    return `<tr><td>${fmtDate(d.day)}</td><td>${pc}% (${cs.filter(c=>c.done).length}/${cs.length})</td><td>${d.closed?'Sì':'No'}</td><td><button class="small" onclick="haccpDate='${d.day}';render();ensureHaccpDateData('${d.day}')">Apri</button></td></tr>`;}))}${loadMoreButton('haccpDays','Carica giornate precedenti')}</section>`;
 }
 async function ensureHaccpDay(){
   let day=state.haccp_days.find(d=>d.day===haccpDate);
@@ -2511,7 +2794,7 @@ async function setHaccp(id,done){ const check=state.haccp_checks.find(c=>c.id===
   await dbUpdate('haccp_checks',id,{done,value,notes,corrective_action:done?'':notes,checked_at:new Date().toISOString()});
   toast('Salvato automaticamente.'); render();
 }
-function bindHaccp(){ const d=$('#haccpDate'); if(d)d.onchange=()=>{haccpDate=d.value;render();}; }
+function bindHaccp(){ const d=$('#haccpDate'); if(d)d.onchange=()=>{haccpDate=d.value;render();void ensureHaccpDateData(haccpDate);}; void ensureHaccpDateData(haccpDate); }
 function exportHaccp(){
   const rows=[['giorno','attrezzatura','controllo','fatto','valore','note']];
   for(const d of state.haccp_days) for(const c of state.haccp_checks.filter(x=>x.day_id===d.id)){
@@ -2526,19 +2809,20 @@ function download(name,content,type='application/json'){
 }
 
 /* ---------- Chat ---------- */
-function openChat(customerId){ selectedCustomerChat=customerId; section='chat'; render(); }
+function openChat(customerId){ selectedCustomerChat=customerId; section='chat'; render(); void ensureChatConversation(customerId); }
 function viewChat(){
   const customers=isAdmin()?[...state.customers].sort((a,b)=>(unreadChat(b.id)-unreadChat(a.id))||String(a.name).localeCompare(String(b.name),'it')):[myCustomer()].filter(Boolean);
   if(!selectedCustomerChat||!customers.some(c=>c.id===selectedCustomerChat)) selectedCustomerChat=customers[0]?.id||null;
   const messages=state.chat_messages.filter(m=>m.customer_id===selectedCustomerChat).sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
   return `<div class="chat-layout">
     <aside class="conversations" id="conversations">${isAdmin()?`<div class="chat-search"><input aria-label="Cerca conversazioni" placeholder="Cerca cliente…" value="${esc(filters.chat)}" oninput="filters.chat=this.value;render();restoreFocus(this)"></div>`:''}${customers.filter(c=>!filters.chat||c.name.toLowerCase().includes(filters.chat.toLowerCase())).map(c=>{
-      const last=[...state.chat_messages].filter(m=>m.customer_id===c.id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
+      const summary=chatSummaries[c.id];
+      const last=summary?{body:summary.last_body}:[...state.chat_messages].filter(m=>m.customer_id===c.id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
       return `<button class="conv ${c.id===selectedCustomerChat?'active':''}" onclick="openChat('${c.id}')"><strong><span>${esc(c.name)}</span>${unreadChat(c.id)?`<span class="badge">${unreadChat(c.id)}</span>`:''}</strong><span>${esc(last?.body||'Nessun messaggio')}</span></button>`;
     }).join('')||'<div class="empty">Nessun cliente.</div>'}</aside>
     <section class="chat-pane">
       <div class="chat-head"><strong>${esc(customerName(selectedCustomerChat))}</strong>${isAdmin()?`<span class="chat-mobile-picker"><select aria-label="Scegli cliente" onchange="openChat(this.value)">${state.customers.map(c=>`<option value="${c.id}" ${c.id===selectedCustomerChat?'selected':''}>${esc(c.name)}</option>`).join('')}</select></span>`:`<span class="muted">chat diretta</span>`}</div>
-      <div class="messages" id="messages">${messages.map(m=>{
+      <div class="messages" id="messages">${pagination.chat[selectedCustomerChat]?.hasMore?`<div class="load-more-row"><button type="button" class="glass-btn" ${pagination.chat[selectedCustomerChat].loading?'disabled':''} onclick="loadOlderChat()">${pagination.chat[selectedCustomerChat].loading?'Caricamento…':'Carica messaggi precedenti'}</button></div>`:''}${messages.map(m=>{
         const mine=isAdmin()?m.sender_role==='admin':m.sender_role==='cliente';
         return `<div class="bubble ${mine?'me':'other'}">${esc(m.body)}<time>${fmtDate(m.created_at)} ${fmtTime(m.created_at)} ${mine?(m.read_at?'✓✓':'✓'):''}</time></div>`;
       }).join('')||'<div class="empty">Scrivi il primo messaggio.</div>'}</div>
@@ -2547,13 +2831,18 @@ function viewChat(){
     </section></div>`;
 }
 async function bindChat(){
-  const box=$('#messages'); if(box) box.scrollTop=box.scrollHeight;
+  if(selectedCustomerChat) void ensureChatConversation(selectedCustomerChat);
+  const box=$('#messages'); if(box&&!pagination.chat[selectedCustomerChat]?.loading) box.scrollTop=box.scrollHeight;
   const form=$('#chatForm'); if(!form) return;
   form.onsubmit=async e=>{e.preventDefault();const btn=form.querySelector('button');if(btn?.disabled)return;if(btn)btn.disabled=true;try{await sendChat($('#chatBody').value);}finally{if(btn)btn.disabled=false;}};
   $('#chatBody').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();form.requestSubmit();}};
   const unread=state.chat_messages.filter(m=>m.customer_id===selectedCustomerChat&&!m.read_at&&(isAdmin()?m.sender_role==='cliente':m.sender_role==='admin'));
   for(const m of unread) await dbUpdate('chat_messages',m.id,{read_at:new Date().toISOString()});
-  if(unread.length) setTimeout(render,50);
+  if(unread.length){
+    if(chatSummaries[selectedCustomerChat]) chatSummaries[selectedCustomerChat].unread_count=Math.max(0,Number(chatSummaries[selectedCustomerChat].unread_count||0)-unread.length);
+    if(dashboardAggregates) dashboardAggregates.unread_chat=Math.max(0,Number(dashboardAggregates.unread_chat||0)-unread.length);
+    setTimeout(render,50);
+  }
 }
 async function sendChat(body){
   body=String(body||'').trim(); if(!body||!selectedCustomerChat) return;
@@ -2658,7 +2947,7 @@ function fidelityHistoryTable(customerId=null,showCustomer=false){
     cells.push(`<td><strong>${Number(t.points)>0?'+':''}${t.points}</strong></td>`);
     cells.push(`<td>${t.balance_after}</td><td>${esc(orderLabel)}</td><td>${esc(t.reason||'—')}${t.expires_at?`<br><span class="muted">scadenza punti ${fmtDate(t.expires_at)}</span>`:''}</td>`);
     return `<tr>${cells.join('')}</tr>`;
-  }));
+  }));+loadMoreButton('fidelity','Carica altri movimenti')
 }
 function fidelityMigrationNotice(){
   return fidelityMigrationMissing?`<div class="notice error" style="margin-bottom:14px"><strong>Fidelity da attivare su Supabase:</strong> esegui la migrazione <code>supabase/migrations/20261227_fidelity_privati.sql</code>. Fino ad allora vedi l’area e le regole predefinite, ma punti e movimenti reali non sono ancora salvati nel database.</div>`:'';
@@ -3340,25 +3629,51 @@ function demoAwardFidelityForOrder(order){
 
 function viewStats(){
   const orders=state.orders.filter(o=>o.status!=='annullato');
-  const byCustomer={}; orders.forEach(o=>byCustomer[o.customer_id]=(byCustomer[o.customer_id]||0)+Number(o.total||0));
-  const validOrderIds=new Set(orders.map(o=>o.id)); const basesSold=state.order_items.filter(i=>validOrderIds.has(i.order_id)).reduce((a,i)=>a+Number(i.quantity||0),0);
+  const byCustomer={}; Object.values(customerAggregates).forEach(a=>byCustomer[a.customer_id]=Number(a.spent||0));
+  if(!Object.keys(byCustomer).length) orders.forEach(o=>byCustomer[o.customer_id]=(byCustomer[o.customer_id]||0)+Number(o.total||0));
+  const validOrderIds=new Set(orders.map(o=>o.id));
+  const basesSold=dashboardAggregates?Number(dashboardAggregates.bases_sold||0):state.order_items.filter(i=>validOrderIds.has(i.order_id)).reduce((a,i)=>a+Number(i.quantity||0),0);
+  const statsOrders=dashboardAggregates?Number(dashboardAggregates.orders_valid||0):orders.length;
+  const statsRevenue=dashboardAggregates?Number(dashboardAggregates.revenue_valid||0):orders.reduce((a,o)=>a+Number(o.total||0),0);
+  const statsPaid=dashboardAggregates?Number(dashboardAggregates.collected||0):paymentSummaryForOrders(orders).paid;
+  const statsResidual=dashboardAggregates?Number(dashboardAggregates.unpaid_residual||0):paymentSummaryForOrders(orders).residual;
+  const statsOpen=dashboardAggregates?Number(dashboardAggregates.unpaid_open_count||0):paymentSummaryForOrders(orders).openCount;
+  const statsCustomers=dashboardAggregates?Number(dashboardAggregates.customers_total||0):state.customers.length;
   return `<div class="grid">
-  ${clickableCard({icon:'orders',title:'Ordini totali',value:orders.length,sub:'apri tutti gli ordini',action:"goOrdersFiltered('tutti')",label:'Apri tutti gli ordini'})}
+  ${clickableCard({icon:'orders',title:'Ordini totali',value:statsOrders,sub:'apri tutti gli ordini',action:"goOrdersFiltered('tutti')",label:'Apri tutti gli ordini'})}
   ${clickableCard({icon:'production',title:'Basi ordinate',value:basesSold,sub:'vai alla produzione',action:"go('production')",label:'Apri produzione'})}
-  ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(orders.reduce((a,o)=>a+Number(o.total||0),0)),sub:'fatture e incassi',action:"go('invoices')",label:'Apri fatture e incassi'})}
-  ${clickableCard({icon:'invoices',title:'Incassato',value:euro(paymentSummaryForOrders(orders).paid),sub:'ordini pagati e pagamenti registrati',action:"goOrdersPaymentFiltered('pagato')",label:'Apri ordini pagati'})}
-  ${clickableCard({icon:'invoices',title:'Da incassare',value:euro(paymentSummaryForOrders(orders).residual),sub:paymentSummaryForOrders(orders).openCount+' da saldare',action:"goOrdersPaymentFiltered('da_pagare')",label:'Apri ordini da pagare'})}
-  ${clickableCard({icon:'customers',title:'Clienti',value:state.customers.length,sub:'apri anagrafica clienti',action:"go('customers')",label:'Apri clienti'})}
+  ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(statsRevenue),sub:'fatture e incassi',action:"go('invoices')",label:'Apri fatture e incassi'})}
+  ${clickableCard({icon:'invoices',title:'Incassato',value:euro(statsPaid),sub:'ordini pagati e pagamenti registrati',action:"goOrdersPaymentFiltered('pagato')",label:'Apri ordini pagati'})}
+  ${clickableCard({icon:'invoices',title:'Da incassare',value:euro(statsResidual),sub:statsOpen+' da saldare',action:"goOrdersPaymentFiltered('da_pagare')",label:'Apri ordini da pagare'})}
+  ${clickableCard({icon:'customers',title:'Clienti',value:statsCustomers,sub:'apri anagrafica clienti',action:"go('customers')",label:'Apri clienti'})}
   </div>
   ${costMarginCards(orders,basesSold)}<section class="section"><h2>Clienti per valore ordini</h2>${table(['Cliente','Tipo','Valore'],Object.entries(byCustomer).sort((a,b)=>b[1]-a[1]).map(([id,v])=>`<tr><td>${esc(customerName(id))}</td><td>${esc(state.customers.find(c=>c.id===id)?.type||'')}</td><td>${euro(v)}</td></tr>`))}</section>`;
 }
 function viewBackup(){
   return `${databaseStorageSection(true)}<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
-  ${dataTruncatedTables.length?`<div class="notice error">Attenzione: alcune tabelle superano 2.000 righe (${esc(dataTruncatedTables.join(', '))}); il backup JSON potrebbe non essere completo. Usa anche i backup Supabase.</div>`:''}${HAS_SUPABASE&&!warehouseMovementsUnlocked?'<div class="notice error">Attenzione: i movimenti di magazzino sono bloccati e NON saranno inclusi nel backup JSON. Sbloccali in Magazzino prima di scaricare un backup completo.</div>':''}<div class="notice">Il file JSON contiene dati personali e aziendali in chiaro: conservalo in un luogo sicuro, fuori dal telefono. Non include password/account di accesso e non si ripristina automaticamente su Supabase.</div><div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
+  ${paginationMigrationMissing?'<div class="notice error">Migrazione paginazione non ancora eseguita: aggregati server non disponibili, uso i dati caricati a pagine.</div>':''}${HAS_SUPABASE&&!warehouseMovementsUnlocked?'<div class="notice error">Attenzione: i movimenti di magazzino sono bloccati e NON saranno inclusi nel backup JSON. Sbloccali in Magazzino prima di scaricare un backup completo.</div>':''}<div class="notice">Il file JSON contiene dati personali e aziendali in chiaro: conservalo in un luogo sicuro, fuori dal telefono. Non include password/account di accesso e non si ripristina automaticamente su Supabase.</div><div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
   <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity e il Menja Club sono visibili solo ai clienti privati e solo per i propri punti, richieste e buoni; le aziende sono bloccate in interfaccia, RLS e funzioni database; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
 }
-function exportBackup(){ const omitted=HAS_SUPABASE&&!warehouseMovementsUnlocked?['stock_movements']:[]; if(omitted.length&&!confirm('I movimenti di magazzino sono bloccati e NON saranno inclusi. Scaricare comunque un backup incompleto?')) return; download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261230-audit1',truncated_tables:dataTruncatedTables,omitted_tables:omitted,complete:!dataTruncatedTables.length&&!omitted.length,state},null,2)); }
+async function exportBackup(){
+  const omitted=HAS_SUPABASE&&!warehouseMovementsUnlocked?['stock_movements']:[];
+  if(omitted.length&&!confirm('I movimenti di magazzino sono bloccati e NON saranno inclusi. Scaricare comunque un backup incompleto?')) return;
+  try{
+    toast('Preparazione backup completo a pagine…');
+    const exported={};
+    for(const table of TABLES){
+      if(omitted.includes(table)){ exported[table]=[]; continue; }
+      exported[table]=HAS_SUPABASE?await fetchAllRowsPaginated(table,{order:null}):(state[table]||[]);
+    }
+    const counts=Object.fromEntries(Object.entries(exported).map(([t,rows])=>[t,rows.length]));
+    download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({
+      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261231-paginazione1',
+      pagination:'server-range-1000',counts,truncated_tables:[],omitted_tables:omitted,
+      complete:!omitted.length,state:exported
+    },null,2));
+    toast('Backup completo scaricato.');
+  }catch(e){ toast('Backup non riuscito: '+friendlyError(e)); }
+}
 async function installApp(){
   if(deferredInstallPrompt){ deferredInstallPrompt.prompt(); await deferredInstallPrompt.userChoice.catch(()=>null); deferredInstallPrompt=null; return; }
   toast('Per installarla: menu del browser → Aggiungi a schermata Home / Installa app.');
@@ -4172,11 +4487,12 @@ function dashboardAlerts(){
 }
 function customerAlerts(){
   const open=state.orders.filter(o=>o.customer_id===profile.customer_id&&['nuovo','confermato','in_produzione','pronto'].includes(o.status));
-  const unpaidSummary=paymentSummaryForOrders(state.orders.filter(o=>o.customer_id===profile.customer_id),profile.customer_id);
+  const openCount=dashboardAggregates?Number(dashboardAggregates.orders_open||0):open.length;
+  const unpaidSummary=dashboardAggregates?{residual:Number(dashboardAggregates.unpaid_residual||0),openCount:Number(dashboardAggregates.unpaid_open_count||0)}:paymentSummaryForOrders(state.orders.filter(o=>o.customer_id===profile.customer_id),profile.customer_id);
   const deliveries=state.deliveries.filter(d=>d.customer_id===profile.customer_id&&!['consegnata','ritirata','fallita'].includes(d.status));
   const nextDelivery=[...deliveries].sort((a,b)=>String(a.scheduled_date||'9999').localeCompare(String(b.scheduled_date||'9999')))[0];
   const cards=[
-    clickableCard({icon:'orders',title:'Ordini in corso',value:open.length,sub:'stato, lotti e dettagli',action:"goOrdersFiltered('tutti')",label:'Apri i tuoi ordini in corso',cls:'alert-card'}),
+    clickableCard({icon:'orders',title:'Ordini in corso',value:openCount,sub:'stato, lotti e dettagli',action:"goOrdersFiltered('tutti')",label:'Apri i tuoi ordini in corso',cls:'alert-card'}),
     clickableCard({icon:'deliveries',title:myCustomer()?.type==='azienda'?'Consegne':'Ritiri',value:deliveries.length,sub:nextDelivery?'prossimo: '+fmtDate(nextDelivery.scheduled_date):'date e documenti',action:"go('deliveries')",label:'Apri consegne e ritiri',cls:'alert-card'}),
     clickableCard({icon:'invoices',title:'Da pagare',value:euro(unpaidSummary.residual),sub:unpaidSummary.openCount+' ordini/fatture da saldare',action:"goOrdersPaymentFiltered('da_pagare')",label:'Apri ordini da pagare',cls:'alert-card'}),
     clickableCard({icon:'chat',title:'Messaggi',value:unreadChat(),sub:'chat con Menja i Mut',action:"go('chat')",label:'Apri chat con Menja i Mut',cls:'alert-card'})
@@ -4191,14 +4507,14 @@ async function showNotifications(){
   stopAdminAlarm(true);
   const rows=state.notifications.filter(n=>isAdmin()?n.recipient_role==='admin':n.recipient_role==='cliente'&&n.recipient_customer_id===profile.customer_id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
   const isBirthday=n=>isAdmin()&&/compleanno/i.test(n.title||'')&&(n.birthday_customer_id||n.recipient_customer_id);
-  openModal('Notifiche',rows.length?`<p class="muted modal-intro">Tocca una notifica per aprire subito la sezione collegata.</p><div class="alert-list">${rows.map(n=>{
+  openModal('Notifiche',rows.length?`<p class="muted modal-intro">Tocca una notifica per aprire subito la sezione collegata. Mostro le più recenti, a pagine da ${NOTIFICATION_PAGE_SIZE}.</p><div class="alert-list">${rows.map(n=>{
     if(isBirthday(n)){
       const customerId=n.birthday_customer_id||n.recipient_customer_id;
       return `<article class="alert-row notification-row birthday-notification ${n.read_at?'':'unread'}"><span class="birthday-cake" aria-hidden="true">🎂</span><span class="alert-row-body"><strong>${esc(n.title)}</strong><small>${esc(n.body||'')}</small><small>${fmtDate(n.created_at)} ${fmtTime(n.created_at)} ${n.read_at?'· letta':'· nuova'}</small><span class="row birthday-actions"><button type="button" class="small primary" onclick="openBirthdayCustomer('${customerId}')">Apri cliente</button><button type="button" class="small" onclick="openBirthdayChat('${customerId}')">Chat</button><button type="button" class="small" onclick="sendBirthdayWishes('${customerId}')">Auguri</button></span></span></article>`;
     }
     return `<button type="button" class="alert-row notification-row ${n.read_at?'':'unread'}" onclick="openNotificationSection('${/^[a-z-]+$/.test(n.link_section||'')?n.link_section:'dashboard'}')" aria-label="Apri notifica: ${esc(n.title)}">${isMenjaClubNotification(n)?menjaClubLogo('club-logo club-logo-notification',''):navIcon('notifications')}<span class="alert-row-body"><strong>${esc(n.title)}</strong><small>${esc(n.body||'')}</small><small>${fmtDate(n.created_at)} ${fmtTime(n.created_at)} ${n.read_at?'· letta':'· nuova'}</small></span><span class="card-chevron" aria-hidden="true">›</span></button>`;
-  }).join('')}</div>`:'<div class="empty">Nessuna notifica.</div>');
-  await Promise.all(rows.filter(n=>!n.read_at&&!isBirthday(n)).map(n=>dbUpdate('notifications',n.id,{read_at:new Date().toISOString()}).catch(()=>null))); updateBadges();
+  }).join('')}</div>${loadMoreButton('notifications','Carica notifiche precedenti')}`:'<div class="empty">Nessuna notifica.</div>');
+  const toRead=rows.filter(n=>!n.read_at&&!isBirthday(n)); await Promise.all(toRead.map(n=>dbUpdate('notifications',n.id,{read_at:new Date().toISOString()}).catch(()=>null))); if(dashboardAggregates&&toRead.length) dashboardAggregates.unread_notifications=Math.max(0,Number(dashboardAggregates.unread_notifications||0)-toRead.length); updateBadges();
 }
 function repeatOrder(id){
   const order=state.orders.find(o=>o.id===id); if(!order) return;
@@ -4383,8 +4699,9 @@ function costMarginCards(orders,basesSold){
   const product=mainProduct()||{}; const unitCost=Number(product.unit_cost||0)+Number(product.packaging_cost||0);
   const orderIds=new Set(orders.map(o=>o.id));
   const avgPriceForType=type=>{const rows=state.order_items.filter(i=>orderIds.has(i.order_id)&&state.customers.find(c=>c.id===state.orders.find(o=>o.id===i.order_id)?.customer_id)?.type===type);const qty=rows.reduce((a,i)=>a+Number(i.quantity||0),0);return qty?rows.reduce((a,i)=>a+Number(i.quantity||0)*Number(i.unit_price||0),0)/qty:standardUnitPrice(type,product);};
-  const avgBusiness=avgPriceForType('azienda'), avgPrivate=avgPriceForType('privato');
-  const revenueNet=orders.reduce((a,o)=>a+Number(o.subtotal||o.total||0),0); const estCost=basesSold*unitCost; const margin=revenueNet-estCost;
+  const avgBusiness=dashboardAggregates?Number(dashboardAggregates.avg_price_business||3):avgPriceForType('azienda');
+  const avgPrivate=dashboardAggregates?Number(dashboardAggregates.avg_price_private||3.5):avgPriceForType('privato');
+  const revenueNet=dashboardAggregates?Number(dashboardAggregates.revenue_net_valid||0):orders.reduce((a,o)=>a+Number(o.subtotal||o.total||0),0); const estCost=basesSold*unitCost; const margin=revenueNet-estCost;
   return `<section class="section"><div class="section-head"><h2>Costi e margini stimati</h2><button onclick="go('products')">Imposta costo base</button></div><div class="grid">
   ${clickableCard({icon:'products',title:'Costo per base',value:euro(unitCost),sub:'produzione + packaging, da scheda prodotto',action:"go('products')",label:'Apri scheda prodotto e costo base'})}
   ${clickableCard({icon:'customers',title:'Margine aziende',value:euro(avgBusiness-unitCost),sub:'prezzo medio reale '+euro(avgBusiness)+' + IVA (listino 3,00 €)',action:"go('products')",label:'Apri prodotti e margine aziende'})}
@@ -4392,13 +4709,25 @@ function costMarginCards(orders,basesSold){
   ${clickableCard({icon:'stats',title:'Margine ordini stimato',value:euro(margin),sub:'ricavi netti ordini − costo basi stimato',action:"go('invoices')",label:'Apri fatture e margine ordini'})}</div>
   ${unitCost?'' : '<div class="notice" style="margin-top:12px">Inserisci costo produzione e packaging nella scheda prodotto per margini reali.</div>'}</section>`;
 }
-function exportCsv(kind){
-  let rows=[];
-  if(kind==='ordini') rows=[['creato_il','data_richiesta','cliente','tipo','stato','modalita','basi','prezzo_unitario','listino','sconto_percentuale','subtotale','iva','totale','stato_pagamento','pagato','residuo','lotti','note'],...state.orders.map(o=>{const items=state.order_items.filter(i=>i.order_id===o.id);const first=items[0]||{};return [o.created_at,o.requested_date,customerName(o.customer_id),state.customers.find(c=>c.id===o.customer_id)?.type||'',o.status,o.fulfillment,items.reduce((a,i)=>a+Number(i.quantity||0),0),first.unit_price??'',first.list_unit_price??'',first.discount_percent_snapshot??'',o.subtotal,o.vat_total,o.total,orderPaymentInfo(o).status,orderPaymentInfo(o).paidAmount,orderPaymentInfo(o).residual,state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>allocationLotCode(a)+' x'+a.quantity).join(' | '),o.notes||''];})];
-  if(kind==='clienti') rows=[['nome','tipo','telefono','email','indirizzo','prezzo_base','listino_base','sconto_percentuale','nota_prezzo'],...state.customers.map(c=>{const e=effectivePrice(c,mainProduct());return [c.name,c.type,c.phone,c.email,c.delivery_address||c.address,e.unit,e.list,e.hasCustom?e.discountPercent:'',e.note];})];
-  if(kind==='lotti') rows=[['codice','prodotto','produzione','scadenza','disponibili','stato'],...state.lots.map(l=>[l.code,productName(l.product_id),l.production_date,l.expiry_date,l.quantity_available,l.status])];
-  if(kind==='fidelity') rows=[['data','cliente_privato','movimento','punti','saldo','ordine','motivo','premio'],...fidelityTransactions().filter(t=>state.customers.find(c=>c.id===t.customer_id)?.type==='privato').map(t=>[t.created_at,customerName(t.customer_id),fidelityTypeLabel(t.type),t.points,t.balance_after,t.order_id||'',t.reason||'',t.reward_description||''])];
-  download(kind+'-menja-i-mut.csv',rows.map(r=>r.map(csvCell).join(';')).join('\n'),'text/csv');
+async function exportCsv(kind){
+  const previous={};
+  try{
+    if(HAS_SUPABASE){
+      toast('Preparazione CSV completo a pagine…');
+      const needed={ordini:['orders','order_items','lot_allocations','lots','customers','invoices','payments'],
+        clienti:['customers','customer_product_prices','products'],lotti:['lots','products'],
+        fidelity:['fidelity_transactions','customers','orders']}[kind]||[];
+      for(const table of needed){ previous[table]=state[table]; state[table]=await fetchAllRowsPaginated(table,{order:null}); }
+      state.products=sortedProducts();
+    }
+    let rows=[];
+    if(kind==='ordini') rows=[['creato_il','data_richiesta','cliente','tipo','stato','modalita','basi','prezzo_unitario','listino','sconto_percentuale','subtotale','iva','totale','stato_pagamento','pagato','residuo','lotti','note'],...state.orders.map(o=>{const items=state.order_items.filter(i=>i.order_id===o.id);const first=items[0]||{};return [o.created_at,o.requested_date,customerName(o.customer_id),state.customers.find(c=>c.id===o.customer_id)?.type||'',o.status,o.fulfillment,items.reduce((a,i)=>a+Number(i.quantity||0),0),first.unit_price??'',first.list_unit_price??'',first.discount_percent_snapshot??'',o.subtotal,o.vat_total,o.total,orderPaymentInfo(o).status,orderPaymentInfo(o).paidAmount,orderPaymentInfo(o).residual,state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>allocationLotCode(a)+' x'+a.quantity).join(' | '),o.notes||''];})];
+    if(kind==='clienti') rows=[['nome','tipo','telefono','email','indirizzo','prezzo_base','listino_base','sconto_percentuale','nota_prezzo'],...state.customers.map(c=>{const e=effectivePrice(c,mainProduct());return [c.name,c.type,c.phone,c.email,c.delivery_address||c.address,e.unit,e.list,e.hasCustom?e.discountPercent:'',e.note];})];
+    if(kind==='lotti') rows=[['codice','prodotto','produzione','scadenza','disponibili','stato'],...state.lots.map(l=>[l.code,productName(l.product_id),l.production_date,l.expiry_date,l.quantity_available,l.status])];
+    if(kind==='fidelity') rows=[['data','cliente_privato','movimento','punti','saldo','ordine','motivo','premio'],...fidelityTransactions().filter(t=>state.customers.find(c=>c.id===t.customer_id)?.type==='privato').map(t=>[t.created_at,customerName(t.customer_id),fidelityTypeLabel(t.type),t.points,t.balance_after,t.order_id||'',t.reason||'',t.reward_description||''])];
+    download(kind+'-menja-i-mut.csv',rows.map(r=>r.map(csvCell).join(';')).join('\n'),'text/csv');
+  }catch(e){ toast('CSV non riuscito: '+friendlyError(e)); }
+  finally{ for(const [table,rows] of Object.entries(previous)) state[table]=rows; state.products=sortedProducts(); }
 }
 
 init();
