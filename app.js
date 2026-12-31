@@ -10,7 +10,7 @@ let menjaClubMigrationMissing = false;
 let pricingMigrationMissing = false;
 let suppliersMigrationMissing = false;
 let orderReminderMigrationMissing = false;
-let mrpMigrationMissing = false;
+let purchaseMigrationMissing = false;
 let doughMigrationMissing = false;
 let auditMigrationMissing = false;
 let dataTruncatedTables = [];
@@ -274,7 +274,7 @@ function installAdminAlarmUnlock(){
 }
 function removeAdminAlarmBanner(){ document.getElementById('adminAlarmBanner')?.remove(); }
 function sectionDisplayName(sectionName){
-  return {dashboard:'Dashboard',approvals:'Approvazioni',customers:'Clienti',products:'Prodotti e listini',orders:'Ordini','new-order':'Nuovo ordine',production:'Produzione',mrp:'Fabbisogno',lots:'Lotti basi',ingredients:'Ingredienti',suppliers:'Fornitori','purchase-orders':'Ordini fornitori',warehouse:'Magazzino',deliveries:'Consegne / ritiri',invoices:'Fatture e pagamenti',haccp:'HACCP',fidelity:'Fidelity e Menja Club',chat:'Chat',stats:'Statistiche',backup:'Backup e impostazioni'}[sectionName]||'Dashboard';
+  return {dashboard:'Dashboard',approvals:'Approvazioni',customers:'Clienti',products:'Prodotti e listini',orders:'Ordini','new-order':'Nuovo ordine',production:'Produzione',lots:'Lotti basi',ingredients:'Ingredienti',suppliers:'Fornitori','purchase-orders':'Ordini fornitori',warehouse:'Magazzino',deliveries:'Consegne / ritiri',invoices:'Fatture e pagamenti',haccp:'HACCP',fidelity:'Fidelity e Menja Club',chat:'Chat',stats:'Statistiche',backup:'Backup e impostazioni'}[sectionName]||'Dashboard';
 }
 function notificationExplanation(n){
   const body=String(n?.body||'').trim();
@@ -688,7 +688,7 @@ async function reconcileLoadedRows(table,previousRows,freshRows){
 async function loadDataInner(){
   if(!HAS_SUPABASE){ saveDemo(); processAdminAlarmNotifications(); return; }
   fidelityMigrationMissing=false; menjaClubMigrationMissing=false; pricingMigrationMissing=false;
-  suppliersMigrationMissing=false; orderReminderMigrationMissing=false; mrpMigrationMissing=false; doughMigrationMissing=false; dataTruncatedTables=[];
+  suppliersMigrationMissing=false; orderReminderMigrationMissing=false; purchaseMigrationMissing=false; doughMigrationMissing=false; dataTruncatedTables=[];
   const previous=state;
   const specs={
     customers:{limit:500,order:['name',true]},products:{limit:200,order:['name',true]},
@@ -714,7 +714,7 @@ async function loadDataInner(){
         else if(table==='customer_product_prices') pricingMigrationMissing=true;
         else if(table==='order_reminder_settings') orderReminderMigrationMissing=true;
         else if(table==='product_dough_settings') doughMigrationMissing=isMissingSchemaObject(error,['product_dough_settings']);
-        else if(['mrp_settings','product_recipe_items','supplier_orders','supplier_order_items','supplier_order_receipts'].includes(table)) mrpMigrationMissing=true;
+        else if(['mrp_settings','product_recipe_items','supplier_orders','supplier_order_items','supplier_order_receipts'].includes(table)) purchaseMigrationMissing=true;
         else if(table.startsWith('menja_club_')) menjaClubMigrationMissing=true;
         else fidelityMigrationMissing=true;
       }
@@ -1393,7 +1393,7 @@ async function testPushNotification(){
 function navItems(){
   if(isAdmin()) return [
     ['dashboard','Dashboard'],['approvals','Approvazioni'],['customers','Clienti'],['products','Prodotti e listini'],
-    ['orders','Ordini'],['production','Produzione'],['mrp','Fabbisogno'],['lots','Lotti'],['ingredients','Ingredienti'],['suppliers','Fornitori'],['purchase-orders','Ordini fornitori'],
+    ['orders','Ordini'],['production','Produzione'],['lots','Lotti'],['ingredients','Ingredienti'],['suppliers','Fornitori'],['purchase-orders','Ordini fornitori'],
     ['warehouse','Magazzino'],['deliveries','Consegne / ritiri'],['invoices','Fatture e pagamenti'],
     ['haccp','HACCP'],['fidelity','Fidelity privati'],['chat','Messaggi'],['stats','Statistiche'],['backup','Backup']
   ];
@@ -1504,7 +1504,7 @@ function setupRealtime(){
     .subscribe();
 }
 function renderSection(){
-  const fn={dashboard:viewDashboard,approvals:viewApprovals,customers:viewCustomers,products:viewProducts,orders:viewOrders,'new-order':viewNewOrder,production:viewProduction,mrp:viewMrp,lots:viewLots,ingredients:viewIngredients,suppliers:viewSuppliers,'purchase-orders':viewPurchaseOrders,warehouse:viewWarehouse,deliveries:viewDeliveries,invoices:viewInvoices,haccp:viewHaccp,fidelity:viewFidelity,chat:viewChat,stats:viewStats,backup:viewBackup}[section];
+  const fn={dashboard:viewDashboard,approvals:viewApprovals,customers:viewCustomers,products:viewProducts,orders:viewOrders,'new-order':viewNewOrder,production:viewProduction,lots:viewLots,ingredients:viewIngredients,suppliers:viewSuppliers,'purchase-orders':viewPurchaseOrders,warehouse:viewWarehouse,deliveries:viewDeliveries,invoices:viewInvoices,haccp:viewHaccp,fidelity:viewFidelity,chat:viewChat,stats:viewStats,backup:viewBackup}[section];
   return fn ? fn() : '<div class="card">Sezione non disponibile.</div>';
 }
 function bindSection(){
@@ -1533,7 +1533,6 @@ function navIcon(id){
     products:'<path d="M12 3.5 20 7.6v8.8l-8 4.1-8-4.1V7.6z"/><path d="m4.3 7.8 7.7 3.9 7.7-3.9M12 11.7v8.5"/><path class="icon-fill" d="M9.2 5.9 12 4.5l2.8 1.4-2.8 1.45z"/>',
     lots:'<path d="M5 4.5h11.5L20 8v11.5H5z"/><path d="M16.5 4.5V8H20"/><circle cx="9" cy="11" r="1.35"/><path d="M9 12.4 14.8 18M13.5 11.5h3M13.5 14.5h3"/>',
     ingredients:'<path d="M12 3.2c2.9 3.8 5.8 6.25 5.8 9.7a5.8 5.8 0 1 1-11.6 0C6.2 9.45 9.1 7 12 3.2z"/><path class="icon-soft" d="M9.2 14.2a2.9 2.9 0 0 0 2.15 3.15"/>',
-    mrp:'<path d="M4 19h16"/><path d="M6 19v-5M11 19V9M16 19v-8M21 19V5"/><path class="icon-fill" d="m5 7 5-3 5 4 4-3 1.2 1.5-5.2 3.9-5-4-3.8 2.3z"/>',
     'purchase-orders':'<path d="M4 5h2l2.2 11h9.6l2-8H7"/><circle class="icon-fill" cx="9" cy="20" r="1.6"/><circle class="icon-fill" cx="17" cy="20" r="1.6"/><path d="M10 9h7M10 12h6"/>',
     suppliers:'<path d="M4 20.5v-13h11v13"/><path d="M15 11h2.6l2.9 3.1v6.4H15"/><path d="M7 11h5M7 14.5h5"/><circle class="icon-fill" cx="7.2" cy="19" r="1.7"/><circle class="icon-fill" cx="17.4" cy="19" r="1.7"/><path d="M8.9 19h6.8"/>',
     warehouse:'<path d="M3.5 20.5v-11L12 4l8.5 5.5v11"/><path d="M7 20.5v-8h10v8M7 16.5h10M7 12.5h10"/><path class="icon-fill" d="M10.2 20.5v-2.7h3.6v2.7z"/>',
@@ -1548,7 +1547,7 @@ function navIcon(id){
   const palette={
     dashboard:['#f7df9f','#b9822e'], 'new-order':['#ffe29a','#d97706'], orders:['#f6c453','#b45309'],
     deliveries:['#7dd3fc','#0369a1'], invoices:['#a7f3d0','#047857'], fidelity:['#fda4af','#be123c'],
-    chat:['#6ee7b7','#047857'], production:['#fdba74','#c2410c'], mrp:['#fde68a','#b45309'], 'purchase-orders':['#bae6fd','#0369a1'], more:['#e7e5e4','#57534e'],
+    chat:['#6ee7b7','#047857'], production:['#fdba74','#c2410c'], 'purchase-orders':['#bae6fd','#0369a1'], more:['#e7e5e4','#57534e'],
     approvals:['#86efac','#15803d'], customers:['#93c5fd','#1d4ed8'], products:['#fcd34d','#92400e'],
     lots:['#c4b5fd','#6d28d9'], ingredients:['#fde68a','#b45309'], suppliers:['#7dd3fc','#075985'], warehouse:['#fbbf24','#78350f'],
     haccp:['#5eead4','#0f766e'], stats:['#a5b4fc','#4338ca'], backup:['#d6d3d1','#44403c'],
@@ -1733,7 +1732,7 @@ function viewDashboard(){
     ${clickableCard({icon:'notifications',title:'Cose da fare',value:dashboardActiveAlertCount(),sub:dashboardActiveAlertCount()?dashboardAlertSummary():'nessuna azione urgente · '+unreadNotifications()+' notifiche non lette',action:'openDashboardAlerts()',label:'Apri elenco cose da fare',cls:'kpi-card '+(dashboardActiveAlertCount()?'alert-kpi':'ok-kpi')})}
     ${clickableCard({icon:'chat',title:'Messaggi non letti',value:unreadChat(),sub:unreadChat()?'clienti in attesa di risposta · tocca per chat':'nessun messaggio da leggere · tocca per chat',action:"go('chat')",label:'Apri chat clienti',cls:'kpi-card '+(unreadChat()?'alert-kpi':'ok-kpi')})}
   </div>
-  ${dashboardAlerts()}${birthdaysTodaySection()}${tomorrowOrdersSection()}${mrpDashboardSection()}${databaseStorageSection()}<section class="section"><div class="section-head"><div><h2>Ultimi ordini validi</h2><p class="muted">Gli annullati sono esclusi da questo elenco e restano nello storico Ordini.</p></div><button onclick="go('orders')">Vedi tutti gli ordini</button></div>
+  ${dashboardAlerts()}${birthdaysTodaySection()}${tomorrowOrdersSection()}${databaseStorageSection()}<section class="section"><div class="section-head"><div><h2>Ultimi ordini validi</h2><p class="muted">Gli annullati sono esclusi da questo elenco e restano nello storico Ordini.</p></div><button onclick="go('orders')">Vedi tutti gli ordini</button></div>
   ${orders.some(o=>o.status!=='annullato')?ordersTable(orders.filter(o=>o.status!=='annullato').slice(0,8)):emptyState('Nessun ordine valido','Quando arriverà un ordine lo vedrai qui e in Cose da fare.','Apri ordini','orders')}</section>`;
 }
 function go(s){ closeSidebar(); section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); if(HAS_SUPABASE&&profile?.approved&&(s==='dashboard'||s==='orders')&&Date.now()-dashboardUpdatedAt>10000){ void loadData().then(()=>{ if(section===s&&!isInteracting()) render(); if(s==='orders') void refreshOrdersPage(true); }).catch(()=>{}); } }
@@ -1763,7 +1762,7 @@ async function markAllNotificationsRead(){
 function openNotificationSection(sectionName){
   stopAdminAlarm(true);
   const allowed=isAdmin()
-    ? ['dashboard','approvals','customers','products','orders','new-order','production','mrp','lots','ingredients','suppliers','purchase-orders','warehouse','deliveries','invoices','haccp','fidelity','chat','stats','backup']
+    ? ['dashboard','approvals','customers','products','orders','new-order','production','lots','ingredients','suppliers','purchase-orders','warehouse','deliveries','invoices','haccp','fidelity','chat','stats','backup']
     : ['dashboard','new-order','orders','deliveries','invoices','fidelity','chat'];
   closeModal(); go(allowed.includes(sectionName)?sectionName:'dashboard');
 }
@@ -1901,7 +1900,6 @@ function dashboardAlertItems(){
   const lotRows=state.lots.filter(l=>l.status==='in_magazzino'&&Number(l.quantity_available)>0);
   const expiredLots=lotRows.filter(l=>l.expiry_date<today);
   const expiringLots=lotRows.filter(l=>l.expiry_date>=today&&l.expiry_date<=soon);
-  const mrp=mrpCalculate();
   const purchaseRows=openPurchaseOrders();
   const lowRows=state.ingredients.filter(i=>i.active!==false).map(i=>({ingredient:i,qty:ingredientAvailableQty(i.id),min:Number(i.min_stock||0)}))
     .filter(x=>x.qty<=x.min&&(x.min>0||x.qty<=0))
@@ -1938,10 +1936,6 @@ function dashboardAlertItems(){
     {icon:'lots',title:'Lotti basi scaduti o in scadenza',value:expiredLots.length+expiringLots.length,active:(expiredLots.length+expiringLots.length)>0,severity:expiredLots.length?'urgent':'attention',
       sub:(expiredLots.length+expiringLots.length)?expiredLots.length+' scaduti · '+expiringLots.length+' in scadenza entro 7 giorni · '+(dashboardNames([...expiredLots,...expiringLots],l=>l.code)||'controlla i lotti'):'nessun lotto disponibile scaduto o in scadenza entro 7 giorni',
       actionText:'Apri lotti da controllare',action:"goLotsFiltered('scadenza')"},
-    {icon:'mrp',title:'Produzione e acquisti da preparare',value:mrp.missingIngredients.length+mrp.products.filter(r=>r.toProduce>0).length,
-      active:mrp.totalToProduce>0||mrp.missingIngredients.length>0,severity:'attention',
-      sub:(mrp.totalToProduce||mrp.missingIngredients.length)?mrp.totalToProduce+' basi da produrre · '+mrp.missingIngredients.length+' ingredienti da comprare nei prossimi '+mrp.settings.horizon_days+' giorni':'fabbisogno coperto per i prossimi '+mrp.settings.horizon_days+' giorni',
-      actionText:'Apri fabbisogno',action:"go('mrp')"},
     {icon:'purchase-orders',title:'Ordini fornitori aperti',value:purchaseRows.length,active:purchaseRows.length>0,severity:'attention',
       sub:purchaseRows.length?dashboardNames(purchaseRows,o=>o.code+' · '+(PURCHASE_ORDER_LABELS[o.status]||o.status))+' · invia, conferma o registra arrivo':'nessun ordine fornitore aperto',
       actionText:'Apri ordini fornitori aperti',action:"goPurchaseOrdersFiltered('aperti')"},
@@ -2933,7 +2927,7 @@ async function doughSaveSettings(){
       doughMigrationMissing=false;
       const rows=(state.product_dough_settings||[]).filter(r=>r.product_id!==productId);
       rows.push({product_id:productId,settings,updated_at:new Date().toISOString()}); state.product_dough_settings=rows;
-    }catch(e){ doughMigrationMissing=isMissingSchemaObject(e,['product_dough_settings']); toast(doughMigrationMissing?'Calcolo salvato sul dispositivo. Esegui la migrazione calcolatore impasto per sincronizzarlo e usarlo nel fabbisogno.':'Calcolo salvato sul dispositivo; sincronizzazione non riuscita: '+friendlyError(e)); }
+    }catch(e){ doughMigrationMissing=isMissingSchemaObject(e,['product_dough_settings']); toast(doughMigrationMissing?'Calcolo salvato sul dispositivo. Esegui la migrazione calcolatore impasto per sincronizzarlo tra dispositivi.':'Calcolo salvato sul dispositivo; sincronizzazione non riuscita: '+friendlyError(e)); }
   }
   return settings;
 }
@@ -3153,7 +3147,7 @@ async function prodRecipeEdit(productId,ingId,val){
   store[productId][ingId]=qty;
   if(prodDraft&&prodDraft.product_id===productId){ const sel=prodEnsureSelection(); if(sel[ingId]) sel[ingId].per=qty; else if(qty>0) sel[ingId]={selected:true,per:qty,extra:false}; }
   localStorage.setItem('menja-prod-recipes',JSON.stringify(store));
-  if(HAS_SUPABASE&&!mrpMigrationMissing){
+  if(HAS_SUPABASE&&!purchaseMigrationMissing){
     try{
       const rows=(state.product_recipe_items||[]).filter(r=>r.product_id===productId);
       if(!rows.length){
@@ -3166,7 +3160,7 @@ async function prodRecipeEdit(productId,ingId,val){
         if(existing) await dbUpdate('product_recipe_items',existing.id,{quantity_per_base:qty,updated_at:new Date().toISOString()});
         else await dbInsert('product_recipe_items',{product_id:productId,ingredient_id:ingId,quantity_per_base:qty});
       }
-    }catch(e){ mrpMigrationMissing=/product_recipe_items|schema cache|does not exist/i.test(e.message||''); toast(mrpMigrationMissing?'Ricetta salvata sul dispositivo. Esegui la migrazione MRP per sincronizzarla.':friendlyError(e)); }
+    }catch(e){ purchaseMigrationMissing=/product_recipe_items|schema cache|does not exist/i.test(e.message||''); toast(purchaseMigrationMissing?'Ricetta salvata sul dispositivo. Esegui la migrazione ordini fornitori/ricette per sincronizzarla.':friendlyError(e)); }
   }
   render();
 }
@@ -3418,7 +3412,7 @@ function viewProduction(){
       </div>`:'<p class="notice error">Correggi i parametri del calcolatore per vedere le quantità.</p>'}
         <p class="dough-blend-total ${blendTotal===100?'ok':'warn'}">Blend farine: <strong>${String(blendTotal).replace('.',',')}%</strong> ${blendTotal===100?'✓':'— deve fare 100%'} <button type="button" class="small" onclick="prodBlendEqual()">Dividi in parti uguali</button></p>
         ${doughErrs.length?`<div class="notice error">${doughErrs.map(e=>esc(e)).join('<br>')}</div>`:''}
-        <button type="button" class="small" onclick="doughSaveSettings().then(()=>toast('Calcolo impasto salvato per questo prodotto: il fabbisogno MRP lo userà.'))">Salva calcolo per prodotto / fabbisogno</button>
+        <button type="button" class="small" onclick="doughSaveSettings().then(()=>toast('Calcolo impasto salvato per questo prodotto.'))">Salva calcolo per prodotto</button>
         ${doughMigrationMissing?'<p class="muted">Migrazione calcolatore non ancora eseguita: calcolo salvato sul dispositivo.</p>':''}
         `:'<p class="muted">Valgono le quantità ricetta per base.</p>'}
       </div>`:''}
@@ -4626,16 +4620,12 @@ async function importBackup(e){
 }
 
 
-/* ---------- Fabbisogno automatico MRP + ordini fornitori ---------- */
+/* ---------- Ordini fornitori manuali ---------- */
 const PURCHASE_ORDER_STATUSES=['bozza','inviato','confermato','parzialmente_arrivato','arrivato','annullato'];
 const PURCHASE_ORDER_LABELS={bozza:'Bozza',inviato:'Inviato',confermato:'Confermato dal fornitore',parzialmente_arrivato:'Parzialmente arrivato',arrivato:'Arrivato',annullato:'Annullato'};
 let selectedPurchaseOrderId=null;
 let purchaseDraft=null;
-const mrpRound=v=>Math.round((Number(v)||0)*1000)/1000;
-function mrpSettings(){
-  const r=(state.mrp_settings||[])[0]||{};
-  return {id:1,horizon_days:Math.min(90,Math.max(1,Math.trunc(Number(r.horizon_days||14)))),safety_bases:Math.max(0,Math.trunc(Number(r.safety_bases||0))),batch_multiple:Math.max(1,Math.trunc(Number(r.batch_multiple||1))),include_new_orders:r.include_new_orders!==false};
-}
+const purchaseRound=v=>Math.round((Number(v)||0)*1000)/1000;
 function purchaseOrders(){ return [...(state.supplier_orders||[])].sort((a,b)=>String(b.created_at||b.order_date||'').localeCompare(String(a.created_at||a.order_date||''))); }
 function purchaseOrderItems(orderId){ return (state.supplier_order_items||[]).filter(i=>i.supplier_order_id===orderId); }
 function purchaseOrderReceipts(orderId){ return (state.supplier_order_receipts||[]).filter(r=>r.supplier_order_id===orderId).sort((a,b)=>String(b.received_date||b.created_at||'').localeCompare(String(a.received_date||a.created_at||''))); }
@@ -4646,18 +4636,14 @@ function purchaseOrderTotals(order){
   const items=purchaseOrderItems(order.id);
   return {
     items,
-    orderedQty:mrpRound(items.reduce((a,i)=>a+Number(i.quantity_ordered||0),0)),
-    receivedQty:mrpRound(items.reduce((a,i)=>a+Number(i.quantity_received||0),0)),
-    expectedTotal:mrpRound(items.reduce((a,i)=>a+Number(i.quantity_ordered||0)*Number(i.unit_price_expected||0),0)),
-    receivedTotal:mrpRound(items.reduce((a,i)=>a+Number(i.quantity_received||0)*Number(i.unit_price_received??i.unit_price_expected??0),0))
+    orderedQty:purchaseRound(items.reduce((a,i)=>a+Number(i.quantity_ordered||0),0)),
+    receivedQty:purchaseRound(items.reduce((a,i)=>a+Number(i.quantity_received||0),0)),
+    expectedTotal:purchaseRound(items.reduce((a,i)=>a+Number(i.quantity_ordered||0)*Number(i.unit_price_expected||0),0)),
+    receivedTotal:purchaseRound(items.reduce((a,i)=>a+Number(i.quantity_received||0)*Number(i.unit_price_received??i.unit_price_expected??0),0))
   };
 }
 function ingredientAvailableQty(ingredientId){
-  return mrpRound(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId&&Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=todayISO())).reduce((a,l)=>a+Number(l.quantity_available||0),0));
-}
-function ingredientIncomingQty(ingredientId,statuses=['inviato','confermato','parzialmente_arrivato']){
-  const openIds=new Set((state.supplier_orders||[]).filter(o=>statuses.includes(o.status)).map(o=>o.id));
-  return mrpRound((state.supplier_order_items||[]).filter(i=>i.ingredient_id===ingredientId&&openIds.has(i.supplier_order_id)).reduce((a,i)=>a+Math.max(0,Number(i.quantity_ordered||0)-Number(i.quantity_received||0)),0));
+  return purchaseRound(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId&&Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=todayISO())).reduce((a,l)=>a+Number(l.quantity_available||0),0));
 }
 function ingredientPriceHistory(ingredientId){
   const ing=state.ingredients.find(i=>i.id===ingredientId);
@@ -4668,187 +4654,6 @@ function ingredientPriceHistory(ingredientId){
   return rows;
 }
 function ingredientLastPrice(ingredientId){ return ingredientPriceHistory(ingredientId)[0]?.price??null; }
-function mrpRecipeRows(productId,qty){
-  const saved=doughSavedSettings(productId);
-  if(!saved||saved.enabled===false) return prodRecipe(productId);
-  const dough=doughInit(productId,saved);
-  if(doughValidation(dough,qty).length) return prodRecipe(productId);
-  const managed=doughManagedIds(dough);
-  const others=prodRecipe(productId).filter(r=>!managed.has(r.ing.id)&&prodDoughRole(r.ing)==='other');
-  return [...doughRows(productId,qty,dough).filter(r=>r.selected),...others];
-}
-function mrpCalculate(){
-  const settings=mrpSettings(), today=todayISO(), horizonEnd=addDaysISO(today,settings.horizon_days-1);
-  const statuses=settings.include_new_orders?['nuovo','confermato','in_produzione','pronto']:['confermato','in_produzione','pronto'];
-  const demandOrders=state.orders.filter(o=>statuses.includes(o.status)&&(!o.requested_date||o.requested_date<=horizonEnd));
-  const byProduct=new Map();
-  const ensureProduct=productId=>{
-    if(!byProduct.has(productId)){
-      const product=state.products.find(p=>p.id===productId)||{id:productId,name:'Prodotto',active:true};
-      const stock=state.lots.filter(l=>l.product_id===productId&&l.status==='in_magazzino'&&Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=today)).reduce((a,l)=>a+Number(l.quantity_available||0),0);
-      const plannedRows=state.productions.filter(p=>p.product_id===productId&&['pianificata','in_corso'].includes(p.status)&&(!p.production_date||p.production_date<=horizonEnd));
-      const plannedByDate={};
-      for(const p of plannedRows){
-        const date=!p.production_date||p.production_date<today?today:p.production_date;
-        plannedByDate[date]=(plannedByDate[date]||0)+Math.max(0,Number(p.planned_quantity||0)-Number(p.waste_quantity||0));
-      }
-      byProduct.set(productId,{product,demand:0,demandByDate:{},orderIds:new Set(),stock,planned:Object.values(plannedByDate).reduce((a,v)=>a+v,0),plannedByDate,safety:settings.safety_bases,toProduce:0,earliestShortage:null,dateRows:[]});
-    }
-    return byProduct.get(productId);
-  };
-  for(const order of demandOrders){
-    const date=!order.requested_date||order.requested_date<today?today:order.requested_date;
-    for(const item of state.order_items.filter(i=>i.order_id===order.id)){
-      if(!item.product_id) continue;
-      const row=ensureProduct(item.product_id), qty=Math.max(0,Number(item.quantity||0));
-      row.demand+=qty; row.demandByDate[date]=(row.demandByDate[date]||0)+qty; row.orderIds.add(order.id);
-    }
-  }
-  // Mostra anche prodotti con sola scorta di sicurezza da ricostituire.
-  if(settings.safety_bases>0) for(const p of sortedProducts(true)) ensureProduct(p.id);
-  for(const row of byProduct.values()){
-    const dates=[...new Set([...Object.keys(row.demandByDate),...Object.keys(row.plannedByDate)])].sort();
-    let cumDemand=0,cumPlanned=0,timingShortage=0;
-    for(const date of dates){
-      cumDemand+=row.demandByDate[date]||0; cumPlanned+=row.plannedByDate[date]||0;
-      const shortage=Math.max(0,cumDemand-row.stock-cumPlanned);
-      if(shortage>0&&!row.earliestShortage) row.earliestShortage=date;
-      timingShortage=Math.max(timingShortage,shortage);
-      row.dateRows.push({date,demand:row.demandByDate[date]||0,cumDemand,planned:row.plannedByDate[date]||0,cumPlanned,stock:row.stock,shortage});
-    }
-    const finalNeed=Math.max(0,row.demand+row.safety-row.stock-row.planned);
-    // Le produzioni pianificate in ritardo vanno anticipate, non contate due volte:
-    // il netto da produrre resta domanda + sicurezza - magazzino - pianificate.
-    row.timingShortage=timingShortage;
-    const raw=finalNeed;
-    row.toProduce=raw>0?Math.ceil(raw/settings.batch_multiple)*settings.batch_multiple:0;
-    row.recipe=mrpRecipeRows(row.product.id,row.toProduce);
-    row.recipeMissing=row.toProduce>0&&!row.recipe.length;
-  }
-  const products=[...byProduct.values()].filter(r=>r.demand>0||r.toProduce>0||r.safety>0).sort((a,b)=>(b.toProduce-a.toProduce)||String(a.product.name).localeCompare(String(b.product.name),'it'));
-  const needByIngredient=new Map();
-  for(const row of products){
-    for(const r of row.recipe){
-      const cur=needByIngredient.get(r.ing.id)||{ingredient:r.ing,need:0,products:[]};
-      cur.need=mrpRound(cur.need+(r.needTotal!==undefined&&r.needTotal!==null?r.needTotal:r.per*row.toProduce));
-      cur.products.push({product:row.product,qty:row.toProduce,per:r.per});
-      needByIngredient.set(r.ing.id,cur);
-    }
-  }
-  // Ingredienti sotto scorta minima anche senza produzione immediata.
-  for(const ing of state.ingredients.filter(i=>i.active!==false&&Number(i.min_stock||0)>0)){
-    if(!needByIngredient.has(ing.id)) needByIngredient.set(ing.id,{ingredient:ing,need:0,products:[]});
-  }
-  const ingredients=[...needByIngredient.values()].map(row=>{
-    const ing=row.ingredient;
-    const available=ingredientAvailableQty(ing.id);
-    const incoming=ingredientIncomingQty(ing.id);
-    const draftIncoming=ingredientIncomingQty(ing.id,['bozza']);
-    const safety=Math.max(0,Number(ing.min_stock||0));
-    const missing=mrpRound(Math.max(0,row.need+safety-available-incoming));
-    const pack=Math.max(0,Number(ing.reorder_pack_size||0));
-    const suggested=missing>0?(pack>0?mrpRound(Math.ceil(missing/pack)*pack):missing):0;
-    const supplier=ingredientSupplier(ing);
-    const lastPrice=ingredientLastPrice(ing.id);
-    return {...row,available,incoming,draftIncoming,safety,missing,suggested,pack,leadDays:Math.max(0,Math.trunc(Number(ing.lead_time_days||0))),supplier,supplierName:supplier?.name||String(ing.supplier||'').trim()||'Fornitore da assegnare',lastPrice,estimatedCost:lastPrice==null?null:mrpRound(suggested*lastPrice)};
-  }).filter(r=>r.need>0||r.missing>0||r.safety>0).sort((a,b)=>(b.missing-a.missing)||String(a.ingredient.name).localeCompare(String(b.ingredient.name),'it'));
-  const groupsMap=new Map();
-  for(const row of ingredients.filter(r=>r.suggested>0)){
-    const key=row.supplier?.id||('name:'+row.supplierName.toLowerCase());
-    if(!groupsMap.has(key)) groupsMap.set(key,{key,supplier:row.supplier,supplierName:row.supplierName,rows:[],estimatedTotal:0,leadDays:0});
-    const g=groupsMap.get(key); g.rows.push(row); g.estimatedTotal=mrpRound(g.estimatedTotal+(row.estimatedCost||0)); g.leadDays=Math.max(g.leadDays,row.leadDays);
-  }
-  const groups=[...groupsMap.values()].sort((a,b)=>a.supplierName.localeCompare(b.supplierName,'it'));
-  return {settings,today,horizonEnd,demandOrders,products,ingredients,groups,
-    totalDemand:products.reduce((a,r)=>a+r.demand,0),totalToProduce:products.reduce((a,r)=>a+r.toProduce,0),
-    missingIngredients:ingredients.filter(r=>r.missing>0),recipeMissing:products.filter(r=>r.recipeMissing)};
-}
-function mrpAlertCount(){ if(!isAdmin()) return 0; const m=mrpCalculate(); return m.missingIngredients.length+m.products.filter(r=>r.toProduce>0).length; }
-function mrpAlertText(){ const m=mrpCalculate(); return `${m.totalToProduce} basi da produrre · ${m.missingIngredients.length} ingredienti da comprare`; }
-function mrpMigrationNotice(){ return mrpMigrationMissing?'<div class="notice error">Per salvare impostazioni, ricette sincronizzate e ordini fornitori esegui una volta la migrazione Supabase <strong>20261231_mrp_ordini_fornitori.sql</strong>. Il calcolo fabbisogno resta visibile con i dati caricati.</div>':''; }
-function mrpDashboardSection(){
-  if(!isAdmin()) return '';
-  const m=mrpCalculate(), open=openPurchaseOrders();
-  if(!m.totalToProduce&&!m.missingIngredients.length&&!open.length) return '';
-  return `<section class="section mrp-dashboard"><div class="section-head"><div><span class="eyebrow">Fabbisogno automatico · ${m.settings.horizon_days} giorni</span><h2>Produzione e acquisti da preparare</h2><p class="muted">Ordini fino al ${fmtDate(m.horizonEnd)} · giacenze e produzioni pianificate già scalate</p></div><div class="row"><button onclick="go('purchase-orders')">Ordini fornitori (${open.length})</button><button class="primary" onclick="go('mrp')">Apri fabbisogno</button></div></div>
-  <div class="grid">
-    ${clickableCard({icon:'production',title:'Basi da produrre',value:m.totalToProduce,sub:m.products.filter(r=>r.toProduce>0).map(r=>r.product.name+': '+r.toProduce).join(' · ')||'nessuna produzione urgente',action:"go('mrp')",label:'Apri fabbisogno produzione'})}
-    ${clickableCard({icon:'ingredients',title:'Ingredienti da comprare',value:m.missingIngredients.length,sub:m.groups.length?m.groups.map(g=>g.supplierName).join(' · '):'nessun acquisto necessario',action:"go('mrp')",label:'Apri suggerimenti acquisto'})}
-    ${clickableCard({icon:'purchase-orders',title:'Ordini fornitori aperti',value:open.length,sub:open.slice(0,3).map(o=>o.code+' · '+PURCHASE_ORDER_LABELS[o.status]).join(' · ')||'nessuno',action:"go('purchase-orders')",label:'Apri ordini fornitori'})}
-  </div></section>`;
-}
-async function saveMrpSettings(event){
-  event.preventDefault(); if(!isAdmin()) return false;
-  const f=Object.fromEntries(new FormData(event.target));
-  const row={id:1,horizon_days:Math.min(90,Math.max(1,Math.trunc(Number(f.horizon_days)||14))),safety_bases:Math.max(0,Math.trunc(Number(f.safety_bases)||0)),batch_multiple:Math.max(1,Math.trunc(Number(f.batch_multiple)||1)),include_new_orders:f.include_new_orders==='true',updated_at:new Date().toISOString(),updated_by:profile.id};
-  try{
-    if(HAS_SUPABASE){
-      const {error}=await sb.from('mrp_settings').upsert(row);
-      if(error) throw new Error(/mrp_settings|schema cache|does not exist/i.test(error.message||'')?'Esegui prima la migrazione 20261231_mrp_ordini_fornitori.sql.':error.message);
-      await loadData();
-    }else{ state.mrp_settings=[row]; saveDemo(); }
-    toast('Impostazioni fabbisogno salvate.'); render();
-  }catch(e){ toast(friendlyError(e)); }
-  return false;
-}
-function viewMrp(){
-  if(!isAdmin()) return '<div class="card">Sezione riservata all’amministratore.</div>';
-  const m=mrpCalculate(), s=m.settings;
-  const productCards=m.products.length?m.products.map(r=>`<article class="mrp-card ${r.toProduce?'warn':'ok'}">
-    <div class="mrp-card-head"><div><h3>${esc(r.product.name)} ${esc(r.product.format||'')}</h3><p>${r.orderIds.size} ordini · ${r.demand} basi richieste${r.earliestShortage?' · servono entro '+fmtDate(r.earliestShortage)+(r.timingShortage>r.toProduce?' · anticipa produzioni pianificate':''):''}</p></div><strong class="mrp-big">${r.toProduce}<small>da produrre</small></strong></div>
-    <div class="mrp-metrics"><span>Magazzino<strong>${r.stock}</strong></span><span>Pianificate<strong>${r.planned}</strong></span><span>Scorta sicurezza<strong>${r.safety}</strong></span><span>Richieste<strong>${r.demand}</strong></span></div>
-    ${r.recipeMissing?'<p class="notice error">Ricetta non impostata: apri Produzione → Dettagli e ricetta per calcolare gli ingredienti.</p>':''}
-    ${r.dateRows.length?`<details class="mrp-details"><summary>Dettaglio per data</summary>${table(['Data','Richieste','Cumulative','Pianificate cum.','Mancanti'],r.dateRows.map(d=>`<tr><td>${fmtDate(d.date)}</td><td>${d.demand}</td><td>${d.cumDemand}</td><td>${d.cumPlanned}</td><td><strong>${d.shortage}</strong></td></tr>`))}</details>`:''}
-    ${r.toProduce?`<button class="primary" onclick="mrpStartProduction('${r.product.id}',${r.toProduce})">Prepara produzione ${r.toProduce}</button>`:''}
-  </article>`).join(''):'<div class="empty">Nessun ordine nel periodo scelto.</div>';
-  const ingredientGroups=m.groups.length?m.groups.map((g,gi)=>`<section class="mrp-supplier-group"><div class="section-head"><div><h3>${esc(g.supplierName)}</h3><p class="muted">${g.rows.length} ingredienti · stima ${euro(g.estimatedTotal)}${g.leadDays?' · consegna circa '+g.leadDays+' giorni':''}</p></div><button class="primary" onclick="createMrpDrafts(${gi})">Crea bozza ordine</button></div>
-    <div class="mrp-ing-list">${g.rows.map(r=>mrpIngredientRow(r)).join('')}</div></section>`).join(''):'<div class="empty">Nessun ingrediente da comprare: giacenze, arrivi attesi e scorte minime coprono il fabbisogno.</div>';
-  const covered=m.ingredients.filter(r=>r.missing<=0);
-  return `<section class="mrp-page">
-    <div class="ingredients-hero"><div><h2>Fabbisogno automatico</h2><p>Da ordini, magazzino, produzioni pianificate, ricette e scorte minime calcolo cosa produrre e cosa comprare.</p></div><button class="primary ingredients-add" onclick="go('purchase-orders')">Ordini fornitori</button></div>
-    ${mrpMigrationNotice()}
-    <form class="card mrp-settings" onsubmit="return saveMrpSettings(event)">
-      <label>Orizzonte giorni<input name="horizon_days" type="number" min="1" max="90" step="1" value="${s.horizon_days}" required></label>
-      <label>Scorta sicurezza basi/prodotto<input name="safety_bases" type="number" min="0" step="1" value="${s.safety_bases}"></label>
-      <label>Arrotonda produzione a multipli di<input name="batch_multiple" type="number" min="1" step="1" value="${s.batch_multiple}"></label>
-      <label>Includi ordini nuovi<select name="include_new_orders"><option value="true" ${s.include_new_orders?'selected':''}>Sì, anche da confermare</option><option value="false" ${!s.include_new_orders?'selected':''}>No, solo confermati</option></select></label>
-      <button class="primary">Aggiorna calcolo</button>
-      <p class="muted mrp-settings-note">Periodo ${fmtDate(m.today)}–${fmtDate(m.horizonEnd)}. Lotti scaduti esclusi; ordini fornitore in bozza non contano come arrivo sicuro.</p>
-    </form>
-    <div class="grid">
-      ${clickableCard({icon:'orders',title:'Basi richieste',value:m.totalDemand,sub:m.demandOrders.length+' ordini nel periodo',action:"go('orders')",label:'Apri ordini'})}
-      ${clickableCard({icon:'production',title:'Da produrre',value:m.totalToProduce,sub:'al netto di magazzino e pianificate',action:"go('production')",label:'Apri produzione'})}
-      ${clickableCard({icon:'ingredients',title:'Da comprare',value:m.missingIngredients.length,sub:m.groups.length+' fornitori coinvolti',action:"go('purchase-orders')",label:'Apri ordini fornitori'})}
-    </div>
-    <section class="section"><div class="section-head"><h2>Basi da produrre per prodotto e data</h2><button onclick="go('production')">Produzione</button></div><div class="mrp-grid">${productCards}</div></section>
-    <section class="section"><div class="section-head"><div><h2>Suggerimenti acquisto per fornitore</h2><p class="muted">Quantità = ricetta + scorta minima − giacenza − arrivi inviati/confermati, arrotondata alla confezione se impostata.</p></div>${m.groups.length>1?'<button class="primary" onclick="createMrpDrafts(-1)">Crea tutte le bozze</button>':''}</div>${ingredientGroups}
-    ${covered.length?`<details class="mrp-details card"><summary>Ingredienti già coperti (${covered.length})</summary><div class="mrp-ing-list">${covered.map(r=>mrpIngredientRow(r)).join('')}</div></details>`:''}</section>
-  </section>`;
-}
-function mrpIngredientRow(r){
-  const ing=r.ingredient;
-  return `<article class="mrp-ing-row ${r.missing>0?'warn':'ok'}"><div class="mrp-ing-main"><strong>${esc(ing.name)}</strong><span>${esc(r.supplierName)}${r.leadDays?' · circa '+r.leadDays+' giorni':''}${r.pack?' · confezione '+fmtQty(r.pack)+' '+esc(ing.unit||''):''}</span>
-  <small>Serve ricetta ${fmtQty(r.need)} · giacenza ${fmtQty(r.available)} · in arrivo ${fmtQty(r.incoming)}${r.draftIncoming?' · in bozza '+fmtQty(r.draftIncoming):''} · scorta minima ${fmtQty(r.safety)} ${esc(ing.unit||'')}</small></div>
-  <div class="mrp-ing-qty"><strong>${r.suggested?fmtQty(r.suggested)+' '+esc(ing.unit||''):'Coperta'}</strong><span>${r.missing>0?'mancano '+fmtQty(r.missing):'nessun acquisto'}${r.lastPrice!=null?' · ultimo '+euro(r.lastPrice)+'/'+esc(ing.unit||'unità'):''}${r.estimatedCost!=null&&r.suggested?' · stima '+euro(r.estimatedCost):''}</span></div>
-  <button class="small" onclick="mrpIngredientSettings('${ing.id}')">Scorta/confezione</button></article>`;
-}
-function mrpIngredientSettings(ingredientId){
-  const ing=state.ingredients.find(i=>i.id===ingredientId); if(!ing) return;
-  genericForm('Scorta e riordino · '+ing.name,[
-    {name:'min_stock',label:`Scorta minima (${ing.unit||'unità'})`,type:'number',step:'0.001',min:'0',value:ing.min_stock||0},
-    {name:'reorder_pack_size',label:`Confezione acquisto (${ing.unit||'unità'}, 0 = quantità esatta)`,type:'number',step:'0.001',min:'0',value:ing.reorder_pack_size||0},
-    {name:'lead_time_days',label:'Giorni medi consegna fornitore',type:'number',step:'1',min:'0',value:ing.lead_time_days||0}
-  ],null,async v=>{
-    const patch={min_stock:Math.max(0,Number(v.min_stock)||0),reorder_pack_size:Math.max(0,Number(v.reorder_pack_size)||0),lead_time_days:Math.max(0,Math.trunc(Number(v.lead_time_days)||0))};
-    try{ await dbUpdate('ingredients',ingredientId,patch); }
-    catch(e){ if(/reorder_pack_size|lead_time_days|column/i.test(e.message||'')){ mrpMigrationMissing=true; await dbUpdate('ingredients',ingredientId,{min_stock:patch.min_stock}); toast('Scorta minima salvata. Esegui la migrazione MRP per confezione e tempi consegna.'); return; } throw e; }
-    toast('Scorta e riordino aggiornati.');
-  });
-}
-function mrpStartProduction(productId,qty){
-  prodDraft={id:null,product_id:productId,qty:Math.max(0,Math.trunc(Number(qty)||0)),waste:0,date:todayISO(),responsible:'',notes:'Da fabbisogno automatico MRP',phase:null,phases:{},consume:true,ui:{s1:true,s2:false,s3:true,s4:false,unused:false},lotSelections:{},ingredientSelection:prodSelectionInit(productId),dough:doughInit(productId,doughSavedSettings(productId))};
-  go('production');
-}
 function purchaseCode(){
   const base='OF-'+todayISO().replaceAll('-','')+'-'; let n=1,code;
   do{ code=base+String(n++).padStart(3,'0'); }while((state.supplier_orders||[]).some(o=>o.code===code));
@@ -4858,7 +4663,7 @@ async function savePurchaseOrder(order,items){
   if(!isAdmin()) throw new Error('Solo amministratore.');
   const cleanItems=items.filter(i=>i.ingredient_id&&Number(i.quantity_ordered)>0).map(i=>{
     const ing=state.ingredients.find(x=>x.id===i.ingredient_id);
-    return {id:i.id||null,ingredient_id:i.ingredient_id,ingredient_name_snapshot:ing?.name||i.ingredient_name_snapshot||'Ingrediente',unit:ing?.unit||i.unit||'',quantity_ordered:mrpRound(i.quantity_ordered),unit_price_expected:i.unit_price_expected===''||i.unit_price_expected==null?null:Number(i.unit_price_expected),notes:i.notes||null};
+    return {id:i.id||null,ingredient_id:i.ingredient_id,ingredient_name_snapshot:ing?.name||i.ingredient_name_snapshot||'Ingrediente',unit:ing?.unit||i.unit||'',quantity_ordered:purchaseRound(i.quantity_ordered),unit_price_expected:i.unit_price_expected===''||i.unit_price_expected==null?null:Number(i.unit_price_expected),notes:i.notes||null};
   });
   if(!cleanItems.length) throw new Error('Aggiungi almeno un ingrediente con quantità maggiore di zero.');
   for(const item of cleanItems){
@@ -4867,14 +4672,14 @@ async function savePurchaseOrder(order,items){
   }
   const supplier=supplierById(order.supplier_id);
   const payload={id:order.id||null,code:order.code||purchaseCode(),supplier_id:supplier?.id||null,supplier_name_snapshot:supplier?.name||order.supplier_name_snapshot||'Fornitore da assegnare',status:order.status||'bozza',order_date:order.order_date||todayISO(),expected_date:order.expected_date||null,notes:order.notes||null,source:order.source||'manuale'};
-  if(HAS_SUPABASE&&!mrpMigrationMissing){
+  if(HAS_SUPABASE&&!purchaseMigrationMissing){
     try{
       const data=await rpcOrFallback('save_supplier_order_admin',{p_id:payload.id,p_code:payload.code,p_supplier_id:payload.supplier_id,p_supplier_name:payload.supplier_name_snapshot,p_status:payload.status,p_order_date:payload.order_date,p_expected_date:payload.expected_date,p_notes:payload.notes,p_source:payload.source,p_items:cleanItems},async()=>{throw new Error('__fallback_purchase__');});
       await loadData();
       return state.supplier_orders.find(o=>o.id===(data?.id||data))||state.supplier_orders.find(o=>o.code===payload.code);
-    }catch(e){ if(e.message!=='__fallback_purchase__'&&!/function|schema cache|PGRST202/i.test(e.message||'')) throw e; mrpMigrationMissing=true; throw new Error('Esegui prima la migrazione 20261231_mrp_ordini_fornitori.sql per salvare gli ordini fornitori.'); }
+    }catch(e){ if(e.message!=='__fallback_purchase__'&&!/function|schema cache|PGRST202/i.test(e.message||'')) throw e; purchaseMigrationMissing=true; throw new Error('Esegui prima la migrazione 20261231_mrp_ordini_fornitori.sql per salvare gli ordini fornitori.'); }
   }
-  if(HAS_SUPABASE&&mrpMigrationMissing) throw new Error('Esegui prima la migrazione 20261231_mrp_ordini_fornitori.sql per salvare gli ordini fornitori.');
+  if(HAS_SUPABASE&&purchaseMigrationMissing) throw new Error('Esegui prima la migrazione 20261231_mrp_ordini_fornitori.sql per salvare gli ordini fornitori.');
   let saved;
   if(payload.id) saved=await dbUpdate('supplier_orders',payload.id,{...payload,updated_at:new Date().toISOString()});
   else saved=await dbInsert('supplier_orders',{...payload,created_by:profile.id});
@@ -4889,50 +4694,21 @@ async function savePurchaseOrder(order,items){
   }
   saveDemo(); return saved;
 }
-function createMrpDrafts(groupIndex=-1){
-  const m=mrpCalculate();
-  const groups=groupIndex>=0?[m.groups[groupIndex]].filter(Boolean):m.groups;
-  if(!groups.length) return toast('Nessun acquisto da trasformare in bozza.');
-  openModal('Crea bozze ordini fornitori',`<form id="mrpDraftForm" class="simple-form">
-    <p class="simple-form-intro">Creo solo <strong>bozze modificabili</strong>. Nessun invio automatico: WhatsApp/email partiranno solo quando li tocchi e confermi.</p>
-    ${groups.map(g=>`<div class="mrp-draft-group"><strong>${esc(g.supplierName)}</strong><span>${g.rows.map(r=>esc(r.ingredient.name)+' '+fmtQty(r.suggested)+' '+esc(r.ingredient.unit||'')).join(' · ')}</span><small>Stima ${euro(g.estimatedTotal)}${g.leadDays?' · arrivo stimato '+fmtDate(addDaysISO(todayISO(),g.leadDays)):''}</small></div>`).join('')}
-    <label class="prod-check"><input type="checkbox" name="merge" checked> Se esiste già una bozza per lo stesso fornitore, aggiornala invece di duplicarla</label>
-    <div class="form-actions"><button class="primary">Crea bozze</button><button type="button" onclick="closeModal()">Annulla</button></div></form>`);
-  $('#mrpDraftForm').onsubmit=async e=>{
-    e.preventDefault(); const merge=new FormData(e.target).get('merge')==='on';
-    try{
-      const created=[];
-      for(const g of groups){
-        const existingDraft=merge?purchaseOrders().find(o=>o.status==='bozza'&&((g.supplier&&o.supplier_id===g.supplier.id)||(!g.supplier&&!o.supplier_id&&purchaseOrderSupplierName(o)===g.supplierName))):null;
-        const oldItems=existingDraft?purchaseOrderItems(existingDraft.id):[];
-        const items=oldItems.map(i=>({...i}));
-        for(const r of g.rows){
-          const old=items.find(i=>i.ingredient_id===r.ingredient.id);
-          if(old){ old.quantity_ordered=Math.max(Number(old.quantity_ordered||0),r.suggested); if(old.unit_price_expected==null) old.unit_price_expected=r.lastPrice; }
-          else items.push({ingredient_id:r.ingredient.id,quantity_ordered:r.suggested,unit_price_expected:r.lastPrice,notes:'Da fabbisogno automatico MRP'});
-        }
-        const saved=await savePurchaseOrder({id:existingDraft?.id||null,code:existingDraft?.code,supplier_id:g.supplier?.id||null,supplier_name_snapshot:g.supplierName,status:'bozza',order_date:existingDraft?.order_date||todayISO(),expected_date:existingDraft?.expected_date||(g.leadDays?addDaysISO(todayISO(),g.leadDays):null),notes:existingDraft?.notes||'Bozza da fabbisogno automatico MRP',source:'mrp'},items);
-        created.push(saved);
-      }
-      closeModal(); selectedPurchaseOrderId=created[0]?.id||null; go('purchase-orders');
-      toast(created.length===1?'Bozza ordine fornitore pronta da controllare.':created.length+' bozze ordini fornitori pronte da controllare.');
-    }catch(err){ toast(friendlyError(err)); }
-  };
-}
+function purchaseMigrationNotice(){ return purchaseMigrationMissing?'<div class="notice error">Per salvare ricette sincronizzate e ordini fornitori esegui una volta la migrazione Supabase <strong>20261231_mrp_ordini_fornitori.sql</strong>.</div>':''; }
 function viewPurchaseOrders(){
   if(!isAdmin()) return '<div class="card">Sezione riservata all’amministratore.</div>';
   const selected=selectedPurchaseOrderId?purchaseOrders().find(o=>o.id===selectedPurchaseOrderId):null;
   if(selected) return purchaseOrderDetail(selected);
   const q=String(filters.purchaseOrders||'').trim().toLowerCase(), status=filters.purchaseStatus||'tutti';
   const rows=purchaseOrders().filter(o=>(status==='tutti'||(status==='aperti'?['bozza','inviato','confermato','parzialmente_arrivato'].includes(o.status):o.status===status))&&(!q||JSON.stringify([o.code,purchaseOrderSupplierName(o),o.status,purchaseOrderItems(o.id).map(i=>i.ingredient_name_snapshot)]).toLowerCase().includes(q)));
-  return `<section class="purchase-page"><div class="ingredients-hero"><div><h2>Ordini fornitori</h2><p>Bozze dal fabbisogno o manuali, invio confermato, arrivi e storico prezzi.</p></div><div class="row"><button onclick="go('mrp')">Fabbisogno</button><button class="primary ingredients-add" onclick="purchaseOrderForm()">+ Nuovo ordine</button></div></div>
-  ${mrpMigrationNotice()}
+  return `<section class="purchase-page"><div class="ingredients-hero"><div><h2>Ordini fornitori</h2><p>Ordini manuali, invio confermato, arrivi e storico prezzi.</p></div><div class="row"><button class="primary ingredients-add" onclick="purchaseOrderForm()">+ Nuovo ordine</button></div></div>
+  ${purchaseMigrationNotice()}
   <div class="purchase-filters"><input type="search" placeholder="Cerca codice, fornitore o ingrediente…" value="${esc(filters.purchaseOrders||'')}" oninput="filters.purchaseOrders=this.value;render();restoreFocus(this)">
   <select aria-label="Stato ordine fornitore" onchange="filters.purchaseStatus=this.value;render()"><option value="tutti" ${status==='tutti'?'selected':''}>Tutti gli stati</option><option value="aperti" ${status==='aperti'?'selected':''}>Aperti da gestire</option>${PURCHASE_ORDER_STATUSES.map(s=>`<option value="${s}" ${status===s?'selected':''}>${PURCHASE_ORDER_LABELS[s]}</option>`).join('')}</select></div>
   ${rows.length?`<div class="purchase-grid">${rows.map(o=>{const t=purchaseOrderTotals(o);return `<article class="purchase-card"><div class="purchase-card-head"><div><h3>${esc(o.code)}</h3><p>${esc(purchaseOrderSupplierName(o))}</p></div><span class="pill ${o.status==='arrivato'?'green':o.status==='annullato'?'red':''}">${PURCHASE_ORDER_LABELS[o.status]||esc(o.status)}</span></div>
-    <div class="mrp-metrics"><span>Data<strong>${fmtDate(o.order_date)}</strong></span><span>Arrivo previsto<strong>${o.expected_date?fmtDate(o.expected_date):'—'}</strong></span><span>Righe<strong>${t.items.length}</strong></span><span>Stima<strong>${euro(t.expectedTotal)}</strong></span></div>
+    <div class="purchase-metrics"><span>Data<strong>${fmtDate(o.order_date)}</strong></span><span>Arrivo previsto<strong>${o.expected_date?fmtDate(o.expected_date):'—'}</strong></span><span>Righe<strong>${t.items.length}</strong></span><span>Stima<strong>${euro(t.expectedTotal)}</strong></span></div>
     <p class="muted">${esc(t.items.map(i=>i.ingredient_name_snapshot+' '+fmtQty(i.quantity_ordered)+' '+(i.unit||'')).join(' · '))}</p>
-    <div class="row"><button class="primary" onclick="openPurchaseOrder('${o.id}')">Apri</button>${['bozza','inviato','confermato'].includes(o.status)?`<button onclick="purchaseOrderForm('${o.id}')">Modifica</button>`:''}</div></article>`;}).join('')}</div>` :`<div class="card ingredient-empty"><h3>${status==='aperti'?'Nessun ordine fornitore aperto':'Nessun ordine fornitore'}</h3><p class="muted">${status==='aperti'?'Non ci sono bozze, ordini inviati o arrivi parziali da gestire.':'Crea una bozza dal fabbisogno oppure un ordine manuale.'}</p><div class="row"><button class="primary" onclick="go('mrp')">Apri fabbisogno</button><button onclick="purchaseOrderForm()">Nuovo ordine manuale</button></div></div>`}
+    <div class="row"><button class="primary" onclick="openPurchaseOrder('${o.id}')">Apri</button>${['bozza','inviato','confermato'].includes(o.status)?`<button onclick="purchaseOrderForm('${o.id}')">Modifica</button>`:''}</div></article>`;}).join('')}</div>` :`<div class="card ingredient-empty"><h3>${status==='aperti'?'Nessun ordine fornitore aperto':'Nessun ordine fornitore'}</h3><p class="muted">${status==='aperti'?'Non ci sono bozze, ordini inviati o arrivi parziali da gestire.':'Crea un ordine fornitore manuale.'}</p><div class="row"><button class="primary" onclick="purchaseOrderForm()">Nuovo ordine manuale</button></div></div>`}
   </section>`;
 }
 function openPurchaseOrder(id){ selectedPurchaseOrderId=id; section='purchase-orders'; render(); window.scrollTo(0,0); }
@@ -4942,8 +4718,8 @@ function purchaseOrderDetail(order){
   const canEdit=['bozza','inviato','confermato'].includes(order.status);
   const canReceive=['inviato','confermato','parzialmente_arrivato'].includes(order.status);
   return `<section class="purchase-page"><button onclick="closePurchaseOrder()">← Tutti gli ordini fornitori</button>
-  <div class="ingredients-hero purchase-detail-hero"><div><span class="eyebrow">${esc(order.code)} · ${order.source==='mrp'?'da fabbisogno MRP':'manuale'}</span><h2>${esc(purchaseOrderSupplierName(order))}</h2><p>${PURCHASE_ORDER_LABELS[order.status]||esc(order.status)} · ordine ${fmtDate(order.order_date)}${order.expected_date?' · arrivo previsto '+fmtDate(order.expected_date):''}</p></div><span class="pill ${order.status==='arrivato'?'green':order.status==='annullato'?'red':''}">${PURCHASE_ORDER_LABELS[order.status]||esc(order.status)}</span></div>
-  ${mrpMigrationNotice()}
+  <div class="ingredients-hero purchase-detail-hero"><div><span class="eyebrow">${esc(order.code)} · ${order.source==='mrp'?'ordine esistente':'manuale'}</span><h2>${esc(purchaseOrderSupplierName(order))}</h2><p>${PURCHASE_ORDER_LABELS[order.status]||esc(order.status)} · ordine ${fmtDate(order.order_date)}${order.expected_date?' · arrivo previsto '+fmtDate(order.expected_date):''}</p></div><span class="pill ${order.status==='arrivato'?'green':order.status==='annullato'?'red':''}">${PURCHASE_ORDER_LABELS[order.status]||esc(order.status)}</span></div>
+  ${purchaseMigrationNotice()}
   <div class="grid"><div class="card"><span class="muted">Totale previsto</span><div class="kpi">${euro(t.expectedTotal)}</div></div><div class="card"><span class="muted">Arrivato registrato</span><div class="kpi">${euro(t.receivedTotal)}</div></div><div class="card"><span class="muted">Righe</span><div class="kpi">${t.items.length}</div></div></div>
   <div class="card purchase-actions"><h3>Invio e stato</h3><p class="muted">Nessun invio automatico: WhatsApp ed email si aprono solo dopo la tua conferma e puoi controllare il testo prima di inviarlo.</p><div class="row">
     <button class="primary" onclick="sendPurchaseOrder('${order.id}','whatsapp')" ${supplier&&(supplier.whatsapp||supplier.phone)?'':'disabled'}>WhatsApp</button>
@@ -4956,13 +4732,13 @@ function purchaseOrderDetail(order){
     ${order.status==='bozza'&&!receipts.length?`<button class="danger" onclick="deletePurchaseOrder('${order.id}')">Elimina bozza</button>`:''}
   </div>${!supplier?'<p class="notice">Assegna un fornitore con telefono/email per usare WhatsApp o email.</p>':''}</div>
   <section class="section"><h2>Ordinato, arrivato e prezzi</h2><div class="purchase-items">${t.items.map(item=>{
-    const remaining=mrpRound(Math.max(0,Number(item.quantity_ordered||0)-Number(item.quantity_received||0)));
+    const remaining=purchaseRound(Math.max(0,Number(item.quantity_ordered||0)-Number(item.quantity_received||0)));
     const expected=item.unit_price_expected==null?null:Number(item.unit_price_expected), receivedPrice=item.unit_price_received==null?null:Number(item.unit_price_received);
-    const variance=expected!=null&&receivedPrice!=null?mrpRound(receivedPrice-expected):null;
+    const variance=expected!=null&&receivedPrice!=null?purchaseRound(receivedPrice-expected):null;
     const history=item.ingredient_id?ingredientPriceHistory(item.ingredient_id).slice(0,5):[];
     return `<article class="purchase-item"><div class="purchase-item-head"><div><h3>${esc(item.ingredient_name_snapshot)}</h3><p>Ordinati <strong>${fmtQty(item.quantity_ordered)} ${esc(item.unit||'')}</strong> · arrivati <strong>${fmtQty(item.quantity_received||0)}</strong> · restano <strong>${fmtQty(remaining)}</strong></p></div>${canReceive&&remaining>0?`<button class="primary" onclick="receivePurchaseItem('${item.id}')">Registra arrivo</button>`:''}</div>
-    <div class="mrp-metrics"><span>Prezzo previsto<strong>${expected==null?'—':euro(expected)}</strong></span><span>Prezzo arrivato<strong>${receivedPrice==null?'—':euro(receivedPrice)}</strong></span><span>Differenza<strong>${variance==null?'—':(variance>0?'+':'')+euro(variance)}</strong></span><span>Totale previsto<strong>${euro(Number(item.quantity_ordered||0)*(expected||0))}</strong></span></div>
-    ${history.length?`<details class="mrp-details"><summary>Storico prezzi</summary>${table(['Data','Prezzo','Quantità','Fonte','Lotto'],history.map(h=>`<tr><td>${h.date?fmtDate(h.date):'—'}</td><td>${euro(h.price)}</td><td>${h.qty?fmtQty(h.qty)+' '+esc(item.unit||''):'—'}</td><td>${esc(h.source)}</td><td>${esc(h.lot||'—')}</td></tr>`))}</details>`:''}
+    <div class="purchase-metrics"><span>Prezzo previsto<strong>${expected==null?'—':euro(expected)}</strong></span><span>Prezzo arrivato<strong>${receivedPrice==null?'—':euro(receivedPrice)}</strong></span><span>Differenza<strong>${variance==null?'—':(variance>0?'+':'')+euro(variance)}</strong></span><span>Totale previsto<strong>${euro(Number(item.quantity_ordered||0)*(expected||0))}</strong></span></div>
+    ${history.length?`<details class="purchase-details"><summary>Storico prezzi</summary>${table(['Data','Prezzo','Quantità','Fonte','Lotto'],history.map(h=>`<tr><td>${h.date?fmtDate(h.date):'—'}</td><td>${euro(h.price)}</td><td>${h.qty?fmtQty(h.qty)+' '+esc(item.unit||''):'—'}</td><td>${esc(h.source)}</td><td>${esc(h.lot||'—')}</td></tr>`))}</details>`:''}
     </article>`;}).join('')}</div></section>
   <section class="section"><h2>Arrivi registrati</h2>${receipts.length?table(['Data','Ingrediente','Quantità','Prezzo','Lotto','Scadenza'],receipts.map(r=>`<tr><td>${fmtDate(r.received_date)}</td><td>${esc(r.ingredient_name_snapshot)}</td><td>${fmtQty(r.quantity_received)} ${esc(r.unit||'')}</td><td>${r.unit_price==null?'—':euro(r.unit_price)}</td><td>${esc(r.supplier_lot_code||'—')}</td><td>${r.expiry_date?fmtDate(r.expiry_date):'—'}</td></tr>`)):'<div class="empty">Nessun arrivo registrato.</div>'}</section>
   ${order.notes?`<div class="card"><h3>Note</h3><p>${esc(order.notes)}</p></div>`:''}
@@ -4997,7 +4773,7 @@ async function setPurchaseOrderStatus(id,status,rerender=true){
   if(status==='inviato') patch.sent_at=new Date().toISOString();
   if(status==='confermato') patch.confirmed_at=new Date().toISOString();
   if(status==='annullato') patch.cancelled_at=new Date().toISOString();
-  if(HAS_SUPABASE&&mrpMigrationMissing) throw new Error('Esegui prima la migrazione MRP.');
+  if(HAS_SUPABASE&&purchaseMigrationMissing) throw new Error('Esegui prima la migrazione ordini fornitori.');
   await dbUpdate('supplier_orders',id,patch);
   if(HAS_SUPABASE) await loadData(); else saveDemo();
   if(rerender){ toast('Stato ordine aggiornato: '+PURCHASE_ORDER_LABELS[status]+'.'); render(); }
@@ -5063,7 +4839,7 @@ function purchaseDraftIngredient(index,ingredientId){
 function receivePurchaseItem(itemId){
   const item=(state.supplier_order_items||[]).find(i=>i.id===itemId); if(!item) return;
   const order=purchaseOrders().find(o=>o.id===item.supplier_order_id); if(!order) return;
-  const remaining=mrpRound(Math.max(0,Number(item.quantity_ordered||0)-Number(item.quantity_received||0)));
+  const remaining=purchaseRound(Math.max(0,Number(item.quantity_ordered||0)-Number(item.quantity_received||0)));
   arrivedIngredientForm(item.ingredient_id,{purchaseOrderId:order.id,purchaseOrderItemId:item.id,quantity:remaining,unitPrice:item.unit_price_expected,supplierId:order.supplier_id,supplierName:purchaseOrderSupplierName(order),orderCode:order.code});
 }
 
@@ -5669,10 +5445,10 @@ function arrivedIngredientForm(presetIngredientId=null,purchaseContext=null){
         const item=(state.supplier_order_items||[]).find(i=>i.id===purchaseContext.purchaseOrderItemId);
         const order=purchaseOrders().find(o=>o.id===purchaseContext.purchaseOrderId);
         if(!item||!order) throw new Error('Ordine fornitore non trovato: aggiorna la pagina.');
-        const remaining=mrpRound(Math.max(0,Number(item.quantity_ordered||0)-Number(item.quantity_received||0)));
+        const remaining=purchaseRound(Math.max(0,Number(item.quantity_ordered||0)-Number(item.quantity_received||0)));
         if(quantity>remaining&&!confirm(`Stai registrando ${fmtQty(quantity)} ${existing.unit||''}, più dei ${fmtQty(remaining)} rimasti da ricevere. Confermi l’arrivo in eccesso?`)) return;
         if(item.unit_price_expected!=null&&unitCost!=null&&Math.abs(unitCost-Number(item.unit_price_expected))>0.00005&&!confirm(`Prezzo arrivato ${euro(unitCost)} diverso dal previsto ${euro(item.unit_price_expected)}. Registrare comunque il prezzo reale?`)) return;
-        if(HAS_SUPABASE&&!mrpMigrationMissing){
+        if(HAS_SUPABASE&&!purchaseMigrationMissing){
           await rpcOrFallback('receive_supplier_order_item_admin',{
             p_supplier_order_item_id:item.id,p_quantity:quantity,p_unit_price:unitCost,
             p_supplier_lot_code:lot.supplier_lot_code,p_received_date:lot.received_date,
@@ -5683,10 +5459,10 @@ function arrivedIngredientForm(presetIngredientId=null,purchaseContext=null){
           });
           await loadData();
         }else{
-          if(HAS_SUPABASE&&mrpMigrationMissing) throw new Error('Esegui prima la migrazione 20261231_mrp_ordini_fornitori.sql per collegare arrivo e ordine fornitore.');
+          if(HAS_SUPABASE&&purchaseMigrationMissing) throw new Error('Esegui prima la migrazione 20261231_mrp_ordini_fornitori.sql per collegare arrivo e ordine fornitore.');
           const createdLot=await saveIngredientLot(null,{ingredient_id:existing.id,...lot});
           await dbInsert('supplier_order_receipts',{supplier_order_id:order.id,supplier_order_item_id:item.id,ingredient_id:existing.id,ingredient_name_snapshot:existing.name,unit:existing.unit,ingredient_lot_id:createdLot?.id||null,quantity_received:quantity,unit_price:unitCost,supplier_lot_code:lot.supplier_lot_code,expiry_date:lot.expiry_date,received_date:lot.received_date,notes:lot.notes,created_by:profile.id});
-          const newReceived=mrpRound(Number(item.quantity_received||0)+quantity);
+          const newReceived=purchaseRound(Number(item.quantity_received||0)+quantity);
           await dbUpdate('supplier_order_items',item.id,{quantity_received:newReceived,unit_price_received:unitCost,updated_at:new Date().toISOString()});
           const allItems=purchaseOrderItems(order.id).map(i=>i.id===item.id?{...i,quantity_received:newReceived}:i);
           const complete=allItems.every(i=>Number(i.quantity_received||0)>=Number(i.quantity_ordered||0));

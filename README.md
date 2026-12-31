@@ -491,7 +491,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-dashboard2`.
+Versione frontend/cache: `20261231-senza-fabbisogno1`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -735,7 +735,7 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Backend: migrazione idempotente `supabase/migrations/20261231_produzione_perdite_lotti.sql`, da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione. Aggiunge `quantity_lost` e `loss_reason` a `production_ingredient_usages`, consente usati = 0 se persi > 0, e RPC atomica solo admin `consume_ingredient_lot_v2` che valida giacenza, salva snapshot/tracciabilità, scarica il lotto e scrive il movimento di magazzino. Stessa logica in `supabase/schema.sql`.
 
 
-### Fabbisogno automatico MRP + ordini fornitori 31/12/2026 (versione 20261231-mrp-acquisti1)
+### Fabbisogno automatico MRP + ordini fornitori 31/12/2026 (versione 20261231-mrp-acquisti1; Fabbisogno rimosso in seguito, vedi sezione finale)
 - Nuova area admin **Fabbisogno**: orizzonte giorni, scorta sicurezza basi/prodotto, multiplo produzione e inclusione ordini nuovi. Calcola per prodotto/data basi richieste, magazzino non scaduto, produzioni pianificate/in corso, mancanti temporali e basi da produrre.
 - Ingredienti da ricetta per base: fabbisogno, giacenza non scaduta, arrivi da ordini fornitore inviati/confermati/parziali, scorta minima, mancanti e quantità suggerita arrotondata alla confezione acquisto. Suggerimenti raggruppati per fornitore con ultimo prezzo, stima e giorni medi consegna. Le bozze non contano come arrivo sicuro.
 - Ricette sincronizzate su Supabase (`product_recipe_items`) quando la migrazione è eseguita; fallback localStorage/preset esistente. Scorta minima, confezione e lead time modificabili dalla riga ingrediente MRP.
@@ -763,7 +763,7 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - **Pasta di riporto: NO** per precisa indicazione di Massimo — nascosta dal flusso, sempre 0 nel calcolo, nessuna selezione/scarico.
 - **Blend farine**: più farine ingredienti con percentuale ciascuna, totale selezionate obbligatorio **100%** (blocco salvataggio se diverso), farina totale ripartita in proporzione; ogni farina ha Usa/Non usato, scelta lotti multipla, kg usati/persi. Aggiungi farina al blend dal calcolatore.
 - Acqua/sale/olio/lievito collegabili all'ingrediente corrispondente (menu nel calcolatore), selezionabili Usa/Non usato con lotti; gli altri ingredienti ricetta/extra (es. busta/assorbitore) restano per base come prima.
-- Parametri, output, blend e collegamenti salvati sulla produzione (`productions.dough_calculation`) e riaperti in Modifica/Completa; impostazioni per prodotto salvate (`product_dough_settings`, pulsante "Salva calcolo per prodotto / fabbisogno" e a ogni salvataggio produzione) e usate dal **fabbisogno MRP** quando impostate. Fallback localStorage senza migrazione.
+- Parametri, output, blend e collegamenti salvati sulla produzione (`productions.dough_calculation`) e riaperti in Modifica/Completa; impostazioni per prodotto salvate (`product_dough_settings`, pulsante "Salva calcolo per prodotto" e a ogni salvataggio produzione). Fallback localStorage senza migrazione.
 - Backend: migrazione idempotente `supabase/migrations/20261231_produzione_calcolatore_impasto.sql` (colonna `dough_calculation`, tabella `product_dough_settings` RLS solo admin; stessa logica in `supabase/schema.sql`), da eseguire una volta in Supabase SQL Editor prima/durante la pubblicazione.
 
 ### Correzione indicatore migrazione calcolatore 31/12/2026 (versione 20261231-produzione6)
@@ -796,7 +796,6 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Riconoscimento automatico da magazzino anche al plurale (es. **BUSTE SIGILLATURA**, **ASSORBITORI D OSSIGENO**, sacchetti/oxygen absorber): il candidato principale di ciascuna categoria è selezionato **✓ Usa** di default con quantità **1 per base buona** (quantità − scarti; es. 100 basi con 5 scarti = 95 buste + 95 assorbitori), anche se la ricetta salvata non aveva ancora righe confezionamento.
 - Se esistono più tipi di busta/assorbitore, gli altri restano **Non usato** come alternative: toccando **Usa** su un'alternativa si seleziona quella al posto della principale, senza doppi scarichi 100+100. Quantità per base buona modificabile in **Modifica lotti** o in ricetta; **Non usato** sempre possibile. Una quantità esplicita in ricetta (anche 0) viene rispettata e non viene sostituita dall'alternativa.
 - Lotti automatici **FEFO** con ripartizione su più lotti se uno non basta, scelta manuale multi-lotto, pz usati/persi con motivo, avvisi **Mancano/Eccesso/oltre giacenza**, scarico e tracciabilità lotto basi → lotti buste/assorbitori come gli altri ingredienti.
-- Il **fabbisogno MRP** include buste e assorbitori (1 per base da produrre, o quantità ricetta modificata) nei suggerimenti acquisto per fornitore.
 - Nessuna migrazione, nessun dato reale modificato.
 
 ### Dashboard ordini coerente 31/12/2026 (versione 20261231-dashboard1)
@@ -807,10 +806,15 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 
 ### Dashboard avvisi chiari 31/12/2026 (versione 20261231-dashboard2)
 - Audit completo Dashboard admin/cliente su richiesta di Massimo, che aveva un avviso non chiaro: KPI, card, sezioni, avvisi, notifiche, destinazioni clic e stati vuoti controllati e corretti.
-- **Cose da fare** sostituisce il conteggio generico Avvisi: conta solo azioni realmente attive (approvazioni, ordini nuovi/oggi/domani, compleanni Menja Club, chat, HACCP, lotti scaduti/in scadenza, fabbisogno, ordini fornitori aperti, ingredienti sotto soglia, incassi, richieste Club, memoria ≥70% o controllo fallito). Le notifiche non lette sono indicate separatamente, senza doppio conteggio nello stesso numero.
+- **Cose da fare** sostituisce il conteggio generico Avvisi: conta solo azioni realmente attive (approvazioni, ordini nuovi/oggi/domani, compleanni Menja Club, chat, HACCP, lotti scaduti/in scadenza, ordini fornitori aperti, ingredienti sotto soglia, incassi, richieste Club, memoria ≥70% o controllo fallito). Le notifiche non lette sono indicate separatamente, senza doppio conteggio nello stesso numero.
 - Ogni avviso attivo spiega **cosa succede, chi/cosa riguarda e azione da fare**; gli avvisi a zero non occupano più la Dashboard e nel modale stanno in “Controlli senza problemi”. Se non c’è nulla: “✓ Tutto sotto controllo”.
 - Conteggi coerenti: ordini nuovi/incassi/chat/notifiche/ingredienti sotto soglia dagli aggregati server quando disponibili; lotti solo disponibili in magazzino (scaduti separati da in scadenza ≤7 giorni); ingredienti solo attivi; HACCP distingue da aprire, controlli mancanti, non fatti e giornata chiusa; ultimi ordini validi escludono annullati.
 - Destinazioni precise: ordini da gestire filtrati **aperti**, lotti filtrati scaduti/in scadenza, ingredienti filtrati sotto soglia, ordini fornitori filtrati aperti, HACCP sempre sulla data di oggi.
 - Notifiche: testo esplicativo anche per notifiche vecchie/generiche, destinazione nominata nell’allarme, restano **nuove** finché non vengono aperte (prima aprire il centro notifiche le segnava tutte lette); pulsante **Segna tutte come lette**.
 - Memoria database sotto 70% ridotta a riga compatta “Spazio sotto controllo · nessuna azione”; ordini domani vuoti nascosti; banner tecnici riscritti in linguaggio semplice. Mobile: avvisi a una colonna, valori lunghi non tagliati.
 - Nessuna migrazione, nessun dato reale modificato.
+
+### Rimozione Fabbisogno 31/12/2026 (versione 20261231-senza-fabbisogno1)
+- Su richiesta di Massimo (“FABISOGNO ELIMINALO NON LO UTILIZZERO”) rimossi area **Fabbisogno**, voce di menu, sezione e avviso Dashboard, link da Ordini fornitori/Produzione e calcoli/suggerimenti visibili; `#mrp` ricade su Dashboard e le notifiche verso quella sezione non sono più ammesse.
+- Restano **Ordini fornitori manuali** (creazione/modifica, invio confermato WhatsApp/email, stampa, arrivi, storico prezzi) e **Produzione con calcolatore impasto** invariati. Le bozze/ordini fornitori già esistenti restano apribili e gestibili.
+- Nessun dato o tabella cancellato: `mrp_settings`, ricette, ordini fornitori e migrazione/schema esistenti restano nel database; la funzione Fabbisogno è solo inaccessibile dall’interfaccia e non genera avvisi. Nessuna nuova migrazione, nessun dato reale modificato.
