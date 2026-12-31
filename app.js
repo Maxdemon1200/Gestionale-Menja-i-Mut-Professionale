@@ -2482,16 +2482,15 @@ function viewCustomers(){
     const active=c.active!==false;
     const secondary=[c.contact_name&&c.contact_name!==c.name?'Referente: '+c.contact_name:'',c.delivery_address||c.address||'',c.vat_number?'P. IVA/CF: '+c.vat_number:'',c.birth_date?'Nascita: '+fmtDate(c.birth_date):''].filter(Boolean).join(' · ');
     const historyText=`${orderCount} ordini · ${euro(spent)} · ultimo ${last?fmtDate(last.created_at):'—'}`;
-    const nameLen=String(c.name||'').length;
-    const nameCls=nameLen>52?' name-xxlong':nameLen>38?' name-xlong':nameLen>26?' name-long':'';
+    const nameText=String(c.name||'').trim();
+    const nameLen=nameText.length;
+    const longestWord=nameText.split(/\s+/).reduce((max,word)=>Math.max(max,word.length),0);
+    const nameCls=nameLen>68||longestWord>30?' name-xxxlong':nameLen>52||longestWord>24?' name-xxlong':nameLen>38||longestWord>19?' name-xlong':nameLen>26||longestWord>15?' name-long':'';
     return `<article class="customer-compact-row ${active?'':'is-inactive'}" aria-label="${esc(c.name)}, ${esc(c.type)}, ${active?'attivo':'non attivo'}">
       <div class="customer-compact-main">
         <button type="button" class="customer-compact-name${nameCls}" onclick="openCustomer('${c.id}')" title="${esc(c.name)}${secondary?' · '+esc(secondary):''}" aria-label="Apri scheda e storico ordini di ${esc(c.name)}">
-          <span class="customer-status-dot" aria-hidden="true"></span>
-          <strong>${esc(c.name)}</strong>
-          <span class="customer-type-pill">${esc(c.type)}</span>
-          <span class="customer-state-text">${active?'Attivo':'Non attivo'}</span>
-          ${missingDataBadge(linkedProfileForCustomer(c.id),c)}
+          <span class="customer-name-line"><span class="customer-status-dot" aria-hidden="true"></span><strong>${esc(c.name)}</strong></span>
+          <span class="customer-name-meta"><span class="customer-type-pill">${esc(c.type)}</span><span class="customer-state-text">${active?'Attivo':'Non attivo'}</span>${missingDataBadge(linkedProfileForCustomer(c.id),c)}</span>
         </button>
         <span class="customer-compact-cell customer-phone" title="${esc(c.phone||'Telefono non indicato')}">${esc(c.phone||'—')}</span>
         <span class="customer-compact-cell customer-email" title="${esc(c.email||'Email non indicata')}">${esc(c.email||'—')}</span>
@@ -2503,13 +2502,13 @@ function viewCustomers(){
         ${customerCompactAction('order','Nuovo ordine per '+c.name,`newOrderForCustomer('${c.id}')`)}
         ${customerCompactAction('price','Prezzo o sconto di '+c.name,`customerPriceForm('${c.id}')`)}
         ${customerCompactAction('edit','Modifica '+c.name,`customerForm('${c.id}')`)}
-        ${missingCustomerDataLabels(linkedProfileForCustomer(c.id),c).length?customerCompactAction('chat','Sollecita dati mancanti a '+c.name,`solicitMissingData('${c.id}')`,'is-warning'):''}
+        ${missingCustomerDataLabels(linkedProfileForCustomer(c.id),c).length?customerCompactAction('chat','Sollecita dati mancanti a '+c.name,`solicitMissingData('${c.id}')`,'is-warning'):'<span class="customer-icon-placeholder" aria-hidden="true"></span>'}
         ${customerCompactAction('chat','Chat con '+c.name,`openChat('${c.id}')`)}
         ${customerCompactAction('power',(active?'Disattiva ':'Riattiva ')+c.name,`toggleCustomer('${c.id}')`,active?'':'is-primary')}
       </div>
     </article>`;
   }).join('');
-  return `<div class="section-head customers-head"><div><h2>Clienti</h2><p class="muted">${rows.length} di ${state.customers.length} clienti · una riga per cliente</p></div><button class="primary" onclick="customerForm()">+ Cliente</button></div>
+  return `<div class="section-head customers-head"><div><h2>Clienti</h2><p class="muted">${rows.length} di ${state.customers.length} clienti · griglia regolare, una riga per cliente</p></div><button class="primary" onclick="customerForm()">+ Cliente</button></div>
   <div class="toolbar customers-toolbar">
     <input aria-label="Cerca clienti" placeholder="Cerca nome, telefono, email, città…" value="${esc(filters.customers)}" oninput="filters.customers=this.value;render();restoreFocus(this)">
     <select aria-label="Filtro tipo cliente" onchange="filters.customerType=this.value;render()"><option value="tutti" ${filters.customerType==='tutti'?'selected':''}>Privati e aziende</option><option value="privato" ${filters.customerType==='privato'?'selected':''}>Solo privati</option><option value="azienda" ${filters.customerType==='azienda'?'selected':''}>Solo aziende</option></select>

@@ -858,3 +858,10 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - **Telefono**: tab Controlli e QR tutte visibili senza scorrimento laterale nascosto; input sempre ≥16px (niente zoom automatico iOS); altezze chat/modali con `dvh` per non essere tagliate dalla barra del browser.
 - **PC/tablet/orientamento**: layout compatto per finestre basse e telefono in orizzontale, sidebar ridotta su schermi 861–1100px, chat con altezza limitata su monitor grandi.
 - Verifica con harness locale e dati fittizi: tutte le sezioni admin/azienda/privato renderizzate senza `undefined`/`NaN`/ID duplicati; nomi cliente di circa 60 caratteri presenti per intero con classi di riduzione font. Nessun dato reale modificato, nessuna migrazione.
+
+### Clienti a griglia regolare 31/12/2026 (versione 20261231-clienti-griglia1)
+
+- **Stessi spazi per tutti**: intestazione e ogni cliente usano le medesime colonne fisse per nome, telefono, email, prezzo, storico e azioni, con separatori verticali e azioni allineate in 7 spazi uguali (spazio vuoto riservato quando manca il sollecito dati, così le icone non si spostano).
+- **Nessun campo tagliato**: nome, telefono, email, prezzo e storico non usano più i puntini; restano interi e, se necessario, vanno a capo dentro la propria cella. Il nome riduce automaticamente il carattere in base a lunghezza totale e parola più lunga; tipo, stato e badge dati mancanti stanno sotto il nome e non gli rubano spazio.
+- **Telefono**: griglia regolare a due colonne uguali — nome intero a tutta larghezza, telefono/prezzo ed email/storico allineati, azioni a tutta larghezza. Su schermi intermedi griglia a tre colonne uguali. Sempre una riga compatta per cliente, senza scorrimento laterale.
+- Nessuna migrazione necessaria; nessun dato reale modificato in fase di implementazione.
