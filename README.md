@@ -491,7 +491,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-produzione10`.
+Versione frontend/cache: `20261231-dashboard1`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -798,3 +798,9 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Lotti automatici **FEFO** con ripartizione su più lotti se uno non basta, scelta manuale multi-lotto, pz usati/persi con motivo, avvisi **Mancano/Eccesso/oltre giacenza**, scarico e tracciabilità lotto basi → lotti buste/assorbitori come gli altri ingredienti.
 - Il **fabbisogno MRP** include buste e assorbitori (1 per base da produrre, o quantità ricetta modificata) nei suggerimenti acquisto per fornitore.
 - Nessuna migrazione, nessun dato reale modificato.
+
+### Dashboard ordini coerente 31/12/2026 (versione 20261231-dashboard1)
+- Correzione segnalazione Massimo: Dashboard poteva mostrare ordini non più presenti/non aggiornati. Cause corrette: righe cancellate altrove restavano in memoria per il merge delle pagine già caricate; il polling non considerava gli aggregati RPC nel rilevare cambiamenti; il KPI Ordini includeva anche gli annullati mentre l'elenco poteva essere filtrato.
+- A ogni caricamento ordini/chat/notifiche già paginati vengono riconciliati col server: restano solo se esistono ancora; ID cancellati rimossi anche dalla paginazione elenco/storico.
+- KPI Dashboard **Ordini** conta gli ordini **non annullati**; gli annullati sono indicati separatamente come storico. Elenco Ordini mostra quanti sono visualizzati, filtri attivi, **Mostra tutti** e **Aggiorna**.
+- Aggiornamento automatico: polling completo ogni 30 secondi ad app visibile, refresh al ritorno in primo piano/focus se dati più vecchi di 15 secondi, refresh entrando in Dashboard/Ordini se più vecchi di 10 secondi, pulsante **↻ Aggiorna** in Dashboard e ora ultimo aggiornamento. Nessuna migrazione, nessun dato reale modificato.

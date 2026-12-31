@@ -15,7 +15,7 @@ let doughMigrationMissing = false;
 let auditMigrationMissing = false;
 let dataTruncatedTables = [];
 const PAGE_SIZE=50, CHAT_PAGE_SIZE=50, NOTIFICATION_PAGE_SIZE=50;
-let dashboardAggregates=null, customerAggregates={}, chatSummaries={}, paginationMigrationMissing=false;
+let dashboardAggregates=null, customerAggregates={}, chatSummaries={}, paginationMigrationMissing=false, dashboardUpdatedAt=0, dashboardRefreshing=false;
 let pagination={
   orders:{cursor:null,hasMore:false,loading:false,ids:null,key:'recent',total:null},
   customerHistory:{cursor:null,hasMore:false,loading:false,ids:null,customerId:null,key:''},
@@ -656,9 +656,18 @@ async function loadPaginationAggregates(){
   ]);
   const errors=[dash.error,customers.error,chats.error].filter(Boolean);
   paginationMigrationMissing=errors.some(e=>/function|schema cache|PGRST202/i.test(e.message||''));
-  dashboardAggregates=dash.error?null:(dash.data||null);
+  dashboardAggregates=dash.error?null:(dash.data||null); if(dashboardAggregates) dashboardUpdatedAt=Date.now();
   customerAggregates=customers.error?{}:Object.fromEntries((customers.data||[]).map(r=>[r.customer_id,r]));
   chatSummaries=chats.error?{}:Object.fromEntries((chats.data||[]).map(r=>[r.customer_id,r]));
+}
+async function reconcileLoadedRows(table,previousRows,freshRows){
+  const fresh=new Map((freshRows||[]).map(r=>[r.id,r]));
+  const extraIds=[...new Set((previousRows||[]).map(r=>r.id).filter(id=>id&&!fresh.has(id)))];
+  if(extraIds.length){
+    const stillThere=await fetchInChunks(table,'id',extraIds);
+    for(const row of stillThere) fresh.set(row.id,row);
+  }
+  return sortNewest([...fresh.values()]);
 }
 async function loadDataInner(){
   if(!HAS_SUPABASE){ saveDemo(); processAdminAlarmNotifications(); return; }
@@ -696,7 +705,7 @@ async function loadDataInner(){
       return [table,null,error];
     }
   };
-  const [profileRows,orderPage,openOrders,chatPage,notificationPage,...specResults]=await Promise.all([
+  const [profileRows,orderPageResult,openOrdersResult,chatPageResult,notificationPageResult,...specResults]=await Promise.all([
     (async()=>{ try{
       const [pending,recent]=await Promise.all([
         isAdmin()?fetchRows('profiles',{limit:500,apply:q=>q.eq('approved',false)}):Promise.resolve([]),
@@ -704,10 +713,10 @@ async function loadDataInner(){
       ]);
       const map=new Map([...recent,...pending].map(r=>[r.id,r])); return [...map.values()];
     }catch(e){ failed.push('profiles'); return previous.profiles||[]; } })(),
-    fetchRows('orders',{limit:PAGE_SIZE}).catch(e=>{failed.push('orders');return previous.orders?.slice(0,PAGE_SIZE)||[];}),
-    fetchRows('orders',{limit:500,order:['requested_date',true],apply:q=>q.in('status',['nuovo','confermato','in_produzione','pronto'])}).catch(()=>[]),
-    fetchRows('chat_messages',{limit:CHAT_PAGE_SIZE}).catch(e=>{failed.push('chat_messages');return [];}),
-    fetchRows('notifications',{limit:NOTIFICATION_PAGE_SIZE}).catch(e=>{failed.push('notifications');return [];}),
+    fetchRows('orders',{limit:PAGE_SIZE}).then(rows=>({rows,ok:true})).catch(e=>{failed.push('orders');return {rows:previous.orders?.slice(0,PAGE_SIZE)||[],ok:false};}),
+    fetchRows('orders',{limit:500,order:['requested_date',true],apply:q=>q.in('status',['nuovo','confermato','in_produzione','pronto'])}).then(rows=>({rows,ok:true})).catch(()=>({rows:[],ok:false})),
+    fetchRows('chat_messages',{limit:CHAT_PAGE_SIZE}).then(rows=>({rows,ok:true})).catch(e=>{failed.push('chat_messages');return {rows:[],ok:false};}),
+    fetchRows('notifications',{limit:NOTIFICATION_PAGE_SIZE}).then(rows=>({rows,ok:true})).catch(e=>{failed.push('notifications');return {rows:[],ok:false};}),
     ...Object.entries(specs).map(([t,spec])=>loadSpec(t,spec))
   ]);
   state=Object.fromEntries(TABLES.map(t=>[t,previous[t]||[]]));
@@ -715,9 +724,18 @@ async function loadDataInner(){
   // Mantieni righe già caricate con "Carica altri" durante realtime/polling,
   // aggiornandole con la prima pagina e aggiungendo eventuali nuove.
   const keepMerged=(table,rows)=>{ const map=new Map((previous[table]||[]).map(r=>[r.id,r])); for(const r of rows||[]) map.set(r.id,r); return [...map.values()]; };
-  state.orders=sortNewest(keepMerged('orders',[...orderPage,...openOrders]));
-  state.chat_messages=sortNewest(keepMerged('chat_messages',chatPage));
-  state.notifications=sortNewest(keepMerged('notifications',notificationPage));
+  const orderPage=orderPageResult.rows, openOrders=openOrdersResult.rows, chatPage=chatPageResult.rows, notificationPage=notificationPageResult.rows;
+  state.orders=(orderPageResult.ok&&openOrdersResult.ok)
+    ? await reconcileLoadedRows('orders',previous.orders,[...orderPage,...openOrders]).catch(()=>sortNewest(keepMerged('orders',[...orderPage,...openOrders])))
+    : sortNewest(keepMerged('orders',[...orderPage,...openOrders]));
+  state.chat_messages=chatPageResult.ok
+    ? await reconcileLoadedRows('chat_messages',previous.chat_messages,chatPage).catch(()=>sortNewest(keepMerged('chat_messages',chatPage)))
+    : sortNewest(keepMerged('chat_messages',chatPage));
+  state.notifications=notificationPageResult.ok
+    ? await reconcileLoadedRows('notifications',previous.notifications,notificationPage).catch(()=>sortNewest(keepMerged('notifications',notificationPage)))
+    : sortNewest(keepMerged('notifications',notificationPage));
+  if(pagination.orders.ids) pagination.orders.ids=pagination.orders.ids.filter(id=>state.orders.some(o=>o.id===id));
+  if(pagination.customerHistory.ids) pagination.customerHistory.ids=pagination.customerHistory.ids.filter(id=>state.orders.some(o=>o.id===id));
   for(const [table,rows,error] of specResults){
     if(rows===null){ if(!OPTIONAL_TABLES.has(table)) failed.push(table); state[table]=previous[table]||[]; }
     else if(table==='stock_movements') state[table]=sortNewest(keepMerged(table,rows),'movement_date');
@@ -946,7 +964,7 @@ function dataFingerprint(){
   // non solo prima/ultima riga. I dati sono già in memoria, nessun traffico extra.
   let hash=2166136261;
   const mix=text=>{ for(let i=0;i<text.length;i++){ hash^=text.charCodeAt(i); hash=Math.imul(hash,16777619); } };
-  for(const t of TABLES){ mix(t); mix(JSON.stringify(state[t]||[])); }
+  for(const t of TABLES){ mix(t); mix(JSON.stringify(state[t]||[])); } mix(JSON.stringify(dashboardAggregates||{})); mix(JSON.stringify(customerAggregates||{})); mix(JSON.stringify(chatSummaries||{}));
   return (hash>>>0).toString(16)+'|chat:'+unreadChat()+'|notif:'+unreadNotifications();
 }
 async function init(){
@@ -954,6 +972,8 @@ async function init(){
   window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstallPrompt=e;});
   window.addEventListener('offline',()=>toast('Sei offline: i dati mostrati potrebbero non essere aggiornati e le modifiche richiedono connessione.'));
   window.addEventListener('online',async()=>{toast('Connessione ripristinata.'); if(user&&profile?.approved){await loadData(); if(!isInteracting()) render();}});
+  const refreshOnReturn=async()=>{ if(user&&profile?.approved&&!document.hidden&&navigator.onLine!==false&&Date.now()-dashboardUpdatedAt>15000){ const before=dataFingerprint(); await loadData(); if(dataFingerprint()!==before&&!isInteracting()) render(); } };
+  window.addEventListener('focus',refreshOnReturn); document.addEventListener('visibilitychange',refreshOnReturn);
   if('serviceWorker' in navigator){
     navigator.serviceWorker.addEventListener('message',e=>{
       if(e.data?.type==='menja-notification' && profile?.approved){ stopAdminAlarm(true); const target=/^[a-z-]+$/.test(e.data.section||'')?e.data.section:'dashboard'; go(target); }
@@ -987,7 +1007,7 @@ async function init(){
     return;
   }
   clearInterval(pollTimer);
-  let lastFullPollAt=0; pollTimer=setInterval(async()=>{ if(user && profile && !profile.approved && !document.hidden && navigator.onLine!==false){ try{await refresh(false);}catch(_){} return; } if(user && profile?.approved && !document.hidden && navigator.onLine!==false && Date.now()-lastFullPollAt>=60000) { lastFullPollAt=Date.now(); const before=unreadChat(); const beforeFp=dataFingerprint(); await loadData(); const changed=dataFingerprint()!==beforeFp; if(unreadChat()>before&&!isAdmin()) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); if(changed && !isInteracting()) render(); else if(changed) updateBadges(); } },20000);
+  let lastFullPollAt=0; pollTimer=setInterval(async()=>{ if(user && profile && !profile.approved && !document.hidden && navigator.onLine!==false){ try{await refresh(false);}catch(_){} return; } if(user && profile?.approved && !document.hidden && navigator.onLine!==false && Date.now()-lastFullPollAt>=30000) { lastFullPollAt=Date.now(); const before=unreadChat(); const beforeFp=dataFingerprint(); await loadData(); const changed=dataFingerprint()!==beforeFp; if(unreadChat()>before&&!isAdmin()) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); if(changed && !isInteracting()) render(); else if(changed) updateBadges(); } },20000);
 }
 
 function isValidCustomerPhone(value){
@@ -1434,7 +1454,7 @@ function render(){
       ${dataLoadError?`<div class="notice error" role="alert" style="margin-bottom:14px">${esc(dataLoadError)} <button class="small" onclick="refresh()">Aggiorna ora</button></div>`:``}${isAdmin()&&dataTruncatedTables.length?`<div class="notice" role="alert" style="margin-bottom:14px">⚠ Alcune anagrafiche di riferimento sono caricate in finestra (${esc(dataTruncatedTables.join(', '))}); ordini, chat, notifiche e storico sono paginati e i totali arrivano dagli aggregati server.</div>`:``}<div id="content">${renderSection()}</div>
     </main>${bottomNav(items)}</div>`;
   restoreSidebarScroll();
-  document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{closeSidebar();section=b.dataset.section;render();window.scrollTo({top:0,behavior:'smooth'});});
+  document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>go(b.dataset.section));
   enhanceResponsiveTables();
   bindDatePickers(app);
   updatePushButtons();
@@ -1635,6 +1655,13 @@ async function openDatabaseStorageDetails(){
   openModal('Spazio database Supabase',databaseStorageSection(true)+`<div class="notice"><strong>Come ti avviso:</strong> controllo automatico ogni giorno alle 08:00 Europe/Rome. Al 70%, 85% e 95% ricevi notifica in Dashboard, push e, ad app aperta, allarme con 2 sirene. Massimo un avviso per soglia al mese, così non ti riempio di notifiche.</div>`);
 }
 
+async function refreshDashboardNow(){
+  if(dashboardRefreshing) return; dashboardRefreshing=true; render();
+  try{ await loadData(); toast('Dashboard aggiornata.'); }
+  catch(e){ toast(friendlyError(e)); }
+  finally{ dashboardRefreshing=false; render(); }
+}
+function clearOrderFilters(){ filters.orders=''; filters.orderStatus='tutti'; filters.orderPayment='tutti'; void refreshOrdersPage(true); render(); }
 function viewDashboard(){
   const orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
   const revenue=dashboardAggregates?Number(dashboardAggregates.revenue_valid||0):orders.filter(o=>o.status!=='annullato').reduce((a,o)=>a+Number(o.total||0),0);
@@ -1645,7 +1672,9 @@ function viewDashboard(){
     ? {paid:Number(dashboardAggregates.collected||0),residual:Number(dashboardAggregates.unpaid_residual||0),openCount:Number(dashboardAggregates.unpaid_open_count||0)}
     : paymentSummaryForOrders(orders);
   const statsPaid=paymentSummary.paid;
-  const ordersTotal=dashboardAggregates?Number(dashboardAggregates.orders_total||0):orders.length;
+  const ordersTotalAll=dashboardAggregates?Number(dashboardAggregates.orders_total||0):orders.length;
+  const ordersTotal=dashboardAggregates?Number(dashboardAggregates.orders_valid??ordersTotalAll):orders.filter(o=>o.status!=='annullato').length;
+  const ordersCancelled=Math.max(0,ordersTotalAll-ordersTotal);
   const ordersOpen=dashboardAggregates?Number(dashboardAggregates.orders_open||0):orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length;
   const ordersNew=dashboardAggregates&&dashboardAggregates.orders_new!==undefined?Number(dashboardAggregates.orders_new||0):orders.filter(o=>o.status==='nuovo').length;
   if(!isAdmin()){
@@ -1674,8 +1703,8 @@ function viewDashboard(){
     <section class="section"><div class="section-head"><div><span class="eyebrow">Sempre sotto controllo</span><h2>${latest?'Il tuo ultimo ordine':'Inizia da qui'}</h2></div><button class="primary" onclick="go('${latest?'orders':'new-order'}')">${latest?'Tutti gli ordini':'Nuovo ordine'}</button></div>
     ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>`;
   }
-  return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>${new Date().getHours()<12?'Buongiorno':new Date().getHours()<18?'Buon pomeriggio':'Buonasera'}, ${esc(String(accountName()).trim().split(/\s+/)[0]||'Massimo')}</h2><p class="hero-summary"><button type="button" onclick="goOrdersFiltered('nuovo')">${ordersNew} nuovi ordini <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="go('chat')">${unreadChat()} messaggi da leggere <span aria-hidden="true">›</span></button></p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button></div></section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
-    ${clickableCard({icon:'orders',title:'Ordini',value:ordersTotal,sub:ordersOpen+' da gestire · tocca per aprire',action:ordersNew?"goOrdersFiltered('nuovo')":"goOrdersFiltered('tutti')",label:'Apri ordini da gestire',cls:'kpi-card'})}
+  return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>${new Date().getHours()<12?'Buongiorno':new Date().getHours()<18?'Buon pomeriggio':'Buonasera'}, ${esc(String(accountName()).trim().split(/\s+/)[0]||'Massimo')}</h2><p class="hero-summary"><button type="button" onclick="goOrdersFiltered('nuovo')">${ordersNew} nuovi ordini <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="go('chat')">${unreadChat()} messaggi da leggere <span aria-hidden="true">›</span></button></p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button><button class="glass-btn big-btn" ${dashboardRefreshing?'disabled':''} onclick="refreshDashboardNow()">${dashboardRefreshing?'Aggiorno…':'↻ Aggiorna'}</button></div>${dashboardUpdatedAt?`<p class="muted" style="margin:8px 0 0">Aggiornata alle ${fmtTime(new Date(dashboardUpdatedAt).toISOString())}</p>`:''}</section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
+    ${clickableCard({icon:'orders',title:'Ordini',value:ordersTotal,sub:ordersOpen+' da gestire'+(ordersCancelled?' · '+ordersCancelled+' annullati nello storico':'')+' · tocca per aprire',action:"goOrdersFiltered('tutti')",label:'Apri ordini e storico',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(revenue),sub:'totale storico · statistiche e margini',action:"go('stats')",label:'Apri statistiche e fatturato',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Incassato',value:euro(statsPaid),sub:'pagamenti ordini registrati',action:"goOrdersPaymentFiltered('pagato')",label:'Apri ordini pagati',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Da incassare',value:euro(paymentSummary.residual),sub:paymentSummary.openCount+' ordini/fatture da saldare',action:"goOrdersPaymentFiltered('da_pagare')",label:'Apri ordini da pagare',cls:'kpi-card alert-kpi'})}
@@ -1686,7 +1715,7 @@ function viewDashboard(){
   ${databaseStorageSection()}${birthdaysTodaySection()}${tomorrowOrdersSection()}${mrpDashboardSection()}${dashboardAlerts()}<section class="section"><div class="section-head"><h2>Ultimi ordini</h2><button onclick="go('orders')">Vedi ordini</button></div>
   ${ordersTable(orders.slice(0,8))}</section>`;
 }
-function go(s){ closeSidebar(); section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); }
+function go(s){ closeSidebar(); section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); if(HAS_SUPABASE&&profile?.approved&&(s==='dashboard'||s==='orders')&&Date.now()-dashboardUpdatedAt>10000){ void loadData().then(()=>{ if(section===s&&!isInteracting()) render(); if(s==='orders') void refreshOrdersPage(true); }).catch(()=>{}); } }
 function goOrdersFiltered(status='tutti',query='',payment='tutti'){ filters.orderStatus=status; filters.orders=query; filters.orderPayment=payment; go('orders'); void refreshOrdersPage(true); }
 function goOrdersPaymentFiltered(payment='da_pagare'){ goOrdersFiltered('tutti','',payment); }
 function goTodayOrders(){ goOrdersFiltered('tutti',todayISO()); }
@@ -2361,9 +2390,10 @@ function viewOrders(){
   const q=filters.orders.toLowerCase(); orders=orders.filter(o=>(filters.orderStatus==='tutti'||o.status===filters.orderStatus)&&orderPaymentMatches(o,filters.orderPayment)&&(!q||(customerName(o.customer_id)+' '+o.status+' '+o.requested_date+' '+orderPaymentLabel(o)).toLowerCase().includes(q)));
   const sorted=[...orders];
   if(!isAdmin()) return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>I miei ordini</h2><p>Segui preparazione, lotti e stato di ogni ordine.</p></div><button class="primary big-btn" onclick="go('new-order')">+ Nuovo ordine</button></section>
+  <div class="notice">${sorted.length} ordini mostrati${filters.orders||filters.orderStatus!=='tutti'||filters.orderPayment!=='tutti'?' con i filtri attivi':''}. <button class="small" onclick="clearOrderFilters()">Mostra tutti</button> <button class="small" onclick="refreshDashboardNow()">↻ Aggiorna</button></div>
   <div class="toolbar customer-toolbar"><input aria-label="Cerca ordini" placeholder="Cerca per data o stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;scheduleOrdersSearch();render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;refreshOrdersPage(true);render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;refreshOrdersPage(true);render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>
   ${sorted.length?customerOrderCards(sorted):emptyState('Nessun ordine trovato','Prova a cambiare filtro oppure crea un nuovo ordine.','Nuovo ordine','new-order')}${loadMoreButton('orders','Carica altri ordini')}`;
-  return `<div class="section-head"><h2>Ordini</h2><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;scheduleOrdersSearch();render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;refreshOrdersPage(true);render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;refreshOrdersPage(true);render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>${ordersTable(sorted)}${loadMoreButton('orders','Carica altri ordini')}`;
+  return `<div class="section-head"><h2>Ordini</h2><div class="row"><button onclick="clearOrderFilters()">Mostra tutti</button><button onclick="refreshDashboardNow()">↻ Aggiorna</button><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div></div><div class="notice">${sorted.length} ordini mostrati${filters.orders||filters.orderStatus!=='tutti'||filters.orderPayment!=='tutti'?' con i filtri attivi (stato: '+esc(filters.orderStatus.replaceAll('_',' '))+')':''}. Il totale Dashboard conta gli ordini non annullati; gli annullati restano nello storico con filtro Annullato.</div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;scheduleOrdersSearch();render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;refreshOrdersPage(true);render()">${['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;refreshOrdersPage(true);render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>${ordersTable(sorted)}${loadMoreButton('orders','Carica altri ordini')}`;
 }
 function viewNewOrder(){
   const customer=isAdmin()?(state.customers.find(c=>c.id===pendingOrderCustomerId&&c.active!==false)||state.customers.find(c=>c.active!==false)||null):myCustomer();
