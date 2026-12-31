@@ -491,7 +491,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-senza-fabbisogno1`.
+Versione frontend/cache: `20261231-annullati-nascosti1`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -818,3 +818,25 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Su richiesta di Massimo (“FABISOGNO ELIMINALO NON LO UTILIZZERO”) rimossi area **Fabbisogno**, voce di menu, sezione e avviso Dashboard, link da Ordini fornitori/Produzione e calcoli/suggerimenti visibili; `#mrp` ricade su Dashboard e le notifiche verso quella sezione non sono più ammesse.
 - Restano **Ordini fornitori manuali** (creazione/modifica, invio confermato WhatsApp/email, stampa, arrivi, storico prezzi) e **Produzione con calcolatore impasto** invariati. Le bozze/ordini fornitori già esistenti restano apribili e gestibili.
 - Nessun dato o tabella cancellato: `mrp_settings`, ricette, ordini fornitori e migrazione/schema esistenti restano nel database; la funzione Fabbisogno è solo inaccessibile dall’interfaccia e non genera avvisi. Nessuna nuova migrazione, nessun dato reale modificato.
+
+
+### Ordini annullati nascosti 31/12/2026 (versione 20261231-annullati-nascosti1)
+
+- Se Massimo o il cliente annulla un ordine, l'ordine sparisce subito da Dashboard, elenco Ordini, storico cliente, area cliente, consegne/ritiri, conteggi e notifiche operative.
+- Nessun filtro normale permette di mostrarlo; anche i vecchi filtri salvati con stato «annullato» vengono riportati a «tutti».
+- Le notifiche collegate all'ordine (nuovo ordine, cambio stato, promemoria giorno prima) vengono rimosse e non restano conteggiate come non lette.
+- Realtime e polling rimuovono l'ordine dalle schermate già aperte, inclusi dettaglio/modifica aperti.
+- Nel database resta solo il record tecnico nascosto, necessario per coerenza magazzino, pagamenti e tracciabilità; i lotti assegnati vengono liberati dal trigger esistente.
+- Migration da eseguire una volta su Supabase: `supabase/migrations/20261231_ordini_annullati_nascosti.sql`.
+
+### Migliorie operative 31/12/2026 (versione 20261231-migliorie-operative1)
+- Nuova area admin **Controlli e QR**, pensata mobile e senza costi esterni:
+  - **QR lotti basi e materie prime**: generazione locale offline (byte mode, ECC M, versioni 1–6), QR grande, stampa 12 copie, scansione fotocamera con `BarcodeDetector` quando supportata e inserimento manuale codice QR/codice lotto come fallback. Aprendo un lotto si vedono giacenza, scadenza, stato, tracciabilità e clienti coinvolti.
+  - **Blocco / richiamo lotto**: blocco o richiamo con motivo obbligatorio per lotti basi e materie prime, elenco clienti coinvolti (incluse materie prime tramite produzioni/lotti basi/assegnazioni), avviso chat ai clienti solo dopo conferma e storico eventi. Guardie server impediscono assegnazione lotti basi bloccati e consumo materie prime bloccate; anche la produzione esclude i lotti materie prime bloccati/richiamati.
+  - **Inventario guidato**: sessione con snapshot di tutti i lotti basi/materie prime, conteggio reale, differenza automatica, motivo obbligatorio per rettifiche, chiusura atomica via RPC con movimenti magazzino e storico sessioni. Annullamento senza modifiche.
+  - **Scadenzario incassi**: fatture e ordini non saldati senza doppio conteggio, fasce di ritardo, residuo, ultimo sollecito e invio sollecito in chat solo dopo conferma, con storico `payment_reminders`.
+  - **Ordini ricorrenti aziende**: ricorrenze settimanali/ogni 2 settimane/mensili solo per aziende, minimo 50 basi, proposte prossimi 14 giorni e creazione ordine solo dopo conferma esplicita di Massimo; possibilità di saltare/sospendere.
+  - **Etichette complete**: ingredienti, allergeni, peso netto reale, lotto, produzione/scadenza, conservazione/uso, valori nutrizionali, produttore e QR. Testi modificabili per prodotto; dicitura **DA VALIDARE** con HACCP/consulente prima della vendita.
+- **Backup verificabile e ripristino guidato sicuro**: export JSON completo a pagine con conteggi, tabelle omesse e checksum SHA-256; verifica file con checksum/conteggi/collegamenti principali senza modificare dati; registro metadati `backup_runs`. Su Supabase nessun ripristino distruttivo diretto: piano guidato con prova su progetto separato, schema, import in ordine di dipendenza e ricreazione account Auth (password non presenti nel JSON). In demo locale il ripristino sostituisce solo i dati demo dopo conferma.
+- Sicurezza: nuove tabelle operative con RLS **solo admin**; RPC blocco/richiamo e applicazione inventario riservate all’admin; clienti non vedono Controlli e QR.
+- Migration da eseguire una volta su Supabase: `supabase/migrations/20261231_migliorie_operative.sql`. Stessa logica aggiunta a `supabase/schema.sql`. Nessun dato reale modificato in fase di implementazione.

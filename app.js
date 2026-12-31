@@ -3,8 +3,8 @@ const CFG = window.MENJA_CONFIG || {};
 const CONFIGURED = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
 const HAS_SUPABASE = Boolean(CONFIGURED && window.supabase);
 const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
-const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts'];
-const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts']);
+const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts','lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs'];
+const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts','lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs']);
 let fidelityMigrationMissing = false;
 let menjaClubMigrationMissing = false;
 let pricingMigrationMissing = false;
@@ -12,6 +12,7 @@ let suppliersMigrationMissing = false;
 let orderReminderMigrationMissing = false;
 let purchaseMigrationMissing = false;
 let doughMigrationMissing = false;
+let operationsMigrationMissing = false;
 let auditMigrationMissing = false;
 let dataTruncatedTables = [];
 const PAGE_SIZE=50, CHAT_PAGE_SIZE=50, NOTIFICATION_PAGE_SIZE=50;
@@ -141,6 +142,49 @@ let warehouseMovementsError = '';
 let state = Object.fromEntries(TABLES.map(t => [t, []]));
 let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, selectedCustomerId = null, pendingOrderCustomerId = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',orderPayment:'tutti',fidelity:'',ingredients:'',suppliers:'',customerHistory:'',customerHistoryStatus:'tutti',customerHistoryPeriod:'tutti',customerHistoryPayment:'tutti',customerType:'tutti',customerStatus:'tutti',purchaseOrders:'',purchaseStatus:'tutti',lotsMode:'tutti',ingredientsMode:'tutti'};
 const app = document.getElementById('app');
+/* Ordini annullati: record tecnico conservato nel database per coerenza
+   magazzino/pagamenti/tracciabilità, ma mai mostrato nelle schermate operative. */
+const isCancelledOrder=o=>o?.status==='annullato';
+const cancelledOrderIds=new Set();
+const visibleOrders=(rows=state.orders)=>(rows||[]).filter(o=>!isCancelledOrder(o));
+const normalizeOrderStatusFilter=v=>v==='annullato'?'tutti':(v||'tutti');
+function isVisibleNotification(n){
+  if(!n) return false;
+  const text=`${n.title||''} ${n.body||''}`.toLowerCase();
+  if(/ordine[^.]*annullat|annullat[^.]*ordine/.test(text)) return false;
+  const orderId=n.source_order_id||n.reminder_order_id;
+  if(orderId&&(cancelledOrderIds.has(orderId)||(state.orders||[]).some(o=>o.id===orderId&&isCancelledOrder(o)))) return false;
+  return true;
+}
+function visibleNotifications(rows=state.notifications){ return (rows||[]).filter(isVisibleNotification); }
+function pruneCancelledOrdersFromState(){
+  for(const o of state.orders||[]) if(isCancelledOrder(o)) cancelledOrderIds.add(o.id);
+  state.orders=visibleOrders(state.orders);
+  state.order_items=(state.order_items||[]).filter(i=>!cancelledOrderIds.has(i.order_id));
+  state.lot_allocations=(state.lot_allocations||[]).filter(a=>!cancelledOrderIds.has(a.order_id));
+  state.deliveries=(state.deliveries||[]).filter(d=>!d.hidden_at&&!cancelledOrderIds.has(d.order_id));
+  state.notifications=visibleNotifications(state.notifications);
+  if(pagination.orders.ids) pagination.orders.ids=pagination.orders.ids.filter(id=>!cancelledOrderIds.has(id));
+  if(pagination.customerHistory.ids) pagination.customerHistory.ids=pagination.customerHistory.ids.filter(id=>!cancelledOrderIds.has(id));
+}
+function removeCancelledOrderFromUi(orderId){
+  if(!orderId) return false;
+  cancelledOrderIds.add(orderId);
+  const before=(state.orders||[]).length;
+  state.orders=(state.orders||[]).filter(o=>o.id!==orderId);
+  state.order_items=(state.order_items||[]).filter(i=>i.order_id!==orderId);
+  state.lot_allocations=(state.lot_allocations||[]).filter(a=>a.order_id!==orderId);
+  state.deliveries=(state.deliveries||[]).filter(d=>d.order_id!==orderId);
+  state.notifications=(state.notifications||[]).filter(n=>n.source_order_id!==orderId&&n.reminder_order_id!==orderId&&isVisibleNotification(n));
+  for(const key of ['orders','customerHistory']){
+    if(pagination[key]?.ids) pagination[key].ids=pagination[key].ids.filter(id=>id!==orderId);
+  }
+  if(filters.orderStatus==='annullato') filters.orderStatus='tutti';
+  if(filters.customerHistoryStatus==='annullato') filters.customerHistoryStatus='tutti';
+  const modal=document.querySelector('.modal');
+  if(modal?.dataset.openOrderId===orderId) closeModal();
+  return before!==state.orders.length;
+}
 const $ = (s, r=document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const euro = v => new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'}).format(Number(v||0));
@@ -372,7 +416,7 @@ function triggerAdminAlarm(info){
   return true;
 }
 function maybeTriggerAdminAlarmForNotification(n,options={}){
-  if(!isAdmin()||!n||n.recipient_role!=='admin'||n.read_at) return false;
+  if(!isAdmin()||!n||n.recipient_role!=='admin'||n.read_at||!isVisibleNotification(n)) return false;
   const key=alarmKeyForNotification(n);
   if(options.baseline){ rememberAlarmKey(key); return false; }
   if(Date.now()<alarmOwnActionUntil&&/conflitto data di nascita/i.test(n.title||'')){ rememberAlarmKey(key); return false; }
@@ -380,7 +424,7 @@ function maybeTriggerAdminAlarmForNotification(n,options={}){
 }
 function processAdminAlarmNotifications(){
   if(!isAdmin()){ alarmBaselineReady=false; return; }
-  const rows=(state.notifications||[]).filter(n=>n.recipient_role==='admin'&&!n.read_at);
+  const rows=visibleNotifications().filter(n=>n.recipient_role==='admin'&&!n.read_at);
   if(!alarmBaselineReady){
     rows.forEach(n=>rememberAlarmKey(alarmKeyForNotification(n)));
     alarmBaselineReady=true;
@@ -576,8 +620,12 @@ function unreadChat(customerId=null){
   return state.chat_messages.filter(m=>!m.read_at && (isAdmin() ? m.sender_role==='cliente' : m.sender_role==='admin') && (!customerId || m.customer_id===customerId)).length;
 }
 function unreadNotifications(){
-  if(dashboardAggregates?.unread_notifications!==undefined) return Number(dashboardAggregates.unread_notifications||0);
-  return state.notifications.filter(n=>!n.read_at && (isAdmin() ? n.recipient_role==='admin' : n.recipient_role==='cliente' && n.recipient_customer_id===profile?.customer_id)).length;
+  const scoped=n=>!n.read_at && (isAdmin() ? n.recipient_role==='admin' : n.recipient_role==='cliente' && n.recipient_customer_id===profile?.customer_id);
+  if(dashboardAggregates?.unread_notifications!==undefined){
+    const hiddenKnown=(state.notifications||[]).filter(n=>scoped(n)&&!isVisibleNotification(n)).length;
+    return Math.max(0,Number(dashboardAggregates.unread_notifications||0)-hiddenKnown);
+  }
+  return visibleNotifications().filter(scoped).length;
 }
 
 /* ---------- DEMO locale ---------- */
@@ -596,7 +644,7 @@ function demoSeed(){
     haccp_items:['Impastatrice','Impallinatrice','Banco di lavoro','Ferma-lievita / frigo','Forno','Sigillatrice','Lavapentole','Area confezionamento','Pavimenti','Servizi igienici'].map((equipment,i)=>({id:'haccp-'+i,equipment,check_type:equipment.includes('frigo')?'temperatura':'pulizia',frequency:'giornaliera',expected_value:equipment.includes('frigo')?'0–4 °C':'Pulito',active:true,sort_order:i})),
     haccp_days:[],haccp_checks:[],chat_messages:[],notifications:[],
     fidelity_settings:[{id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato',...MENJA_CLUB_DEFAULTS}],
-    fidelity_accounts:[{customer_id:privateCustomerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}],mrp_settings:[{id:1,horizon_days:14,safety_bases:0,batch_multiple:1,include_new_orders:true}],product_recipe_items:[],product_dough_settings:[],supplier_orders:[],supplier_order_items:[],supplier_order_receipts:[],
+    fidelity_accounts:[{customer_id:privateCustomerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}],mrp_settings:[{id:1,horizon_days:14,safety_bases:0,batch_multiple:1,include_new_orders:true}],product_recipe_items:[],product_dough_settings:[],supplier_orders:[],supplier_order_items:[],supplier_order_receipts:[],lot_recall_events:[],inventory_sessions:[],inventory_items:[],payment_reminders:[],recurring_orders:[],recurring_order_items:[],recurring_order_occurrences:[],backup_runs:[],
     fidelity_transactions:[],fidelity_point_lots:[],menja_club_memberships:[],menja_club_vouchers:[],order_reminder_settings:[{id:1,enabled:true,reminder_time:'18:00',timezone:'Europe/Rome'}]
   };
 }
@@ -626,6 +674,13 @@ function applyCursor(query,cursor){
 }
 function sortNewest(rows,column='created_at'){ return [...rows].sort((a,b)=>String(b[column]||'').localeCompare(String(a[column]||''))||String(b.id||'').localeCompare(String(a.id||''))); }
 function mergeRows(table,rows){
+  if(table==='orders'){ for(const o of rows||[]) if(isCancelledOrder(o)) cancelledOrderIds.add(o.id); rows=visibleOrders(rows); }
+  if(table==='notifications') rows=visibleNotifications(rows);
+  if(table==='deliveries'){
+    const hiddenIds=new Set((rows||[]).filter(d=>d.hidden_at||cancelledOrderIds.has(d.order_id)).map(d=>d.id));
+    if(hiddenIds.size) state.deliveries=(state.deliveries||[]).filter(d=>!hiddenIds.has(d.id));
+    rows=(rows||[]).filter(d=>!d.hidden_at&&!cancelledOrderIds.has(d.order_id));
+  }
   const keyOf=r=>r?.id||r?.customer_id; const map=new Map((state[table]||[]).map(r=>[keyOf(r),r]));
   for(const row of rows||[]) if(keyOf(row)) map.set(keyOf(row),row);
   state[table]=[...map.values()];
@@ -688,7 +743,7 @@ async function reconcileLoadedRows(table,previousRows,freshRows){
 async function loadDataInner(){
   if(!HAS_SUPABASE){ saveDemo(); processAdminAlarmNotifications(); return; }
   fidelityMigrationMissing=false; menjaClubMigrationMissing=false; pricingMigrationMissing=false;
-  suppliersMigrationMissing=false; orderReminderMigrationMissing=false; purchaseMigrationMissing=false; doughMigrationMissing=false; dataTruncatedTables=[];
+  suppliersMigrationMissing=false; orderReminderMigrationMissing=false; purchaseMigrationMissing=false; doughMigrationMissing=false; operationsMigrationMissing=false; dataTruncatedTables=[];
   const previous=state;
   const specs={
     customers:{limit:500,order:['name',true]},products:{limit:200,order:['name',true]},
@@ -701,7 +756,7 @@ async function loadDataInner(){
     fidelity_accounts:{limit:1000,order:['updated_at',false]},fidelity_transactions:{limit:PAGE_SIZE},
     fidelity_point_lots:{limit:500,order:['expires_at',true],apply:q=>q.gt('points_remaining',0)},
     menja_club_memberships:{limit:500},menja_club_vouchers:{limit:500,order:['valid_from',true]},
-    order_reminder_settings:{limit:1,order:null},mrp_settings:{limit:1,order:null},product_recipe_items:{limit:1000,order:['updated_at',false]},product_dough_settings:{limit:200,order:['updated_at',false],secondaryOrder:false},supplier_orders:{limit:200},supplier_order_items:{limit:1000},supplier_order_receipts:{limit:1000}
+    order_reminder_settings:{limit:1,order:null},mrp_settings:{limit:1,order:null},product_recipe_items:{limit:1000,order:['updated_at',false]},product_dough_settings:{limit:200,order:['updated_at',false],secondaryOrder:false},supplier_orders:{limit:200},supplier_order_items:{limit:1000},supplier_order_receipts:{limit:1000},lot_recall_events:{limit:200},inventory_sessions:{limit:100},inventory_items:{limit:1000,order:['updated_at',false]},payment_reminders:{limit:200},recurring_orders:{limit:200,order:['next_date',true]},recurring_order_items:{limit:1000},recurring_order_occurrences:{limit:500,order:['scheduled_date',true]},backup_runs:{limit:100}
   };
   if(warehouseMovementsUnlocked) specs.stock_movements={limit:100,order:['movement_date',false]};
   const failed=[];
@@ -714,6 +769,7 @@ async function loadDataInner(){
         else if(table==='customer_product_prices') pricingMigrationMissing=true;
         else if(table==='order_reminder_settings') orderReminderMigrationMissing=true;
         else if(table==='product_dough_settings') doughMigrationMissing=isMissingSchemaObject(error,['product_dough_settings']);
+        else if(['lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs'].includes(table)) operationsMigrationMissing=true;
         else if(['mrp_settings','product_recipe_items','supplier_orders','supplier_order_items','supplier_order_receipts'].includes(table)) purchaseMigrationMissing=true;
         else if(table.startsWith('menja_club_')) menjaClubMigrationMissing=true;
         else fidelityMigrationMissing=true;
@@ -721,7 +777,7 @@ async function loadDataInner(){
       return [table,null,error];
     }
   };
-  const [profileRows,orderPageResult,openOrdersResult,chatPageResult,notificationPageResult,...specResults]=await Promise.all([
+  const [profileRows,orderPageResult,openOrdersResult,cancelledOrdersResult,chatPageResult,notificationPageResult,...specResults]=await Promise.all([
     (async()=>{ try{
       const [pending,recent]=await Promise.all([
         isAdmin()?fetchRows('profiles',{limit:500,apply:q=>q.eq('approved',false)}):Promise.resolve([]),
@@ -729,8 +785,9 @@ async function loadDataInner(){
       ]);
       const map=new Map([...recent,...pending].map(r=>[r.id,r])); return [...map.values()];
     }catch(e){ failed.push('profiles'); return previous.profiles||[]; } })(),
-    fetchRows('orders',{limit:PAGE_SIZE}).then(rows=>({rows,ok:true})).catch(e=>{failed.push('orders');return {rows:previous.orders?.slice(0,PAGE_SIZE)||[],ok:false};}),
+    fetchRows('orders',{limit:PAGE_SIZE,apply:q=>q.neq('status','annullato')}).then(rows=>({rows,ok:true})).catch(e=>{failed.push('orders');return {rows:previous.orders?.slice(0,PAGE_SIZE)||[],ok:false};}),
     fetchRows('orders',{limit:500,order:['requested_date',true],apply:q=>q.in('status',['nuovo','confermato','in_produzione','pronto'])}).then(rows=>({rows,ok:true})).catch(()=>({rows:[],ok:false})),
+    fetchRows('orders',{limit:1000,apply:q=>q.eq('status','annullato')}).then(rows=>({rows,ok:true})).catch(()=>({rows:[],ok:false})),
     fetchRows('chat_messages',{limit:CHAT_PAGE_SIZE}).then(rows=>({rows,ok:true})).catch(e=>{failed.push('chat_messages');return {rows:[],ok:false};}),
     fetchRows('notifications',{limit:NOTIFICATION_PAGE_SIZE}).then(rows=>({rows,ok:true})).catch(e=>{failed.push('notifications');return {rows:[],ok:false};}),
     ...Object.entries(specs).map(([t,spec])=>loadSpec(t,spec))
@@ -747,9 +804,11 @@ async function loadDataInner(){
   state.chat_messages=chatPageResult.ok
     ? await reconcileLoadedRows('chat_messages',previous.chat_messages,chatPage).catch(()=>sortNewest(keepMerged('chat_messages',chatPage)))
     : sortNewest(keepMerged('chat_messages',chatPage));
-  state.notifications=notificationPageResult.ok
+  for(const o of cancelledOrdersResult.rows||[]) cancelledOrderIds.add(o.id);
+  state.orders=visibleOrders(state.orders);
+  state.notifications=visibleNotifications(notificationPageResult.ok
     ? await reconcileLoadedRows('notifications',previous.notifications,notificationPage).catch(()=>sortNewest(keepMerged('notifications',notificationPage)))
-    : sortNewest(keepMerged('notifications',notificationPage));
+    : sortNewest(keepMerged('notifications',notificationPage)));
   if(pagination.orders.ids) pagination.orders.ids=pagination.orders.ids.filter(id=>state.orders.some(o=>o.id===id));
   if(pagination.customerHistory.ids) pagination.customerHistory.ids=pagination.customerHistory.ids.filter(id=>state.orders.some(o=>o.id===id));
   for(const [table,rows,error] of specResults){
@@ -759,6 +818,7 @@ async function loadDataInner(){
     else state[table]=rows;
     if(rows&&specs[table]?.limit&&rows.length>=specs[table].limit&&['customers','lots','ingredient_lots','customer_product_prices','fidelity_accounts'].includes(table)) dataTruncatedTables.push(table);
   }
+  pruneCancelledOrdersFromState();
   if(!warehouseMovementsUnlocked) state.stock_movements=[];
   pagination.orders={...pagination.orders,cursor:rowCursor(orderPage[orderPage.length-1]),hasMore:orderPage.length===PAGE_SIZE,ids:pagination.orders.key==='recent'?null:pagination.orders.ids};
   pagination.notifications={...pagination.notifications,cursor:rowCursor(notificationPage[notificationPage.length-1]),hasMore:notificationPage.length===NOTIFICATION_PAGE_SIZE};
@@ -803,7 +863,8 @@ function orderSearchCustomerIds(q){
   return state.customers.filter(c=>JSON.stringify(c).toLowerCase().includes(needle)).map(c=>c.id).slice(0,100);
 }
 function applyOrderQueryFilters(query,{search='',status='tutti',customerId=null,period='tutti'}={}){
-  let q=query;
+  status=normalizeOrderStatusFilter(status);
+  let q=query.neq('status','annullato');
   if(customerId) q=q.eq('customer_id',customerId);
   if(status==='aperti') q=q.in('status',['nuovo','confermato','in_produzione','pronto']);
   else if(status&&status!=='tutti') q=q.eq('status',status);
@@ -824,17 +885,17 @@ function applyOrderQueryFilters(query,{search='',status='tutti',customerId=null,
   return q;
 }
 async function fetchOrderPage(pageState,options){
-  const rows=await fetchRows('orders',{limit:PAGE_SIZE,cursor:pageState.cursor,apply:q=>applyOrderQueryFilters(q,options)});
+  const fetchedRows=await fetchRows('orders',{limit:PAGE_SIZE,cursor:pageState.cursor,apply:q=>applyOrderQueryFilters(q,options)}); const rows=visibleOrders(fetchedRows);
   mergeRows('orders',rows); await loadOrderRelations(rows.map(o=>o.id));
   pageState.cursor=rowCursor(rows[rows.length-1])||pageState.cursor;
-  pageState.hasMore=rows.length===PAGE_SIZE;
+  pageState.hasMore=fetchedRows.length===PAGE_SIZE;
   pageState.ids=[...(pageState.ids||[]),...rows.map(o=>o.id).filter(id=>!(pageState.ids||[]).includes(id))];
   return rows;
 }
 async function refreshOrdersPage(reset=true){
   if(!HAS_SUPABASE) return;
   const p=pagination.orders; if(p.loading) return;
-  const key=JSON.stringify([filters.orders,filters.orderStatus,filters.orderPayment,isAdmin()?null:profile.customer_id]);
+  filters.orderStatus=normalizeOrderStatusFilter(filters.orderStatus); const key=JSON.stringify([filters.orders,filters.orderStatus,filters.orderPayment,isAdmin()?null:profile.customer_id]);
   if(reset){ p.cursor=null; p.ids=[]; p.key=key; p.hasMore=true; }
   p.loading=true;
   try{ await fetchOrderPage(p,{search:filters.orders,status:filters.orderStatus,customerId:isAdmin()?null:profile.customer_id}); }
@@ -843,7 +904,7 @@ async function refreshOrdersPage(reset=true){
 function scheduleOrdersSearch(){ clearTimeout(ordersSearchTimer); ordersSearchTimer=setTimeout(()=>refreshOrdersPage(true),350); }
 async function loadMoreOrders(){
   const p=pagination.orders; if(!p.hasMore||p.loading) return;
-  if(p.key==='recent'&&!filters.orders&&filters.orderStatus==='tutti'&&filters.orderPayment==='tutti'){ p.ids=state.orders.map(o=>o.id); p.key='recent-more'; }
+  filters.orderStatus=normalizeOrderStatusFilter(filters.orderStatus); if(p.key==='recent'&&!filters.orders&&filters.orderStatus==='tutti'&&filters.orderPayment==='tutti'){ p.ids=visibleOrders().map(o=>o.id); p.key='recent-more'; }
   p.loading=true; render();
   try{ await fetchOrderPage(p,{search:filters.orders,status:filters.orderStatus,customerId:isAdmin()?null:profile.customer_id}); }
   catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; render(); }
@@ -851,7 +912,7 @@ async function loadMoreOrders(){
 async function refreshCustomerHistoryPage(reset=true){
   if(!HAS_SUPABASE||!selectedCustomerId) return;
   const p=pagination.customerHistory;
-  const key=JSON.stringify([selectedCustomerId,filters.customerHistory,filters.customerHistoryStatus,filters.customerHistoryPeriod,filters.customerHistoryPayment]);
+  filters.customerHistoryStatus=normalizeOrderStatusFilter(filters.customerHistoryStatus); const key=JSON.stringify([selectedCustomerId,filters.customerHistory,filters.customerHistoryStatus,filters.customerHistoryPeriod,filters.customerHistoryPayment]);
   if(reset){ p.cursor=null; p.ids=[]; p.customerId=selectedCustomerId; p.key=key; p.hasMore=true; }
   if(p.loading) return; p.loading=true;
   try{ await fetchOrderPage(p,{search:filters.customerHistory,status:filters.customerHistoryStatus,customerId:selectedCustomerId,period:filters.customerHistoryPeriod}); }
@@ -869,7 +930,7 @@ async function loadMoreNotifications(reopen=false){
   p.loading=true; if(reopen) showNotifications();
   try{
     const rows=await fetchRows('notifications',{limit:NOTIFICATION_PAGE_SIZE,cursor:p.cursor,apply:q=>isAdmin()?q.eq('recipient_role','admin'):q.eq('recipient_role','cliente').eq('recipient_customer_id',profile.customer_id)});
-    mergeRows('notifications',rows); p.cursor=rowCursor(rows[rows.length-1])||p.cursor; p.hasMore=rows.length===NOTIFICATION_PAGE_SIZE;
+    mergeRows('notifications',visibleNotifications(rows)); p.cursor=rowCursor(rows[rows.length-1])||p.cursor; p.hasMore=rows.length===NOTIFICATION_PAGE_SIZE;
   }catch(e){ toast(friendlyError(e)); } finally{ p.loading=false; if(reopen) showNotifications(); }
 }
 async function ensureChatConversation(customerId){
@@ -1024,7 +1085,7 @@ async function init(){
     return;
   }
   clearInterval(pollTimer);
-  let lastFullPollAt=0; pollTimer=setInterval(async()=>{ if(user && profile && !profile.approved && !document.hidden && navigator.onLine!==false){ try{await refresh(false);}catch(_){} return; } if(user && profile?.approved && !document.hidden && navigator.onLine!==false && Date.now()-lastFullPollAt>=30000) { lastFullPollAt=Date.now(); const before=unreadChat(); const beforeFp=dataFingerprint(); await loadData(); const changed=dataFingerprint()!==beforeFp; if(unreadChat()>before&&!isAdmin()) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); if(changed && !isInteracting()) render(); else if(changed) updateBadges(); } },20000);
+  let lastFullPollAt=0; pollTimer=setInterval(async()=>{ if(user && profile && !profile.approved && !document.hidden && navigator.onLine!==false){ try{await refresh(false);}catch(_){} return; } if(user && profile?.approved && !document.hidden && navigator.onLine!==false && Date.now()-lastFullPollAt>=30000) { lastFullPollAt=Date.now(); const before=unreadChat(); const beforeFp=dataFingerprint(); const beforeOrderIds=new Set(visibleOrders().map(o=>o.id)); await loadData(); const changed=dataFingerprint()!==beforeFp; const removedOrder=[...beforeOrderIds].some(id=>!visibleOrders().some(o=>o.id===id)); if(unreadChat()>before&&!isAdmin()) notifyBrowser('Menja i Mut','Hai un nuovo messaggio'); if(changed && (!isInteracting()||(removedOrder&&['dashboard','orders','customers','deliveries'].includes(section)))) render(); else if(changed) updateBadges(); } },20000);
 }
 
 function isValidCustomerPhone(value){
@@ -1394,7 +1455,7 @@ function navItems(){
   if(isAdmin()) return [
     ['dashboard','Dashboard'],['approvals','Approvazioni'],['customers','Clienti'],['products','Prodotti e listini'],
     ['orders','Ordini'],['production','Produzione'],['lots','Lotti'],['ingredients','Ingredienti'],['suppliers','Fornitori'],['purchase-orders','Ordini fornitori'],
-    ['warehouse','Magazzino'],['deliveries','Consegne / ritiri'],['invoices','Fatture e pagamenti'],
+    ['warehouse','Magazzino'],['operations','Controlli e QR'],['deliveries','Consegne / ritiri'],['invoices','Fatture e pagamenti'],
     ['haccp','HACCP'],['fidelity','Fidelity privati'],['chat','Messaggi'],['stats','Statistiche'],['backup','Backup']
   ];
   const items=[['dashboard','La mia area'],['new-order','Nuovo ordine'],['orders','I miei ordini'],['deliveries','Consegne / ritiri'],['invoices','Fatture']];
@@ -1406,7 +1467,7 @@ function navItems(){
 function navBadge(id){
   if(id==='chat'&&unreadChat()) return unreadChat();
   if(id==='approvals'){ const n=state.profiles.filter(p=>!p.approved).length; if(n) return n; }
-  if(id==='orders'&&isAdmin()){ const n=state.orders.filter(o=>o.status==='nuovo').length; if(n) return n; }
+  if(id==='orders'&&isAdmin()){ const n=visibleOrders().filter(o=>o.status==='nuovo').length; if(n) return n; }
   return 0;
 }
 function initials(){
@@ -1493,10 +1554,17 @@ function setupRealtime(){
       await loadData(); if(!isInteracting()) render(); else updateBadges();
     })
     .on('postgres_changes',{event:'INSERT',schema:'public',table:'notifications'},async payload=>{
-      maybeTriggerAdminAlarmForNotification(payload.new);
+      if(isVisibleNotification(payload.new)) maybeTriggerAdminAlarmForNotification(payload.new);
       await loadData(); if(!isInteracting()) render(); else updateBadges();
     })
-    .on('postgres_changes',{event:'*',schema:'public',table:'orders'},async()=>{await loadData(); if(!isInteracting()) render();})
+    .on('postgres_changes',{event:'*',schema:'public',table:'orders'},async payload=>{
+      const changed=payload.new||payload.old||{};
+      const cancelled=payload.eventType==='DELETE'||changed.status==='annullato';
+      if(cancelled) removeCancelledOrderFromUi(changed.id);
+      await loadData();
+      if(cancelled) removeCancelledOrderFromUi(changed.id);
+      if(!isInteracting()||(cancelled&&['dashboard','orders','customers','deliveries'].includes(section))) render(); else updateBadges();
+    })
     .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_transactions'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_accounts'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_memberships'},async()=>{await loadData(); if(!isInteracting()) render();})
@@ -1504,7 +1572,7 @@ function setupRealtime(){
     .subscribe();
 }
 function renderSection(){
-  const fn={dashboard:viewDashboard,approvals:viewApprovals,customers:viewCustomers,products:viewProducts,orders:viewOrders,'new-order':viewNewOrder,production:viewProduction,lots:viewLots,ingredients:viewIngredients,suppliers:viewSuppliers,'purchase-orders':viewPurchaseOrders,warehouse:viewWarehouse,deliveries:viewDeliveries,invoices:viewInvoices,haccp:viewHaccp,fidelity:viewFidelity,chat:viewChat,stats:viewStats,backup:viewBackup}[section];
+  const fn={dashboard:viewDashboard,approvals:viewApprovals,customers:viewCustomers,products:viewProducts,orders:viewOrders,'new-order':viewNewOrder,production:viewProduction,lots:viewLots,ingredients:viewIngredients,suppliers:viewSuppliers,'purchase-orders':viewPurchaseOrders,warehouse:viewWarehouse,operations:viewOperations,deliveries:viewDeliveries,invoices:viewInvoices,haccp:viewHaccp,fidelity:viewFidelity,chat:viewChat,stats:viewStats,backup:viewBackup}[section];
   return fn ? fn() : '<div class="card">Sezione non disponibile.</div>';
 }
 function bindSection(){
@@ -1535,6 +1603,7 @@ function navIcon(id){
     ingredients:'<path d="M12 3.2c2.9 3.8 5.8 6.25 5.8 9.7a5.8 5.8 0 1 1-11.6 0C6.2 9.45 9.1 7 12 3.2z"/><path class="icon-soft" d="M9.2 14.2a2.9 2.9 0 0 0 2.15 3.15"/>',
     'purchase-orders':'<path d="M4 5h2l2.2 11h9.6l2-8H7"/><circle class="icon-fill" cx="9" cy="20" r="1.6"/><circle class="icon-fill" cx="17" cy="20" r="1.6"/><path d="M10 9h7M10 12h6"/>',
     suppliers:'<path d="M4 20.5v-13h11v13"/><path d="M15 11h2.6l2.9 3.1v6.4H15"/><path d="M7 11h5M7 14.5h5"/><circle class="icon-fill" cx="7.2" cy="19" r="1.7"/><circle class="icon-fill" cx="17.4" cy="19" r="1.7"/><path d="M8.9 19h6.8"/>',
+    operations:'<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M17.5 17.5H20V20"/>',
     warehouse:'<path d="M3.5 20.5v-11L12 4l8.5 5.5v11"/><path d="M7 20.5v-8h10v8M7 16.5h10M7 12.5h10"/><path class="icon-fill" d="M10.2 20.5v-2.7h3.6v2.7z"/>',
     haccp:'<path d="M9 4.2h6l.8 2.1h3v13.9H5.2V6.3h3z"/><rect x="9" y="3.2" width="6" height="3.4" rx="1.4"/><path class="icon-fill" d="m8.6 14.1 2.15 2.15 4.65-4.9 1.3 1.25-5.95 6.25-3.45-3.45z"/>',
     stats:'<path d="M4 20.2h16.5"/><rect class="icon-soft" x="5.2" y="12" width="3.2" height="6.8" rx="1"/><rect x="10.4" y="7.2" width="3.2" height="11.6" rx="1"/><rect class="icon-fill" x="15.6" y="4.2" width="3.2" height="14.6" rx="1"/>',
@@ -1550,7 +1619,7 @@ function navIcon(id){
     chat:['#6ee7b7','#047857'], production:['#fdba74','#c2410c'], 'purchase-orders':['#bae6fd','#0369a1'], more:['#e7e5e4','#57534e'],
     approvals:['#86efac','#15803d'], customers:['#93c5fd','#1d4ed8'], products:['#fcd34d','#92400e'],
     lots:['#c4b5fd','#6d28d9'], ingredients:['#fde68a','#b45309'], suppliers:['#7dd3fc','#075985'], warehouse:['#fbbf24','#78350f'],
-    haccp:['#5eead4','#0f766e'], stats:['#a5b4fc','#4338ca'], backup:['#d6d3d1','#44403c'],
+    operations:['#fde68a','#92400e'], haccp:['#5eead4','#0f766e'], stats:['#a5b4fc','#4338ca'], backup:['#d6d3d1','#44403c'],
     notifications:['#fca5a5','#b91c1c'], settings:['#e7e5e4','#57534e'], logout:['#fca5a5','#991b1b'], lock:['#f7df9f','#92400e']
   };
   const [a,b]=palette[id]||palette.dashboard;
@@ -1565,12 +1634,12 @@ function emptyState(title,text,action='',sectionName=''){
 function orderTimeline(status){
   const steps=['nuovo','confermato','in_produzione','pronto','consegnato'];
   const labels=['Ricevuto','Confermato','In produzione','Pronto','Completato'];
-  if(status==='annullato') return `<div class="order-cancelled">Ordine annullato</div>`;
+  if(status==='annullato') return '';
   const normalized=status==='ritirato'?'consegnato':status;
   const idx=Math.max(0,steps.indexOf(normalized));
   return `<ol class="timeline" aria-label="Avanzamento ordine: ${esc(labels[idx])}">${labels.map((label,i)=>`<li class="${i<idx?'done':i===idx?'current':''}"><span class="timeline-dot">${i<idx?'✓':''}</span><span>${label}</span></li>`).join('')}</ol>`;
 }
-function customerOrderCards(orders){
+function customerOrderCards(orders){ orders=visibleOrders(orders);
   if(!orders.length) return emptyState('Nessun ordine ancora','Quando ordinerai le tue basi Menja i Mut, qui vedrai stato, data e totale in tempo reale.','Fai il primo ordine','new-order');
   return `<div class="order-cards">${orders.map(o=>{
     const items=state.order_items.filter(i=>i.order_id===o.id);
@@ -1581,7 +1650,7 @@ function customerOrderCards(orders){
       <div class="order-card-head"><div><span class="eyebrow">${esc(o.fulfillment||'Ordine')} · ${fmtDate(o.requested_date)}${isAdmin()&&o.time_slot?' · '+esc(o.time_slot):''}</span><h3>${qty?qty+' basi precotte':'Ordine Menja i Mut'}</h3><p>${esc(items.map(i=>i.product_name).join(', ')||'Base pizza precotta')}</p></div><div class="order-total"><strong>${euro(o.total)}</strong>${statusPill(o.status)}</div></div>
       ${orderTimeline(o.status)}
       <div class="order-meta">${orderPaymentBadge(o)}<span>Ordinato il ${fmtDate(o.created_at)}</span>${lotText?`<span>Lotti: ${esc(lotText)}</span>`:'<span>Lotti in assegnazione</span>'}</div>
-      <div class="order-actions"><button class="primary" onclick="orderDetails('${o.id}')">Dettagli</button><button onclick="printOrder('${o.id}')">Conferma</button>${o.status!=='annullato'?`<button onclick="repeatOrder('${o.id}')">Ripeti ordine</button>`:''}${o.status==='nuovo'?`<button class="danger" onclick="cancelOwnOrder('${o.id}')">Annulla</button>`:''}</div>
+      <div class="order-actions"><button class="primary" onclick="orderDetails('${o.id}')">Dettagli</button><button onclick="printOrder('${o.id}')">Conferma</button><button onclick="repeatOrder('${o.id}')">Ripeti ordine</button>${o.status==='nuovo'?`<button class="danger" onclick="cancelOwnOrder('${o.id}')">Annulla</button>`:''}</div>
     </article>`;}).join('')}</div>`;
 }
 function minimumOrderQuantity(customerOrType){
@@ -1683,7 +1752,7 @@ async function refreshDashboardNow(){
 }
 function clearOrderFilters(){ filters.orders=''; filters.orderStatus='tutti'; filters.orderPayment='tutti'; void refreshOrdersPage(true); render(); }
 function viewDashboard(){
-  const orders=isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id);
+  const orders=visibleOrders(isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id));
   const revenue=dashboardAggregates?Number(dashboardAggregates.revenue_valid||0):orders.filter(o=>o.status!=='annullato').reduce((a,o)=>a+Number(o.total||0),0);
   const bases=dashboardAggregates&&isAdmin()?Number(dashboardAggregates.bases_stock||0):state.lots.filter(l=>l.status==='in_magazzino'&&l.expiry_date>=todayISO()).reduce((a,l)=>a+Number(l.quantity_available||0),0);
   const low=state.ingredients.filter(i=>state.ingredient_lots.filter(l=>l.ingredient_id===i.id).reduce((a,l)=>a+Number(l.quantity_available||0),0)<=Number(i.min_stock||0));
@@ -1692,9 +1761,7 @@ function viewDashboard(){
     ? {paid:Number(dashboardAggregates.collected||0),residual:Number(dashboardAggregates.unpaid_residual||0),openCount:Number(dashboardAggregates.unpaid_open_count||0)}
     : paymentSummaryForOrders(orders);
   const statsPaid=paymentSummary.paid;
-  const ordersTotalAll=dashboardAggregates?Number(dashboardAggregates.orders_total||0):orders.length;
-  const ordersTotal=dashboardAggregates?Number(dashboardAggregates.orders_valid??ordersTotalAll):orders.filter(o=>o.status!=='annullato').length;
-  const ordersCancelled=Math.max(0,ordersTotalAll-ordersTotal);
+  const ordersTotal=dashboardAggregates?Number(dashboardAggregates.orders_valid??dashboardAggregates.orders_total??orders.length):orders.length;
   const ordersOpen=dashboardAggregates?Number(dashboardAggregates.orders_open||0):orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length;
   const ordersNew=dashboardAggregates&&dashboardAggregates.orders_new!==undefined?Number(dashboardAggregates.orders_new||0):orders.filter(o=>o.status==='nuovo').length;
   if(!isAdmin()){
@@ -1724,19 +1791,19 @@ function viewDashboard(){
     ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>`;
   }
   return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>${new Date().getHours()<12?'Buongiorno':new Date().getHours()<18?'Buon pomeriggio':'Buonasera'}, ${esc(String(accountName()).trim().split(/\s+/)[0]||'Massimo')}</h2><p class="hero-summary"><button type="button" onclick="goOrdersFiltered('nuovo')">${ordersNew} nuovi ordini <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="go('chat')">${unreadChat()} messaggi da leggere <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="openDashboardAlerts()">${dashboardActiveAlertCount()} cose da fare <span aria-hidden="true">›</span></button></p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button><button class="glass-btn big-btn" ${dashboardRefreshing?'disabled':''} onclick="refreshDashboardNow()">${dashboardRefreshing?'Aggiorno…':'↻ Aggiorna'}</button></div>${dashboardUpdatedAt?`<p class="muted" style="margin:8px 0 0">Aggiornata alle ${fmtTime(new Date(dashboardUpdatedAt).toISOString())}</p>`:''}</section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
-    ${clickableCard({icon:'orders',title:'Ordini',value:ordersTotal,sub:ordersOpen+' da gestire'+(ordersCancelled?' · '+ordersCancelled+' annullati esclusi':'')+' · tocca per aprire',action:"goOrdersFiltered('aperti')",label:'Apri ordini e storico',cls:'kpi-card'})}
-    ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(revenue),sub:'storico ordini non annullati · tocca per statistiche',action:"go('stats')",label:'Apri statistiche e fatturato',cls:'kpi-card'})}
+    ${clickableCard({icon:'orders',title:'Ordini',value:ordersTotal,sub:ordersOpen+' da gestire · tocca per aprire',action:"goOrdersFiltered('aperti')",label:'Apri ordini e storico',cls:'kpi-card'})}
+    ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(revenue),sub:'storico ordini · tocca per statistiche',action:"go('stats')",label:'Apri statistiche e fatturato',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Incassato',value:euro(statsPaid),sub:'pagamenti registrati · tocca per ordini pagati',action:"goOrdersPaymentFiltered('pagato')",label:'Apri ordini pagati',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Da incassare',value:euro(paymentSummary.residual),sub:paymentSummary.openCount+' ordini da saldare · tocca per gestirli',action:"goOrdersPaymentFiltered('da_pagare')",label:'Apri ordini da pagare',cls:'kpi-card '+(paymentSummary.residual>0?'alert-kpi':'ok-kpi')})}
     ${clickableCard({icon:'warehouse',title:'Basi in magazzino',value:bases,sub:state.lots.filter(l=>l.status==='in_magazzino'&&Number(l.quantity_available)>0&&l.expiry_date>=todayISO()).length+' lotti non scaduti con basi · tocca per magazzino',action:"go('warehouse')",label:'Apri magazzino basi',cls:'kpi-card'})}
     ${clickableCard({icon:'notifications',title:'Cose da fare',value:dashboardActiveAlertCount(),sub:dashboardActiveAlertCount()?dashboardAlertSummary():'nessuna azione urgente · '+unreadNotifications()+' notifiche non lette',action:'openDashboardAlerts()',label:'Apri elenco cose da fare',cls:'kpi-card '+(dashboardActiveAlertCount()?'alert-kpi':'ok-kpi')})}
     ${clickableCard({icon:'chat',title:'Messaggi non letti',value:unreadChat(),sub:unreadChat()?'clienti in attesa di risposta · tocca per chat':'nessun messaggio da leggere · tocca per chat',action:"go('chat')",label:'Apri chat clienti',cls:'kpi-card '+(unreadChat()?'alert-kpi':'ok-kpi')})}
   </div>
-  ${dashboardAlerts()}${birthdaysTodaySection()}${tomorrowOrdersSection()}${databaseStorageSection()}<section class="section"><div class="section-head"><div><h2>Ultimi ordini validi</h2><p class="muted">Gli annullati sono esclusi da questo elenco e restano nello storico Ordini.</p></div><button onclick="go('orders')">Vedi tutti gli ordini</button></div>
-  ${orders.some(o=>o.status!=='annullato')?ordersTable(orders.filter(o=>o.status!=='annullato').slice(0,8)):emptyState('Nessun ordine valido','Quando arriverà un ordine lo vedrai qui e in Cose da fare.','Apri ordini','orders')}</section>`;
+  ${dashboardAlerts()}${birthdaysTodaySection()}${tomorrowOrdersSection()}${databaseStorageSection()}<section class="section"><div class="section-head"><div><h2>Ultimi ordini</h2><p class="muted">Gli ordini annullati spariscono automaticamente.</p></div><button onclick="go('orders')">Vedi tutti gli ordini</button></div>
+  ${orders.length?ordersTable(orders.slice(0,8)):emptyState('Nessun ordine','Quando arriverà un ordine lo vedrai qui e in Cose da fare.','Apri ordini','orders')}</section>`;
 }
 function go(s){ closeSidebar(); section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); if(HAS_SUPABASE&&profile?.approved&&(s==='dashboard'||s==='orders')&&Date.now()-dashboardUpdatedAt>10000){ void loadData().then(()=>{ if(section===s&&!isInteracting()) render(); if(s==='orders') void refreshOrdersPage(true); }).catch(()=>{}); } }
-function goOrdersFiltered(status='tutti',query='',payment='tutti'){ filters.orderStatus=status; filters.orders=query; filters.orderPayment=payment; go('orders'); void refreshOrdersPage(true); }
+function goOrdersFiltered(status='tutti',query='',payment='tutti'){ filters.orderStatus=normalizeOrderStatusFilter(status); filters.orders=query; filters.orderPayment=payment; go('orders'); void refreshOrdersPage(true); }
 function goOrdersPaymentFiltered(payment='da_pagare'){ goOrdersFiltered('tutti','',payment); }
 function goTodayOrders(){ goOrdersFiltered('tutti',todayISO()); }
 function clickableCard({icon='',title,value,sub='',action,label='',cls='',severity='',actionText=''}){
@@ -1753,7 +1820,7 @@ async function openNotificationById(id,sectionName){
   openNotificationSection(sectionName);
 }
 async function markAllNotificationsRead(){
-  const rows=state.notifications.filter(n=>!n.read_at&&(isAdmin()?n.recipient_role==='admin':n.recipient_role==='cliente'&&n.recipient_customer_id===profile.customer_id));
+  const rows=visibleNotifications().filter(n=>!n.read_at&&(isAdmin()?n.recipient_role==='admin':n.recipient_role==='cliente'&&n.recipient_customer_id===profile.customer_id));
   const now=new Date().toISOString(); rows.forEach(n=>n.read_at=now);
   if(dashboardAggregates) dashboardAggregates.unread_notifications=Math.max(0,Number(dashboardAggregates.unread_notifications||0)-rows.length);
   await Promise.all(rows.map(n=>dbUpdate('notifications',n.id,{read_at:now}).catch(()=>null)));
@@ -1769,7 +1836,7 @@ function openNotificationSection(sectionName){
 
 function orderReminderSettings(){ const r=(state.order_reminder_settings||[])[0]||{}; return {id:1,enabled:r.enabled!==false,reminder_time:String(r.reminder_time||'18:00').slice(0,5),timezone:r.timezone||'Europe/Rome'}; }
 function tomorrowISO(){ return addDaysISO(todayISO(),1); }
-function tomorrowOrders(){ const d=tomorrowISO(); return state.orders.filter(o=>o.requested_date===d&&!['annullato','consegnato','ritirato'].includes(o.status)).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at))); }
+function tomorrowOrders(){ const d=tomorrowISO(); return visibleOrders().filter(o=>o.requested_date===d&&!['annullato','consegnato','ritirato'].includes(o.status)).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at))); }
 function goTomorrowOrders(){ goOrdersFiltered('tutti',tomorrowISO()); }
 function orderReminderSettingsForm(){
   const r=orderReminderSettings();
@@ -1883,8 +1950,8 @@ function dashboardAlertItems(){
   const today=todayISO(), soon=addDaysISO(today,7);
   const pendingRows=state.profiles.filter(p=>!p.approved);
   const newCount=dashboardAggregates?.orders_new!==undefined?Number(dashboardAggregates.orders_new||0):state.orders.filter(o=>o.status==='nuovo').length;
-  const newRows=state.orders.filter(o=>o.status==='nuovo');
-  const todayRows=state.orders.filter(o=>o.requested_date===today&&['nuovo','confermato','in_produzione','pronto'].includes(o.status));
+  const newRows=visibleOrders().filter(o=>o.status==='nuovo');
+  const todayRows=visibleOrders().filter(o=>o.requested_date===today&&['nuovo','confermato','in_produzione','pronto'].includes(o.status));
   const tomorrowRows=tomorrowOrders();
   const birthdayRows=todayBirthdays();
   const chatCount=unreadChat();
@@ -1907,7 +1974,7 @@ function dashboardAlertItems(){
   const lowCount=dashboardAggregates?.low_ingredients!==undefined?Number(dashboardAggregates.low_ingredients||0):lowRows.length;
   const unpaidSummary=dashboardAggregates
     ? {residual:Number(dashboardAggregates.unpaid_residual||0),openCount:Number(dashboardAggregates.unpaid_open_count||0)}
-    : paymentSummaryForOrders(state.orders);
+    : paymentSummaryForOrders(visibleOrders());
   const clubRows=menjaClubRequests();
   const storagePercent=Number(databaseStorageStatus?.percent||0);
   const storageActive=!!databaseStorageError||storagePercent>=70;
@@ -2161,7 +2228,7 @@ function newOrderForCustomer(id){
   pendingOrderCustomerId=id; go('new-order');
 }
 function customerOrderRows(customerId){
-  return state.orders.filter(o=>o.customer_id===customerId)
+  return visibleOrders().filter(o=>o.customer_id===customerId)
     .sort((a,b)=>new Date(b.created_at||b.requested_date||0)-new Date(a.created_at||a.requested_date||0));
 }
 function orderItemsOf(orderId){ return state.order_items.filter(i=>i.order_id===orderId); }
@@ -2216,7 +2283,7 @@ function paymentSummaryForOrders(orders,customerId=null){
     label:total<=0?'Nessun importo da incassare':residual>0?euro(residual)+' da incassare':'Tutto pagato'};
 }
 function customerPaymentSummary(customerId){
-  const summary=paymentSummaryForOrders(state.orders,customerId);
+  const summary=paymentSummaryForOrders(visibleOrders(),customerId);
   return {...summary,invoices:state.invoices.filter(i=>i.customer_id===customerId&&i.status!=='annullata')};
 }
 function orderPaymentLabel(order){ return orderPaymentInfo(order).label; }
@@ -2312,17 +2379,17 @@ function viewCustomerDetail(customer){
   const agg=customerAggregates[customer.id]||null;
   const historyIds=pagination.customerHistory.customerId===customer.id?pagination.customerHistory.ids:null;
   const orders=historyIds?historyIds.map(id=>state.orders.find(o=>o.id===id)).filter(Boolean):allLoadedOrders;
-  const valid=allLoadedOrders.filter(o=>o.status!=='annullato');
+  const valid=allLoadedOrders;
   const bases=agg?Number(agg.bases_ordered||0):valid.reduce((a,o)=>a+orderBases(o.id),0);
   const spent=agg?roundMoney(agg.spent):roundMoney(valid.reduce((a,o)=>a+Number(o.total||0),0));
-  const last=allLoadedOrders[0]||(agg?.last_order_at?{created_at:agg.last_order_at,status:agg.last_order_status,total:agg.last_order_total}:null);
+  const last=allLoadedOrders[0]||(agg?.last_order_at&&agg.last_order_status!=='annullato'?{created_at:agg.last_order_at,status:agg.last_order_status,total:agg.last_order_total}:null);
   const payments=agg?{label:Number(agg.payment_residual||0)>0.005?'Da incassare':'Pagato',total:Number(agg.payment_total||0),paid:Number(agg.payment_paid||0),residual:Number(agg.payment_residual||0),openCount:Number(agg.payment_open_count||0)}:customerPaymentSummary(customer.id);
   const q=filters.customerHistory.trim().toLowerCase();
   const filtered=orders.filter(o=>
     (filters.customerHistoryStatus==='tutti'||o.status===filters.customerHistoryStatus)&&
     orderHistoryPeriodMatch(o,filters.customerHistoryPeriod)&&orderPaymentMatches(o,filters.customerHistoryPayment)&&
     (!q||orderHistorySearchText(o).includes(q)));
-  const statusOptions=['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'];
+  filters.customerHistoryStatus=normalizeOrderStatusFilter(filters.customerHistoryStatus); const statusOptions=['tutti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato'];
   return `<div class="section-head customer-detail-head"><div><span class="eyebrow">Scheda cliente · storico ordini</span><h2>${esc(customer.name)}</h2><p class="muted">${esc(customer.type)}${customer.active===false?' · non attivo':''}${customer.contact_name?' · '+esc(customer.contact_name):''}</p></div>
     <div class="row customer-detail-actions"><button onclick="closeCustomer()">‹ Tutti i clienti</button><button class="primary" onclick="newOrderForCustomer('${customer.id}')" ${customer.active===false?'disabled':''}>+ Nuovo ordine</button></div></div>
   ${missingCustomerDataLabels(linkedProfileForCustomer(customer.id),customer).length||customerEmailDiffersFromAccount(linkedProfileForCustomer(customer.id),customer)?`<div class="notice warning customer-missing-data"><strong>Dati obbligatori da completare</strong><span>Al prossimo accesso il cliente dovrà inserirli prima di ordinare/usare l’area.</span>${missingDataBadge(linkedProfileForCustomer(customer.id),customer,{solicit:true})}</div>`:''}
@@ -2334,15 +2401,15 @@ function viewCustomerDetail(customer){
     <div class="customer-profile-actions"><button class="small primary" onclick="customerPriceForm('${customer.id}')">Prezzo / sconto</button><button class="small" onclick="customerForm('${customer.id}')">Modifica cliente</button><button class="small" onclick="openChat('${customer.id}')">Chat</button><button class="small" onclick="toggleCustomer('${customer.id}')">${customer.active===false?'Riattiva':'Disattiva'}</button></div>
   </section>
   <div class="grid customer-history-kpis">
-    <div class="card"><span class="clickable-card-title">Ordini totali</span><div class="kpi">${agg?Number(agg.orders_total||0):allLoadedOrders.length}</div><span class="muted">${agg?Number(agg.orders_valid||0):valid.length} validi · ${agg?Number(agg.orders_cancelled||0):allLoadedOrders.length-valid.length} annullati</span></div>
-    <div class="card"><span class="clickable-card-title">Basi ordinate</span><div class="kpi">${bases}</div><span class="muted">esclusi ordini annullati</span></div>
-    <div class="card"><span class="clickable-card-title">Totale speso</span><div class="kpi">${euro(spent)}</div><span class="muted">valore ordini non annullati</span></div>
+    <div class="card"><span class="clickable-card-title">Ordini</span><div class="kpi">${agg?Number(agg.orders_valid??agg.orders_total??0):allLoadedOrders.length}</div><span class="muted">gli annullati spariscono</span></div>
+    <div class="card"><span class="clickable-card-title">Basi ordinate</span><div class="kpi">${bases}</div><span class="muted">ordini presenti</span></div>
+    <div class="card"><span class="clickable-card-title">Totale speso</span><div class="kpi">${euro(spent)}</div><span class="muted">valore ordini presenti</span></div>
     <div class="card"><span class="clickable-card-title">Ultimo ordine</span><div class="kpi customer-history-date">${last?fmtDate(last.created_at):'—'}</div><span class="muted">${last?esc(String(last.status||'').replaceAll('_',' '))+' · '+euro(last.total):'nessun ordine'}</span></div>
     <div class="card"><span class="clickable-card-title">Pagamenti</span><div class="kpi customer-history-money">${esc(payments.label)}</div><span class="muted">da incassare in totale ${euro(payments.total)} · incassato ${euro(payments.paid)}${payments.openCount?' · '+payments.openCount+' da saldare':''}</span></div>
   </div>
   ${customerFidelitySection(customer)}
   <section class="section customer-history-section">
-    <div class="section-head"><div><span class="eyebrow">Cronologia completa</span><h2>Storico ordini</h2></div><span class="muted">${filtered.length} mostrati${agg?' · '+Number(agg.orders_total||0)+' totali':''} · pagine da ${PAGE_SIZE}</span></div>
+    <div class="section-head"><div><span class="eyebrow">Cronologia completa</span><h2>Storico ordini</h2></div><span class="muted">${filtered.length} mostrati${agg?' · '+Number(agg.orders_valid??agg.orders_total??0)+' totali':''} · pagine da ${PAGE_SIZE}</span></div>
     <div class="toolbar customer-history-toolbar">
       <input aria-label="Cerca nello storico ordini" placeholder="Cerca prodotto, lotto, nota, fattura…" value="${esc(filters.customerHistory)}" oninput="filters.customerHistory=this.value;scheduleCustomerHistorySearch();render();restoreFocus(this)">
       <select aria-label="Filtro stato storico" onchange="filters.customerHistoryStatus=this.value;refreshCustomerHistoryPage(true);render()">${statusOptions.map(x=>`<option value="${x}" ${filters.customerHistoryStatus===x?'selected':''}>${x==='tutti'?'Tutti gli stati':x.replaceAll('_',' ')}</option>`).join('')}</select>
@@ -2361,7 +2428,7 @@ function viewCustomerDetail(customer){
       </select>
     </div>
     ${filtered.length?`<div class="customer-history-list">${filtered.map(customerHistoryOrderCard).join('')}</div>`:
-      (agg?Number(agg.orders_total||0):allLoadedOrders.length)?emptyState('Nessun ordine con questi filtri','Prova a cambiare ricerca, stato o periodo.'):
+      (agg?Number(agg.orders_valid??agg.orders_total??0):allLoadedOrders.length)?emptyState('Nessun ordine con questi filtri','Prova a cambiare ricerca, stato o periodo.'):
       emptyState('Nessun ordine ancora','Quando questo cliente ordinerà, qui troverai tutto lo storico completo.')}
     ${loadMoreButton('customerHistory','Carica altri ordini')}
   </section>`;
@@ -2394,10 +2461,10 @@ function viewCustomers(){
   const rowHtml=rows.map(c=>{
     const orders=customerOrderRows(c.id);
     const agg=customerAggregates[c.id]||null;
-    const valid=orders.filter(o=>o.status!=='annullato');
+    const valid=orders;
     const spent=agg?Number(agg.spent||0):valid.reduce((a,o)=>a+Number(o.total||0),0);
-    const orderCount=agg?Number(agg.orders_total||0):orders.length;
-    const last=orders[0]||(agg?.last_order_at?{created_at:agg.last_order_at}:null);
+    const orderCount=agg?Number(agg.orders_valid??agg.orders_total??0):orders.length;
+    const last=orders[0]||(agg?.last_order_at&&agg.last_order_status!=='annullato'?{created_at:agg.last_order_at}:null);
     const price=effectivePrice(c,product);
     const active=c.active!==false;
     const secondary=[c.contact_name&&c.contact_name!==c.name?'Referente: '+c.contact_name:'',c.delivery_address||c.address||'',c.vat_number?'P. IVA/CF: '+c.vat_number:'',c.birth_date?'Nascita: '+fmtDate(c.birth_date):''].filter(Boolean).join(' · ');
@@ -2484,7 +2551,7 @@ function viewProducts(){
   <section class="section"><div class="section-head"><h2>Prodotti</h2>${isAdmin()?'<button class="primary" onclick="productForm()">+ Prodotto</button>':''}</div>
   ${table(['Prodotto','Formato','Peso','Aziende','Privati','IVA','Shelf life','Azioni'],sortedProducts().map(p=>`<tr><td><strong>${esc(p.name)}</strong>${p.active===false?' <span class="pill">Non attivo</span>':''}<br><span class="muted">${esc(p.sku||'')}</span></td><td>${esc(p.format||'—')}</td><td>${esc(p.weight_g||'—')} g</td><td>${euro(standardUnitPrice('azienda',p))} + IVA</td><td>${euro(standardUnitPrice('privato',p))}</td><td>${esc(p.vat_rate)}%</td><td>${esc(p.shelf_life_days)} giorni</td><td>${isAdmin()?`<button class="small" onclick="productForm('${p.id}')">Modifica</button>`:''}</td></tr>`))}</section>`;
 }
-function ordersTable(orders){
+function ordersTable(orders){ orders=visibleOrders(orders);
   return table(['Data','Cliente','Tipo','Consegna/ritiro','Totale','Pagamento','Stato','Lotti','Azioni'],orders.map(o=>{
     const allocs=state.lot_allocations.filter(a=>a.order_id===o.id);
     const lotText=allocs.map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', ')||'—';
@@ -2493,14 +2560,14 @@ function ordersTable(orders){
   }));
 }
 function viewOrders(){
-  let orders=pagination.orders.ids?pagination.orders.ids.map(id=>state.orders.find(o=>o.id===id)).filter(Boolean):(isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id));
+  filters.orderStatus=normalizeOrderStatusFilter(filters.orderStatus); let orders=visibleOrders(pagination.orders.ids?pagination.orders.ids.map(id=>state.orders.find(o=>o.id===id)).filter(Boolean):(isAdmin()?state.orders:state.orders.filter(o=>o.customer_id===profile.customer_id)));
   const q=filters.orders.toLowerCase(); orders=orders.filter(o=>(filters.orderStatus==='tutti'||(filters.orderStatus==='aperti'?['nuovo','confermato','in_produzione','pronto'].includes(o.status):o.status===filters.orderStatus))&&orderPaymentMatches(o,filters.orderPayment)&&(!q||(customerName(o.customer_id)+' '+o.status+' '+o.requested_date+' '+orderPaymentLabel(o)).toLowerCase().includes(q)));
   const sorted=[...orders];
   if(!isAdmin()) return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>I miei ordini</h2><p>Segui preparazione, lotti e stato di ogni ordine.</p></div><button class="primary big-btn" onclick="go('new-order')">+ Nuovo ordine</button></section>
   <div class="notice">${sorted.length} ordini mostrati${filters.orders||filters.orderStatus!=='tutti'||filters.orderPayment!=='tutti'?' con i filtri attivi':''}. <button class="small" onclick="clearOrderFilters()">Mostra tutti</button> <button class="small" onclick="refreshDashboardNow()">↻ Aggiorna</button></div>
-  <div class="toolbar customer-toolbar"><input aria-label="Cerca ordini" placeholder="Cerca per data o stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;scheduleOrdersSearch();render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;refreshOrdersPage(true);render()">${['tutti','aperti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x==='aperti'?'da gestire (aperti)':x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;refreshOrdersPage(true);render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>
+  <div class="toolbar customer-toolbar"><input aria-label="Cerca ordini" placeholder="Cerca per data o stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;scheduleOrdersSearch();render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;refreshOrdersPage(true);render()">${['tutti','aperti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x==='aperti'?'da gestire (aperti)':x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;refreshOrdersPage(true);render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>
   ${sorted.length?customerOrderCards(sorted):emptyState('Nessun ordine trovato','Prova a cambiare filtro oppure crea un nuovo ordine.','Nuovo ordine','new-order')}${loadMoreButton('orders','Carica altri ordini')}`;
-  return `<div class="section-head"><h2>Ordini</h2><div class="row"><button onclick="clearOrderFilters()">Mostra tutti</button><button onclick="refreshDashboardNow()">↻ Aggiorna</button><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div></div><div class="notice">${sorted.length} ordini mostrati${filters.orders||filters.orderStatus!=='tutti'||filters.orderPayment!=='tutti'?' con i filtri attivi (stato: '+esc(filters.orderStatus.replaceAll('_',' '))+')':''}. Il totale Dashboard conta gli ordini non annullati; gli annullati restano nello storico con filtro Annullato.</div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;scheduleOrdersSearch();render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;refreshOrdersPage(true);render()">${['tutti','aperti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x==='aperti'?'da gestire (aperti)':x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;refreshOrdersPage(true);render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>${ordersTable(sorted)}${loadMoreButton('orders','Carica altri ordini')}`;
+  return `<div class="section-head"><h2>Ordini</h2><div class="row"><button onclick="clearOrderFilters()">Mostra tutti</button><button onclick="refreshDashboardNow()">↻ Aggiorna</button><button class="primary" onclick="go('new-order')">+ Nuovo ordine</button></div></div><div class="notice">${sorted.length} ordini mostrati${filters.orders||filters.orderStatus!=='tutti'||filters.orderPayment!=='tutti'?' con i filtri attivi (stato: '+esc(filters.orderStatus.replaceAll('_',' '))+')':''}. Gli ordini annullati spariscono automaticamente da Dashboard, elenco e storico.</div><div class="toolbar"><input aria-label="Cerca ordini" placeholder="Cerca cliente, data, stato…" value="${esc(filters.orders)}" oninput="filters.orders=this.value;scheduleOrdersSearch();render();restoreFocus(this)"><select aria-label="Filtro stato ordine" onchange="filters.orderStatus=this.value;refreshOrdersPage(true);render()">${['tutti','aperti','nuovo','confermato','in_produzione','pronto','consegnato','ritirato'].map(x=>`<option ${filters.orderStatus===x?'selected':''} value="${x}">${x==='aperti'?'da gestire (aperti)':x.replaceAll('_',' ')}</option>`).join('')}</select><select aria-label="Filtro pagamento ordine" onchange="filters.orderPayment=this.value;refreshOrdersPage(true);render()">${[['tutti','Pagati e da pagare'],['pagato','Solo pagati'],['da_pagare','Solo da pagare'],['parziale','Pagati in parte']].map(([v,l])=>`<option ${filters.orderPayment===v?'selected':''} value="${v}">${l}</option>`).join('')}</select></div>${ordersTable(sorted)}${loadMoreButton('orders','Carica altri ordini')}`;
 }
 function viewNewOrder(){
   const customer=isAdmin()?(state.customers.find(c=>c.id===pendingOrderCustomerId&&c.active!==false)||state.customers.find(c=>c.active!==false)||null):myCustomer();
@@ -2606,7 +2673,7 @@ function bindNewOrder(){
         }
         // Con Supabase la consegna/ritiro è creata dal trigger database: non duplicarla.
         if(!HAS_SUPABASE) await dbInsert('deliveries',{order_id:order.id,customer_id:customer.id,scheduled_date:form.requested_date.value,time_slot:isAdmin()?(form.time_slot?.value||null):null,address:customer.delivery_address||customer.address||form.notes.value||'',status:'da_preparare'});
-        if(!isAdmin() && auditMigrationMissing) await dbInsert('notifications',{recipient_role:'admin',recipient_customer_id:customer.id,title:'Nuovo ordine',body:`${customer.name}: ${qty} basi`,link_section:'orders'});
+        if(!isAdmin() && auditMigrationMissing){ const notification={recipient_role:'admin',recipient_customer_id:customer.id,title:'Nuovo ordine',body:`${customer.name}: ${qty} basi`,link_section:'orders',source_order_id:order.id}; try{ await dbInsert('notifications',notification); }catch(e){ if(/source_order_id|column/i.test(e.message||'')){ delete notification.source_order_id; await dbInsert('notifications',notification); } else throw e; } }
       }
       if(HAS_SUPABASE) await loadData();
       toast('Ordine inviato.'); section='orders'; render();
@@ -2614,7 +2681,7 @@ function bindNewOrder(){
   };
 }
 function orderDetails(id){
-  const o=state.orders.find(x=>x.id===id); if(!o) return;
+  const o=state.orders.find(x=>x.id===id); if(!o||isCancelledOrder(o)){ removeCancelledOrderFromUi(id); return; }
   const items=orderItemsOf(id);
   const allocs=state.lot_allocations.filter(a=>a.order_id===id);
   const delivery=state.deliveries.find(d=>d.order_id===id);
@@ -2631,10 +2698,10 @@ function orderDetails(id){
     <div><dt>Pagamento</dt><dd>${orderPaidToggle(o,'details')}<br>${paymentHistoryHtml(o)}</dd></div>
     ${o.notes?`<div class="full"><dt>Note</dt><dd>${esc(o.notes)}</dd></div>`:''}
   </dl>
-  <div class="row"><button onclick="printOrder('${o.id}')">Conferma ordine</button>${canRepeatCustomerOrder(o)?`<button class="primary" onclick="closeModal();repeatOrder('${o.id}')">Ripeti ordine</button>`:''}</div>`);
+  <div class="row"><button onclick="printOrder('${o.id}')">Conferma ordine</button>${canRepeatCustomerOrder(o)?`<button class="primary" onclick="closeModal();repeatOrder('${o.id}')">Ripeti ordine</button>`:''}</div>`); document.querySelector('.modal')?.setAttribute('data-open-order-id',o.id);
 }
 function orderAdmin(id){
-  const o=state.orders.find(x=>x.id===id); if(!o) return;
+  const o=state.orders.find(x=>x.id===id); if(!o||isCancelledOrder(o)){ removeCancelledOrderFromUi(id); return; }
   const items=state.order_items.filter(i=>i.order_id===id);
   const needed=items.reduce((a,i)=>a+Number(i.quantity),0);
   const assigned=state.lot_allocations.filter(a=>a.order_id===id).reduce((a,x)=>a+Number(x.quantity),0);
@@ -2645,7 +2712,7 @@ function orderAdmin(id){
       <div class="payment-history">${paymentHistoryHtml(o)}</div>
     </section>
     <form id="orderStatusForm" class="form-grid">
-      <label>Stato<select name="status">${['nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></label>
+      <label>Stato<select name="status">${['nuovo','confermato','in_produzione','pronto','consegnato','ritirato','annullato'].map(s=>`<option value="${s}" ${o.status===s?'selected':''}>${s==='annullato'?'annullato · rimuovi ordine':s}</option>`).join('')}</select></label>
       ${datePickerField({name:'requested_date',label:'Data consegna / ritiro',value:o.requested_date||todayISO(),min:(o.requested_date&&o.requested_date<todayISO()?o.requested_date:todayISO()),required:true,hint:'sceglila dal calendario, senza scriverla'})}
       <label>Fascia<input name="time_slot" value="${esc(o.time_slot||'')}"></label>
       <div class="full row"><button class="primary">Salva ordine</button>${orderInvoice(o.id)?'':'<button type="button" onclick="createInvoiceFromOrder(\''+o.id+'\')">Crea fattura da ordine</button>'}</div>
@@ -2656,8 +2723,8 @@ function orderAdmin(id){
       <label>Quantità<input name="quantity" type="number" min="1" step="1" max="${Math.max(1,needed-assigned)}" value="${Math.max(1,needed-assigned)}" required></label>
       <div class="full"><button class="primary">Assegna lotto</button></div>
     </form>
-    <section class="section">${table(['Lotto','Scadenza','Quantità','Azioni'],state.lot_allocations.filter(a=>a.order_id===id).map(a=>`<tr><td>${esc(allocationLotCode(a))}${a.source_deleted_at?'<br><span class="muted">snapshot storico</span>':''}</td><td>${fmtDate(allocationLotExpiry(a))}</td><td>${a.quantity}</td><td><button class="small danger" onclick="removeAllocation('${a.id}','${id}')">Rimuovi</button></td></tr>`))}</section>`);
-  $('#orderStatusForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const updated=await dbUpdate('orders',id,{status:f.get('status'),requested_date:f.get('requested_date'),time_slot:f.get('time_slot')});demoAwardFidelityForOrder(updated||state.orders.find(o=>o.id===id));if(HAS_SUPABASE)await loadData();toast('Ordine aggiornato.');closeModal();render();};
+    <section class="section">${table(['Lotto','Scadenza','Quantità','Azioni'],state.lot_allocations.filter(a=>a.order_id===id).map(a=>`<tr><td>${esc(allocationLotCode(a))}${a.source_deleted_at?'<br><span class="muted">snapshot storico</span>':''}</td><td>${fmtDate(allocationLotExpiry(a))}</td><td>${a.quantity}</td><td><button class="small danger" onclick="removeAllocation('${a.id}','${id}')">Rimuovi</button></td></tr>`))}</section>`); document.querySelector('.modal')?.setAttribute('data-open-order-id',o.id);
+  $('#orderStatusForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const nextStatus=f.get('status');if(nextStatus==='annullato'&&!confirm('Annullare questo ordine? Sparirà subito da Dashboard, elenco e storico; i lotti assegnati saranno liberati.'))return;const updated=await dbUpdate('orders',id,{status:nextStatus,requested_date:f.get('requested_date'),time_slot:f.get('time_slot')});if(nextStatus==='annullato'){removeCancelledOrderFromUi(id);if(HAS_SUPABASE)await loadData();removeCancelledOrderFromUi(id);toast('Ordine annullato e rimosso. Lotti liberati.');closeModal();render();return;}demoAwardFidelityForOrder(updated||state.orders.find(o=>o.id===id));if(HAS_SUPABASE)await loadData();toast('Ordine aggiornato.');closeModal();render();};
   $('#allocForm').onsubmit=async e=>{
     e.preventDefault();const f=new FormData(e.target);const lot=state.lots.find(l=>l.id===f.get('lot_id'));const qty=Number(f.get('quantity'));
     try{
@@ -2721,7 +2788,7 @@ function prodRecipe(productId){
     const per=hasDb?dbMap[ing.id]:(hasSaved?Number(saved[ing.id]):(packagingDefaultIds.has(ing.id)?1:prodDefaultPerBase(ing)));
     const allLots=state.ingredient_lots.filter(l=>l.ingredient_id===ing.id)
       .sort((a,b)=>String(a.expiry_date||'9999').localeCompare(String(b.expiry_date||'9999'))||String(a.received_date||'').localeCompare(String(b.received_date||'')));
-    const lots=allLots.filter(l=>Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=todayISO()));
+    const lots=allLots.filter(l=>Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=todayISO())&&!['blocked','recall'].includes(l.recall_status));
     const avail=lots.reduce((a,l)=>a+Number(l.quantity_available),0);
     const packagingRole=prodPackagingRole(ing);
     return {ing,per,lots,allLots,avail,packagingRole,packagingPrimary:!!packagingRole&&(packagingDefaultIds.has(ing.id)||per>0)};
@@ -2733,7 +2800,7 @@ function prodIngredientRows(productId){
     if(byId[ing.id]) return {...byId[ing.id],inRecipe:true};
     const allLots=state.ingredient_lots.filter(l=>l.ingredient_id===ing.id)
       .sort((a,b)=>String(a.expiry_date||'9999').localeCompare(String(b.expiry_date||'9999'))||String(a.received_date||'').localeCompare(String(b.received_date||'')));
-    const lots=allLots.filter(l=>Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=todayISO()));
+    const lots=allLots.filter(l=>Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=todayISO())&&!['blocked','recall'].includes(l.recall_status));
     return {ing,per:0,lots,allLots,avail:lots.reduce((a,l)=>a+Number(l.quantity_available),0),inRecipe:false};
   });
 }
@@ -3556,7 +3623,7 @@ function viewLots(){
   const all=[...state.lots].sort((a,b)=>String(a.expiry_date).localeCompare(String(b.expiry_date)));
   const rows=mode==='scadenza'?all.filter(l=>l.status==='in_magazzino'&&Number(l.quantity_available)>0&&l.expiry_date<=soon):all;
   return `<div class="section-head"><div><h2>Lotti basi</h2><p class="muted">${mode==='scadenza'?'Mostro solo lotti disponibili scaduti o in scadenza entro 7 giorni.':'FIFO: usa prima le scadenze più vicine.'}</p></div><div class="row"><button class="${mode==='scadenza'?'primary':''}" onclick="goLotsFiltered('scadenza')">Scaduti / in scadenza</button><button class="${mode==='tutti'?'primary':''}" onclick="goLotsFiltered('tutti')">Mostra tutti</button></div></div>
-  ${rows.length?table(['Codice','Prodotto','Produzione','Scadenza','Iniziali','Disponibili','Stato','Azioni'],rows.map(l=>`<tr><td><strong>${esc(l.code)}</strong></td><td>${esc(productName(l.product_id))}</td><td>${fmtDate(l.production_date)}</td><td>${fmtDate(l.expiry_date)}${l.expiry_date<today?' <span class="pill red">scaduto</span>':l.expiry_date<=soon?' <span class="pill">scade presto</span>':''}</td><td>${l.quantity_initial}</td><td>${l.quantity_available}</td><td>${statusPill(l.status)}</td><td><button class="small" onclick="printLotLabel('${l.id}')">Etichetta</button> <button class="small" onclick="lotTrace('${l.id}')">Tracciabilità</button></td></tr>`))
+  ${rows.length?table(['Codice','Prodotto','Produzione','Scadenza','Iniziali','Disponibili','Stato','Azioni'],rows.map(l=>`<tr><td><strong>${esc(l.code)}</strong></td><td>${esc(productName(l.product_id))}</td><td>${fmtDate(l.production_date)}</td><td>${fmtDate(l.expiry_date)}${l.expiry_date<today?' <span class="pill red">scaduto</span>':l.expiry_date<=soon?' <span class="pill">scade presto</span>':''}</td><td>${l.quantity_initial}</td><td>${l.quantity_available}</td><td>${statusPill(l.status)}</td><td><button class="small" onclick="opsShowBaseQr('${l.id}')">QR</button> <button class="small" onclick="printLotLabel('${l.id}')">Etichetta</button> <button class="small" onclick="lotTrace('${l.id}')">Tracciabilità</button> <button class="small ${opsIsBlocked(l)?'':'danger-ghost'}" onclick="opsSetLotBlock('base','${l.id}','${opsIsBlocked(l)?'unblocked':'blocked'}')">${opsIsBlocked(l)?'Sblocca':'Blocca'}</button></td></tr>`))
     :emptyState(mode==='scadenza'?'Nessun lotto da controllare':'Nessun lotto presente',mode==='scadenza'?'Nessun lotto disponibile è scaduto o in scadenza entro 7 giorni.':'I lotti creati in Produzione appariranno qui.','','')}`;
 }
 function ingredientCardData(i){
@@ -3602,7 +3669,7 @@ function viewIngredients(){
           return `<div class="ingredient-lot">
             <div class="ingredient-lot-main"><strong>Lotto ${esc(l.supplier_lot_code)}</strong><span>${fmtQty(l.quantity_available)} ${esc(i.unit)} disponibili</span></div>
             <div class="ingredient-lot-meta"><span class="${expired?'text-danger':''}">Scade ${fmtDate(l.expiry_date)}</span>${l.received_date?`<span>Arrivato ${fmtDate(l.received_date)}</span>`:''}${l.unit_cost!=null?`<span>${euro(l.unit_cost)}/${esc(i.unit)}</span>`:''}${l.notes?`<span>${esc(l.notes)}</span>`:''}</div>
-            <div class="ingredient-lot-actions"><button class="small" onclick="ingredientLotForm('${l.id}')">Modifica</button><button class="small danger-ghost" onclick="deleteIngredientLot('${l.id}')">Elimina</button></div>
+            <div class="ingredient-lot-actions"><button class="small" onclick="opsShowIngredientQr('${l.id}')">QR</button><button class="small" onclick="ingredientLotForm('${l.id}')">Modifica</button><button class="small ${opsIsBlocked(l)?'':'danger-ghost'}" onclick="opsSetLotBlock('ingredient','${l.id}','${opsIsBlocked(l)?'unblocked':'blocked'}')">${opsIsBlocked(l)?'Sblocca':'Blocca'}</button><button class="small danger-ghost" onclick="deleteIngredientLot('${l.id}')">Elimina</button></div>
           </div>`;}).join('')}</div>`:'<p class="muted ingredient-empty-lots">Nessun lotto. Premi “Aggiungi lotto” quando arriva.</p>'}
         <button class="danger-ghost ingredient-delete" onclick="deleteIngredient('${i.id}')">Elimina ingrediente</button>
       </details>
@@ -3669,7 +3736,7 @@ function viewWarehouse(){
   ${movements}`;
 }
 function viewDeliveries(){
-  const rows=isAdmin()?state.deliveries:state.deliveries.filter(d=>d.customer_id===profile.customer_id);
+  const rows=(isAdmin()?state.deliveries:state.deliveries.filter(d=>d.customer_id===profile.customer_id)).filter(d=>!d.hidden_at&&!cancelledOrderIds.has(d.order_id));
   if(!isAdmin()){
     const sorted=[...rows].sort((a,b)=>String(b.scheduled_date||'').localeCompare(String(a.scheduled_date||''))||new Date(b.created_at)-new Date(a.created_at));
     return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>Consegne / ritiri</h2><p>Date e documenti dei tuoi ordini.</p></div><button class="primary big-btn" onclick="go('new-order')">Nuovo ordine</button></section>
@@ -3683,12 +3750,12 @@ function viewInvoices(){
   const invoices=isAdmin()?state.invoices:state.invoices.filter(i=>i.customer_id===profile.customer_id);
   if(!isAdmin()){
     const payments=state.payments.filter(p=>p.customer_id===profile.customer_id);
-    const open=dashboardAggregates?Number(dashboardAggregates.unpaid_residual||0):paymentSummaryForOrders(state.orders.filter(o=>o.customer_id===profile.customer_id),profile.customer_id).residual;
+    const open=dashboardAggregates?Number(dashboardAggregates.unpaid_residual||0):paymentSummaryForOrders(visibleOrders().filter(o=>o.customer_id===profile.customer_id),profile.customer_id).residual;
     return `<section class="page-intro"><div><span class="eyebrow">Menja i Mut</span><h2>Fatture e pagamenti</h2><p>Documenti e saldo sempre disponibili nella tua area.</p></div><div class="balance-card"><span>Da pagare</span><strong>${euro(open)}</strong></div></section>
     ${invoices.length?`<div class="info-cards">${[...invoices].map(i=>`<article class="info-card"><div class="info-icon">${navIcon('invoices')}</div><div><span class="eyebrow">Fattura ${esc(i.number||'—')} · ${fmtDate(i.issue_date)}</span><h3>${euro(i.amount)}</h3><p>Pagato ${euro(i.paid_amount)} · residuo ${euro(i.status==='annullata'?0:Math.max(0,Number(i.amount)-Number(i.paid_amount||0)))} · scadenza ${fmtDate(i.due_date)}${i.order_id?' · ordine collegato':''}</p></div><div class="info-side">${statusPill(i.status)}</div></article>`).join('')}</div>`:emptyState('Nessuna fattura presente','Le fatture dei tuoi ordini appariranno qui.','Vai agli ordini','orders')}
     <section class="section"><h2>Pagamenti</h2>${payments.length?`<div class="info-cards">${[...payments].map(p=>`<article class="info-card compact"><div><span class="eyebrow">${fmtDate(p.paid_at)} · ${esc(p.method||'Pagamento')}</span><h3>${euro(p.amount)}</h3><p>${esc(p.notes||'Pagamento registrato')}${p.voided_at?' · <strong>annullato</strong>'+(p.void_reason?' ('+esc(p.void_reason)+')':''):''}</p></div></article>`).join('')}</div>`:emptyState('Nessun pagamento registrato','Quando registreremo un pagamento lo vedrai in questa sezione.','','')}${loadMoreButton('invoices','Carica altre fatture')}${loadMoreButton('payments','Carica altri pagamenti')}</section>`;
   }
-  return `<div class="section-head"><div><h2>Fatture e pagamenti</h2><p class="muted">Incassato ${euro(dashboardAggregates?dashboardAggregates.collected:paymentSummaryForOrders(state.orders).paid)} · da incassare ${euro(dashboardAggregates?dashboardAggregates.unpaid_residual:paymentSummaryForOrders(state.orders).residual)}</p></div><div class="row"><button onclick="paymentForm()">+ Pagamento</button><button class="primary" onclick="invoiceForm()">+ Fattura</button></div></div>
+  return `<div class="section-head"><div><h2>Fatture e pagamenti</h2><p class="muted">Incassato ${euro(dashboardAggregates?dashboardAggregates.collected:paymentSummaryForOrders(visibleOrders()).paid)} · da incassare ${euro(dashboardAggregates?dashboardAggregates.unpaid_residual:paymentSummaryForOrders(visibleOrders()).residual)}</p></div><div class="row"><button onclick="paymentForm()">+ Pagamento</button><button class="primary" onclick="invoiceForm()">+ Fattura</button></div></div>
   ${table(['Numero','Cliente','Emissione','Scadenza','Importo','Pagato','Residuo','Stato'],[...invoices].map(i=>`<tr><td>${esc(i.number||'—')}</td><td>${esc(customerName(i.customer_id))}</td><td>${fmtDate(i.issue_date)}</td><td>${fmtDate(i.due_date)}</td><td>${euro(i.amount)}</td><td>${euro(i.paid_amount)}</td><td>${euro(i.status==='annullata'?0:Math.max(0,Number(i.amount)-Number(i.paid_amount||0)))}</td><td>${statusPill(i.status)}${i.order_id?'<br><span class="muted">ordine collegato</span>':''}</td></tr>`))}
   <section class="section"><h2>Pagamenti</h2>${table(['Data','Cliente','Importo','Metodo','Note'],[...state.payments].map(p=>`<tr class="${p.voided_at?'payment-row-voided':''}"><td>${fmtDate(p.paid_at)}</td><td>${esc(customerName(p.customer_id))}</td><td>${euro(p.amount)}${p.voided_at?'<br><span class="pill red">annullato</span>':''}</td><td>${esc(p.method||'—')}</td><td>${esc(p.notes||'')}${p.void_reason?'<br><span class="muted">Annullo: '+esc(p.void_reason)+'</span>':''}</td></tr>`))}${loadMoreButton('invoices','Carica altre fatture')}${loadMoreButton('payments','Carica altri pagamenti')}</section>`;
 }
@@ -4573,7 +4640,7 @@ function viewStats(){
   const statsOpen=dashboardAggregates?Number(dashboardAggregates.unpaid_open_count||0):paymentSummaryForOrders(orders).openCount;
   const statsCustomers=dashboardAggregates?Number(dashboardAggregates.customers_total||0):state.customers.length;
   return `<div class="grid">
-  ${clickableCard({icon:'orders',title:'Ordini totali',value:statsOrders,sub:'apri tutti gli ordini',action:"goOrdersFiltered('tutti')",label:'Apri tutti gli ordini'})}
+  ${clickableCard({icon:'orders',title:'Ordini',value:statsOrders,sub:'apri tutti gli ordini',action:"goOrdersFiltered('tutti')",label:'Apri tutti gli ordini'})}
   ${clickableCard({icon:'production',title:'Basi ordinate',value:basesSold,sub:'vai alla produzione',action:"go('production')",label:'Apri produzione'})}
   ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(statsRevenue),sub:'fatture e incassi',action:"go('invoices')",label:'Apri fatture e incassi'})}
   ${clickableCard({icon:'invoices',title:'Incassato',value:euro(statsPaid),sub:'ordini pagati e pagamenti registrati',action:"goOrdersPaymentFiltered('pagato')",label:'Apri ordini pagati'})}
@@ -4586,6 +4653,7 @@ function viewBackup(){
   return `${databaseStorageSection(true)}<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
   ${paginationMigrationMissing?'<div class="notice error">Migrazione paginazione non ancora eseguita: aggregati server non disponibili, uso i dati caricati a pagine.</div>':''}${HAS_SUPABASE&&!warehouseMovementsUnlocked?'<div class="notice error">Attenzione: i movimenti di magazzino sono bloccati e NON saranno inclusi nel backup JSON. Sbloccali in Magazzino prima di scaricare un backup completo.</div>':''}<div class="notice">Il file JSON contiene dati personali e aziendali in chiaro: conservalo in un luogo sicuro, fuori dal telefono. Non include password/account di accesso e non si ripristina automaticamente su Supabase.</div><div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
+  <section class="section card"><h3>Verifica e ripristino guidato</h3>${opsBackupVerifyHtml()}<div class="row"><label class="file-button">Verifica file backup<input type="file" accept="application/json,.json" onchange="opsVerifyBackupFile(event)" hidden></label></div><p class="muted">La verifica non modifica dati. Su Supabase il ripristino è guidato e non distruttivo: prima prova su progetto separato, mai sovrascrittura diretta.</p></section>
   <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity e il Menja Club sono visibili solo ai clienti privati e solo per i propri punti, richieste e buoni; le aziende sono bloccate in interfaccia, RLS e funzioni database; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
 }
 async function exportBackup(){
@@ -4602,11 +4670,14 @@ async function exportBackup(){
       }else exported[table]=state[table]||[];
     }
     const counts=Object.fromEntries(Object.entries(exported).map(([t,rows])=>[t,rows.length]));
-    download('backup-gestionale-menja-i-mut-'+todayISO()+'.json',JSON.stringify({
-      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261231-produzione5',
+    const sha256=await opsBackupChecksum(exported);
+    const fileName='backup-gestionale-menja-i-mut-'+todayISO()+'.json';
+    download(fileName,JSON.stringify({
+      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261231-migliorie-operative1',
       pagination:'server-range-1000',counts,truncated_tables:[],omitted_tables:omitted,
-      complete:!omitted.length,state:exported
+      complete:!omitted.length,sha256,state:exported
     },null,2));
+    await opsRecordBackupRun('export',fileName,sha256,counts,!omitted.length,omitted,omitted.length?'Backup incompleto':'Backup completo verificabile');
     toast('Backup completo scaricato.');
   }catch(e){ toast('Backup non riuscito: '+friendlyError(e)); }
 }
@@ -4643,7 +4714,7 @@ function purchaseOrderTotals(order){
   };
 }
 function ingredientAvailableQty(ingredientId){
-  return purchaseRound(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId&&Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=todayISO())).reduce((a,l)=>a+Number(l.quantity_available||0),0));
+  return purchaseRound(state.ingredient_lots.filter(l=>l.ingredient_id===ingredientId&&Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=todayISO())&&!['blocked','recall'].includes(l.recall_status)).reduce((a,l)=>a+Number(l.quantity_available||0),0));
 }
 function ingredientPriceHistory(ingredientId){
   const ing=state.ingredients.find(i=>i.id===ingredientId);
@@ -5693,10 +5764,10 @@ function dashboardAlerts(){
   </section>`;
 }
 function customerAlerts(){
-  const open=state.orders.filter(o=>o.customer_id===profile.customer_id&&['nuovo','confermato','in_produzione','pronto'].includes(o.status));
+  const open=visibleOrders().filter(o=>o.customer_id===profile.customer_id&&['nuovo','confermato','in_produzione','pronto'].includes(o.status));
   const openCount=dashboardAggregates?Number(dashboardAggregates.orders_open||0):open.length;
-  const unpaidSummary=dashboardAggregates?{residual:Number(dashboardAggregates.unpaid_residual||0),openCount:Number(dashboardAggregates.unpaid_open_count||0)}:paymentSummaryForOrders(state.orders.filter(o=>o.customer_id===profile.customer_id),profile.customer_id);
-  const deliveries=state.deliveries.filter(d=>d.customer_id===profile.customer_id&&!['consegnata','ritirata','fallita'].includes(d.status));
+  const unpaidSummary=dashboardAggregates?{residual:Number(dashboardAggregates.unpaid_residual||0),openCount:Number(dashboardAggregates.unpaid_open_count||0)}:paymentSummaryForOrders(visibleOrders().filter(o=>o.customer_id===profile.customer_id),profile.customer_id);
+  const deliveries=state.deliveries.filter(d=>d.customer_id===profile.customer_id&&!d.hidden_at&&!['consegnata','ritirata','fallita'].includes(d.status));
   const nextDelivery=[...deliveries].sort((a,b)=>String(a.scheduled_date||'9999').localeCompare(String(b.scheduled_date||'9999')))[0];
   const cards=[
     clickableCard({icon:'orders',title:'Ordini in corso',value:openCount,sub:openCount?'ordini non ancora completati · tocca per stato e lotti':'nessun ordine in corso · tocca per storico',action:"goOrdersFiltered('aperti')",label:'Apri i tuoi ordini in corso',cls:'alert-card'}),
@@ -5712,7 +5783,7 @@ function customerAlerts(){
 }
 async function showNotifications(){
   stopAdminAlarm(true);
-  const rows=state.notifications.filter(n=>isAdmin()?n.recipient_role==='admin':n.recipient_role==='cliente'&&n.recipient_customer_id===profile.customer_id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
+  const rows=visibleNotifications().filter(n=>isAdmin()?n.recipient_role==='admin':n.recipient_role==='cliente'&&n.recipient_customer_id===profile.customer_id).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
   const isBirthday=n=>isAdmin()&&/compleanno/i.test(n.title||'')&&(n.birthday_customer_id||n.recipient_customer_id);
   openModal('Notifiche',rows.length?`<p class="muted modal-intro">Ogni notifica spiega cosa è successo. Toccala per aprire la sezione collegata; resta <strong>nuova</strong> finché non la apri. Mostro le più recenti, a pagine da ${NOTIFICATION_PAGE_SIZE}.</p>${rows.some(n=>!n.read_at)?'<div class="row" style="margin-bottom:12px"><button type="button" onclick="markAllNotificationsRead()">Segna tutte come lette</button></div>':''}<div class="alert-list">${rows.map(n=>{
     if(isBirthday(n)){
@@ -5724,10 +5795,10 @@ async function showNotifications(){
   updateBadges();
 }
 function repeatOrder(id){
-  const order=state.orders.find(o=>o.id===id); if(!order) return;
+  const order=state.orders.find(o=>o.id===id); if(!order||isCancelledOrder(order)){ removeCancelledOrderFromUi(id); return; }
   const items=orderItemsOf(id); const item=items[0];
   const customer=state.customers.find(c=>c.id===order.customer_id);
-  if(order.status==='annullato') return toast('Non puoi ripetere un ordine annullato.');
+  if(order.status==='annullato'){ removeCancelledOrderFromUi(id); render(); return; }
   if(isAdmin()&&(!customer||customer.active===false)) return toast('Cliente non attivo: riattivalo prima di ripetere l’ordine.');
   if(items.length!==1||!item?.product_id||!state.products.some(p=>p.id===item.product_id&&p.active!==false))
     return toast('Questo ordine non può essere ripetuto automaticamente: crea un nuovo ordine controllando prodotti e quantità.');
@@ -5885,19 +5956,19 @@ async function createInvoiceFromOrder(id){
     toast('Fattura creata da completare con numero e scadenza.'); closeModal(); go('invoices');
   }catch(e){toast(friendlyError(e));}
 }
-async function cancelOwnOrder(id){ if(!confirm('Annullare questo ordine?'))return; try{await dbUpdate('orders',id,{status:'annullato'}); toast('Ordine annullato.'); render();}catch(e){toast(friendlyError(e));} }
+async function cancelOwnOrder(id){ if(!confirm('Annullare questo ordine? Sparirà subito dalla tua area.'))return; try{await dbUpdate('orders',id,{status:'annullato'}); removeCancelledOrderFromUi(id); if(HAS_SUPABASE) await loadData(); removeCancelledOrderFromUi(id); toast('Ordine annullato e rimosso.'); render();}catch(e){toast(friendlyError(e));} }
 function printDocument(title,body){
   const w=window.open('','_blank'); if(!w) return toast('Consenti le finestre pop-up per stampare.');
   w.document.write(`<!doctype html><html lang="it"><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font-family:Arial,sans-serif;color:#111;margin:32px}header{display:flex;gap:18px;align-items:center;border-bottom:3px solid #c9a24b;padding-bottom:14px}img{width:150px;height:90px;object-fit:contain;background:#000}table{width:100%;border-collapse:collapse;margin:18px 0}th,td{border:1px solid #bbb;padding:8px;text-align:left}.muted{color:#555}.big{font-size:22px;font-weight:800}@media print{button{display:none}}</style></head><body><header><img src="${location.origin}${location.pathname.replace(/[^/]*$/,'')}assets/logo-originale.jpg"><div><h1>Menja i Mut — Pizza Lab</h1><p>Base pizza precotta artigianale · Alghero</p></div></header>${body}<p class="muted">Documento generato dal Gestionale Menja i Mut il ${fmtDate(todayISO())}. Verificare dati fiscali/etichetta con consulente prima dell’uso ufficiale.</p><button onclick="print()">Stampa / salva PDF</button></body></html>`);
   w.document.close();
 }
-function printOrder(id){ const o=state.orders.find(x=>x.id===id); if(!o)return; const items=state.order_items.filter(i=>i.order_id===id); const lots=state.lot_allocations.filter(a=>a.order_id===id).map(a=>allocationLotCode(a)).join(', ');
+function printOrder(id){ const o=state.orders.find(x=>x.id===id); if(!o||isCancelledOrder(o)){ removeCancelledOrderFromUi(id); return; } const items=state.order_items.filter(i=>i.order_id===id); const lots=state.lot_allocations.filter(a=>a.order_id===id).map(a=>allocationLotCode(a)).join(', ');
  printDocument('Conferma ordine',`<h2>Conferma ordine</h2><p><strong>Cliente:</strong> ${esc(customerName(o.customer_id))}<br><strong>Data richiesta:</strong> ${fmtDate(o.requested_date)}${isAdmin()&&o.time_slot?' · '+esc(o.time_slot):''}<br><strong>Modalità:</strong> ${esc(o.fulfillment)}<br><strong>Stato:</strong> ${esc(o.status)}<br><strong>Lotti:</strong> ${esc(lots||'da assegnare')}</p><table><tr><th>Prodotto</th><th>Quantità</th><th>Prezzo</th><th>Totale</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}${i.custom_price_applied?`<br><span class="muted">Prezzo personalizzato${i.discount_percent_snapshot?' · sconto '+String(i.discount_percent_snapshot).replace('.',',')+'%':''}${i.list_unit_price?' · listino '+euro(i.list_unit_price):''}${i.price_note_snapshot?' · '+esc(i.price_note_snapshot):''}</span>`:''}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`).join('')}</table><p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <span class="big">Totale ${euro(o.total)}</span></p><p>${esc(o.notes||'')}</p>`); }
-function printDelivery(id){ const d=state.deliveries.find(x=>x.id===id); if(!d)return; const o=state.orders.find(x=>x.id===d.order_id); const items=o?state.order_items.filter(i=>i.order_id===o.id):[]; const lots=o?state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', '):'';
+function printDelivery(id){ const d=state.deliveries.find(x=>x.id===id); if(!d||d.hidden_at)return; const o=state.orders.find(x=>x.id===d.order_id); if(o&&isCancelledOrder(o)){ removeCancelledOrderFromUi(o.id); return; } const items=o?state.order_items.filter(i=>i.order_id===o.id):[]; const lots=o?state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', '):'';
  printDocument('DDT Menja i Mut',`<h2>Documento di trasporto</h2><p><strong>DDT:</strong> ${esc(d.ddt_number||'da numerare')}<br><strong>Data:</strong> ${fmtDate(d.scheduled_date)} ${esc(d.time_slot||'')}<br><strong>Destinatario:</strong> ${esc(customerName(d.customer_id))}<br><strong>Indirizzo:</strong> ${esc(d.address||'ritiro in sede')}<br><strong>Lotti:</strong> ${esc(lots||'—')}</p><table><tr><th>Prodotto</th><th>Quantità</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td></tr>`).join('')}</table><p>Firma mittente __________________ &nbsp;&nbsp; Firma destinatario __________________</p>`); }
 function printLotLabel(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const p=state.products.find(x=>x.id===l.product_id);
  printDocument('Etichetta lotto',`<div style="border:2px solid #111;padding:22px;max-width:560px"><h2>${esc(p?.name||'Base pizza precotta')}</h2><p class="big">Lotto ${esc(l.code)}</p><p>Formato: ${esc(p?.format||'Ø 30 cm')} · Peso netto da verificare: ${esc(p?.weight_g||'')} g<br>Produzione: ${fmtDate(l.production_date)}<br>Da consumarsi preferibilmente entro: <strong>${fmtDate(l.expiry_date)}</strong><br>Conservare in luogo fresco e asciutto, lontano da calore e luce diretta.<br>Allergeni: <strong>${esc(p?.allergens||'Glutine')}</strong><br>Assorbitore di ossigeno: non commestibile, rimuovere prima dell’uso.</p></div>`); }
-function lotTrace(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const usages=state.production_ingredient_usages.filter(u=>u.production_id===l.production_id); const allocs=state.lot_allocations.filter(a=>a.lot_id===id);
+function lotTrace(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const usages=state.production_ingredient_usages.filter(u=>u.production_id===l.production_id); const allocs=state.lot_allocations.filter(a=>a.lot_id===id&&!cancelledOrderIds.has(a.order_id));
  openModal('Tracciabilità lotto '+l.code,`<p>Prodotto ${esc(productName(l.product_id))} · produzione ${fmtDate(l.production_date)} · scadenza ${fmtDate(l.expiry_date)} · disponibili ${l.quantity_available}</p><h3>Materie prime: usate e perse</h3>${table(['Ingrediente','Lotto fornitore','Usati','Persi / buttati','Scarico magazzino'],usages.map(u=>{const il=state.ingredient_lots.find(x=>x.id===u.ingredient_lot_id);const ing=state.ingredients.find(x=>x.id===il?.ingredient_id);const unit=esc(ing?.unit||u.unit_snapshot||'');return `<tr><td>${esc(ing?.name||u.ingredient_name_snapshot||'Ingrediente eliminato')}${u.source_deleted_at?'<br><span class="muted">snapshot storico</span>':''}</td><td>${esc(il?.supplier_lot_code||u.supplier_lot_code_snapshot||'Lotto eliminato')}</td><td>${fmtQty(u.quantity_used)} ${unit}</td><td>${fmtQty(u.quantity_lost||0)} ${unit}${u.loss_reason?'<br><span class="muted">'+esc(u.loss_reason)+'</span>':''}</td><td>${fmtQty(Number(u.quantity_used||0)+Number(u.quantity_lost||0))} ${unit}</td></tr>`;}))}<h3>Clienti destinatari</h3>${table(['Cliente','Ordine','Quantità'],allocs.map(a=>{const o=state.orders.find(x=>x.id===a.order_id);return `<tr><td>${esc(customerName(o?.customer_id))}</td><td>${fmtDate(o?.requested_date)} · ${esc(o?.status||'')}</td><td>${a.quantity}</td></tr>`;}))}`); }
 async function toggleHaccpClose(id){ const d=state.haccp_days.find(x=>x.id===id); await dbUpdate('haccp_days',id,{closed:!d.closed,closed_at:!d.closed?new Date().toISOString():null}); toast(!d.closed?'Giornata HACCP chiusa e salvata.':'Giornata HACCP riaperta.'); render(); }
 function printHaccpDay(){ const day=state.haccp_days.find(d=>d.day===haccpDate); const checks=day?state.haccp_checks.filter(c=>c.day_id===day.id):[];
@@ -5928,13 +5999,867 @@ async function exportCsv(kind){
       state.products=sortedProducts();
     }
     let rows=[];
-    if(kind==='ordini') rows=[['creato_il','data_richiesta','cliente','tipo','stato','modalita','basi','prezzo_unitario','listino','sconto_percentuale','subtotale','iva','totale','stato_pagamento','pagato','residuo','lotti','note'],...state.orders.map(o=>{const items=state.order_items.filter(i=>i.order_id===o.id);const first=items[0]||{};return [o.created_at,o.requested_date,customerName(o.customer_id),state.customers.find(c=>c.id===o.customer_id)?.type||'',o.status,o.fulfillment,items.reduce((a,i)=>a+Number(i.quantity||0),0),first.unit_price??'',first.list_unit_price??'',first.discount_percent_snapshot??'',o.subtotal,o.vat_total,o.total,orderPaymentInfo(o).status,orderPaymentInfo(o).paidAmount,orderPaymentInfo(o).residual,state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>allocationLotCode(a)+' x'+a.quantity).join(' | '),o.notes||''];})];
+    if(kind==='ordini') rows=[['creato_il','data_richiesta','cliente','tipo','stato','modalita','basi','prezzo_unitario','listino','sconto_percentuale','subtotale','iva','totale','stato_pagamento','pagato','residuo','lotti','note'],...visibleOrders().map(o=>{const items=state.order_items.filter(i=>i.order_id===o.id);const first=items[0]||{};return [o.created_at,o.requested_date,customerName(o.customer_id),state.customers.find(c=>c.id===o.customer_id)?.type||'',o.status,o.fulfillment,items.reduce((a,i)=>a+Number(i.quantity||0),0),first.unit_price??'',first.list_unit_price??'',first.discount_percent_snapshot??'',o.subtotal,o.vat_total,o.total,orderPaymentInfo(o).status,orderPaymentInfo(o).paidAmount,orderPaymentInfo(o).residual,state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>allocationLotCode(a)+' x'+a.quantity).join(' | '),o.notes||''];})];
     if(kind==='clienti') rows=[['nome','tipo','telefono','email','indirizzo','prezzo_base','listino_base','sconto_percentuale','nota_prezzo'],...state.customers.map(c=>{const e=effectivePrice(c,mainProduct());return [c.name,c.type,c.phone,c.email,c.delivery_address||c.address,e.unit,e.list,e.hasCustom?e.discountPercent:'',e.note];})];
     if(kind==='lotti') rows=[['codice','prodotto','produzione','scadenza','disponibili','stato'],...state.lots.map(l=>[l.code,productName(l.product_id),l.production_date,l.expiry_date,l.quantity_available,l.status])];
     if(kind==='fidelity') rows=[['data','cliente_privato','movimento','punti','saldo','ordine','motivo','premio'],...fidelityTransactions().filter(t=>state.customers.find(c=>c.id===t.customer_id)?.type==='privato').map(t=>[t.created_at,customerName(t.customer_id),fidelityTypeLabel(t.type),t.points,t.balance_after,t.order_id||'',t.reason||'',t.reward_description||''])];
     download(kind+'-menja-i-mut.csv',rows.map(r=>r.map(csvCell).join(';')).join('\n'),'text/csv');
   }catch(e){ toast('CSV non riuscito: '+friendlyError(e)); }
   finally{ for(const [table,rows] of Object.entries(previous)) state[table]=rows; state.products=sortedProducts(); }
+}
+
+/* ---------- Controlli e QR: migliorie operative ---------- */
+let opsTab='qr';
+let opsScanStream=null, opsScanTimer=null;
+let opsInventorySessionId=null;
+let opsBackupReport=null;
+function opsMigrationNotice(){
+  return operationsMigrationMissing?'<div class="notice error"><strong>Un passaggio manca:</strong> esegui una volta la migrazione Supabase <strong>20261231_migliorie_operative.sql</strong>. QR, etichette e calcoli restano visibili; salvataggi inventario/richiamo/ricorrenze/solleciti sono bloccati finché la migrazione non è attiva.</div>':'';
+}
+function opsRequireMigration(){
+  if(HAS_SUPABASE&&operationsMigrationMissing) throw new Error('Esegui prima la migrazione 20261231_migliorie_operative.sql su Supabase.');
+}
+function opsIsBlocked(row){ return ['blocked','recall'].includes(row?.recall_status)||row?.status==='bloccato'; }
+function opsRecallLabel(row){
+  return {recall:'RICHIAMO',blocked:'Bloccato',closed:'Chiuso',none:'Libero'}[row?.recall_status||'none']||'Libero';
+}
+function opsBasePayload(lot){ return 'MENJA1|BASE|'+lot.id+'|'+String(lot.code||'').replaceAll('|','/'); }
+function opsIngredientPayload(lot){ return 'MENJA1|ING|'+lot.id+'|'+String(lot.supplier_lot_code||'').replaceAll('|','/'); }
+
+/* QR locale (byte mode, ECC M, versioni 1-6): nessun servizio esterno,
+   funziona anche offline e non invia codici lotto a terzi. */
+const QR_M_TABLE=[
+  null,
+  {data:16,ec:10,blocks:1,align:[],remainder:0},
+  {data:28,ec:16,blocks:1,align:[6,18],remainder:7},
+  {data:44,ec:26,blocks:1,align:[6,22],remainder:7},
+  {data:64,ec:18,blocks:2,align:[6,26],remainder:7},
+  {data:86,ec:24,blocks:2,align:[6,30],remainder:7},
+  {data:108,ec:16,blocks:4,align:[6,34],remainder:7}
+];
+const QR_EXP=new Array(512), QR_LOG=new Array(256);
+(()=>{let x=1;for(let i=0;i<255;i++){QR_EXP[i]=x;QR_LOG[x]=i;x<<=1;if(x&0x100)x^=0x11d;}for(let i=255;i<512;i++)QR_EXP[i]=QR_EXP[i-255];})();
+function qrGfMul(a,b){ return a&&b?QR_EXP[QR_LOG[a]+QR_LOG[b]]:0; }
+function qrRsGenerator(degree){
+  let poly=[1];
+  for(let i=0;i<degree;i++){
+    const next=new Array(poly.length+1).fill(0);
+    for(let j=0;j<poly.length;j++){
+      next[j]^=qrGfMul(poly[j],QR_EXP[i]);
+      next[j+1]^=poly[j];
+    }
+    poly=next;
+  }
+  return poly;
+}
+function qrRsRemainder(data,degree){
+  const gen=qrRsGenerator(degree), result=new Array(degree).fill(0);
+  for(const byte of data){
+    const factor=byte^result.shift(); result.push(0);
+    for(let i=0;i<degree;i++) result[i]^=qrGfMul(gen[degree-1-i],factor);
+  }
+  return result;
+}
+function qrMatrix(text){
+  const bytes=[...new TextEncoder().encode(String(text||''))];
+  let version=0;
+  for(let v=1;v<=6;v++){ if(4+8+bytes.length*8<=QR_M_TABLE[v].data*8){version=v;break;} }
+  if(!version) throw new Error('Codice QR troppo lungo.');
+  const spec=QR_M_TABLE[version], bits=[];
+  const push=(value,length)=>{for(let i=length-1;i>=0;i--)bits.push((value>>>i)&1);};
+  push(0b0100,4); push(bytes.length,8); bytes.forEach(b=>push(b,8));
+  push(0,Math.min(4,spec.data*8-bits.length));
+  while(bits.length%8)bits.push(0);
+  const data=[]; for(let i=0;i<bits.length;i+=8)data.push(parseInt(bits.slice(i,i+8).join(''),2));
+  for(let pad=0;data.length<spec.data;pad++)data.push(pad%2?0x11:0xec);
+  const perBlock=spec.data/spec.blocks, blocks=[], ecs=[];
+  for(let i=0;i<spec.blocks;i++){
+    const block=data.slice(i*perBlock,(i+1)*perBlock);
+    blocks.push(block); ecs.push(qrRsRemainder(block,spec.ec));
+  }
+  const codewords=[];
+  for(let i=0;i<perBlock;i++)for(const b of blocks)codewords.push(b[i]);
+  for(let i=0;i<spec.ec;i++)for(const e of ecs)codewords.push(e[i]);
+  const finalBits=[];
+  codewords.forEach(b=>{for(let i=7;i>=0;i--)finalBits.push((b>>>i)&1);});
+  for(let i=0;i<spec.remainder;i++)finalBits.push(0);
+
+  const size=17+version*4;
+  const modules=Array.from({length:size},()=>new Array(size).fill(null));
+  const reserved=Array.from({length:size},()=>new Array(size).fill(false));
+  const set=(x,y,value,reserve=true)=>{ if(x>=0&&y>=0&&x<size&&y<size){modules[y][x]=value;if(reserve)reserved[y][x]=true;} };
+  const finder=(x0,y0)=>{
+    for(let y=-1;y<=7;y++)for(let x=-1;x<=7;x++){
+      const xx=x0+x,yy=y0+y;
+      if(xx<0||yy<0||xx>=size||yy>=size)continue;
+      const dark=(x>=0&&x<=6&&(y===0||y===6))||(y>=0&&y<=6&&(x===0||x===6))||(x>=2&&x<=4&&y>=2&&y<=4);
+      set(xx,yy,dark?1:0);
+    }
+  };
+  finder(0,0); finder(size-7,0); finder(0,size-7);
+  for(let i=8;i<size-8;i++){ set(i,6,i%2?0:1); set(6,i,i%2?0:1); }
+  for(const cy of spec.align)for(const cx of spec.align){
+    if((cx<9&&cy<9)||(cx>size-10&&cy<9)||(cx<9&&cy>size-10))continue;
+    for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++)
+      set(cx+x,cy+y,(Math.max(Math.abs(x),Math.abs(y))!==1)?1:0);
+  }
+  set(8,size-8,1);
+  // Riserva aree formato.
+  for(let i=0;i<9;i++){ if(i!==6){reserved[8][i]=true;reserved[i][8]=true;} }
+  for(let i=0;i<8;i++){ reserved[8][size-1-i]=true; reserved[size-1-i][8]=true; }
+  reserved[size-8][8]=true;
+
+  let bitIndex=0, upward=true;
+  for(let right=size-1;right>=1;right-=2){
+    if(right===6)right=5;
+    for(let vertical=0;vertical<size;vertical++){
+      const y=upward?size-1-vertical:vertical;
+      for(const x of [right,right-1]){
+        if(reserved[y][x])continue;
+        let bit=finalBits[bitIndex++]||0;
+        if((x+y)%2===0)bit^=1; // maschera 0
+        modules[y][x]=bit;
+      }
+    }
+    upward=!upward;
+  }
+  // Formato ECC M (00) + maschera 0, BCH e XOR standard.
+  let formatData=0;
+  let rem=formatData;
+  for(let i=0;i<10;i++)rem=(rem<<1)^(((rem>>>9)&1)?0x537:0);
+  const format=((formatData<<10)|(rem&0x3ff))^0x5412;
+  const fbit=i=>(format>>>i)&1;
+  for(let i=0;i<=5;i++)set(8,i,fbit(i));
+  set(8,7,fbit(6)); set(8,8,fbit(7)); set(7,8,fbit(8));
+  for(let i=9;i<15;i++)set(14-i,8,fbit(i));
+  for(let i=0;i<8;i++)set(size-1-i,8,fbit(i));
+  for(let i=8;i<15;i++)set(8,size-15+i,fbit(i));
+  set(8,size-8,1);
+  return modules;
+}
+function qrSvg(text,size=180){
+  const m=qrMatrix(text), n=m.length, quiet=4, total=n+quiet*2;
+  let path='';
+  m.forEach((row,y)=>row.forEach((v,x)=>{if(v)path+=`M${x+quiet} ${y+quiet}h1v1h-1z`;}));
+  return `<svg class="ops-qr" width="${size}" height="${size}" viewBox="0 0 ${total} ${total}" role="img" aria-label="Codice QR lotto"><rect width="${total}" height="${total}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
+}
+
+function opsTabs(){
+  const tabs=[['qr','QR e scansione'],['recall','Blocco / richiamo'],['inventory','Inventario'],['collections','Incassi'],['recurring','Ricorrenti aziende'],['labels','Etichette']];
+  return `<div class="ops-tabs" role="tablist" aria-label="Controlli operativi">${tabs.map(([id,label])=>`<button type="button" role="tab" aria-selected="${opsTab===id}" class="${opsTab===id?'primary':''}" onclick="opsTab='${id}';render()">${label}</button>`).join('')}</div>`;
+}
+function viewOperations(){
+  if(!isAdmin()) return '<div class="card">Sezione riservata all’amministratore.</div>';
+  const body={qr:opsQrView,recall:opsRecallView,inventory:opsInventoryView,collections:opsCollectionsView,recurring:opsRecurringView,labels:opsLabelsView}[opsTab]||opsQrView;
+  return `<section class="ops-page"><div class="ingredients-hero"><div><h2>Controlli e QR</h2><p>Strumenti rapidi di laboratorio: scansione lotti, sicurezza, conteggi, incassi e ricorrenze.</p></div></div>${opsMigrationNotice()}${opsTabs()}${body()}</section>`;
+}
+function opsQrView(){
+  const base=[...state.lots].sort((a,b)=>String(a.expiry_date).localeCompare(String(b.expiry_date))).slice(0,30);
+  const ing=[...state.ingredient_lots].sort((a,b)=>String(a.expiry_date||'9999').localeCompare(String(b.expiry_date||'9999'))).slice(0,30);
+  return `<div class="ops-grid">
+    <section class="card ops-card"><h3>Scansiona un lotto</h3>
+      <p class="muted">Usa la fotocamera se il browser la supporta. In alternativa incolla il codice QR o scrivi il codice lotto.</p>
+      <div class="ops-scan-box"><video id="opsScanVideo" playsinline muted hidden></video><div id="opsScanPlaceholder">Fotocamera non avviata</div></div>
+      <div class="row"><button class="primary" onclick="opsStartScan()">Avvia fotocamera</button><button onclick="opsStopScan()">Ferma</button></div>
+      <form class="form-grid" onsubmit="event.preventDefault();opsOpenScannedCode(this.code.value)">
+        <label class="full">Codice QR o codice lotto<input name="code" autocomplete="off" placeholder="Es. L-20261231-001 oppure MENJA1|BASE|…"></label>
+        <div class="full"><button class="primary">Apri lotto</button></div>
+      </form>
+    </section>
+    <section class="card ops-card"><h3>Stampa QR lotti</h3>
+      <p class="muted">Scegli un lotto: vedrai QR grande, etichetta completa e stampa copie.</p>
+      <label>Lotto basi<select id="opsBaseLotSelect">${base.map(l=>`<option value="${l.id}">${esc(l.code)} · ${esc(productName(l.product_id))} · scad. ${fmtDate(l.expiry_date)} · disp. ${l.quantity_available}</option>`).join('')}</select></label>
+      <div class="row"><button class="primary" onclick="opsShowBaseQr(document.getElementById('opsBaseLotSelect').value)">Mostra QR basi</button><button onclick="opsPrintQrSheet('base',document.getElementById('opsBaseLotSelect').value)">Stampa copie</button></div>
+      <label>Materia prima<select id="opsIngredientLotSelect">${ing.map(l=>{const i=state.ingredients.find(x=>x.id===l.ingredient_id);return `<option value="${l.id}">${esc(i?.name||'Ingrediente')} · ${esc(l.supplier_lot_code)} · scad. ${fmtDate(l.expiry_date)} · disp. ${fmtQty(l.quantity_available)} ${esc(i?.unit||'')}</option>`;}).join('')}</select></label>
+      <div class="row"><button class="primary" onclick="opsShowIngredientQr(document.getElementById('opsIngredientLotSelect').value)">Mostra QR materia prima</button><button onclick="opsPrintQrSheet('ingredient',document.getElementById('opsIngredientLotSelect').value)">Stampa copie</button></div>
+    </section>
+  </div>`;
+}
+async function opsStartScan(){
+  const video=document.getElementById('opsScanVideo'), ph=document.getElementById('opsScanPlaceholder');
+  if(!('BarcodeDetector' in window)||!navigator.mediaDevices?.getUserMedia){
+    toast('Scansione camera non supportata da questo browser: usa il codice manuale qui sotto.');
+    if(ph)ph.textContent='Camera non supportata: inserisci il codice manualmente.';
+    return;
+  }
+  try{
+    opsStopScan();
+    opsScanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+    video.srcObject=opsScanStream; video.hidden=false; if(ph)ph.hidden=true;
+    await video.play();
+    const detector=new BarcodeDetector({formats:['qr_code']});
+    const tick=async()=>{
+      if(!opsScanStream)return;
+      try{
+        const codes=await detector.detect(video);
+        if(codes?.[0]?.rawValue){ const value=codes[0].rawValue; opsStopScan(); opsOpenScannedCode(value); return; }
+      }catch(_){}
+      opsScanTimer=setTimeout(tick,350);
+    };
+    tick();
+  }catch(e){ toast('Fotocamera non disponibile: '+friendlyError(e)); }
+}
+function opsStopScan(){
+  if(opsScanTimer)clearTimeout(opsScanTimer); opsScanTimer=null;
+  if(opsScanStream)opsScanStream.getTracks().forEach(t=>t.stop());
+  opsScanStream=null;
+  const video=document.getElementById('opsScanVideo'), ph=document.getElementById('opsScanPlaceholder');
+  if(video){video.pause?.();video.srcObject=null;video.hidden=true;}
+  if(ph){ph.hidden=false;ph.textContent='Fotocamera non avviata';}
+}
+function opsOpenScannedCode(raw){
+  const value=String(raw||'').trim();
+  if(!value)return toast('Inserisci o scansiona un codice.');
+  const parts=value.split('|');
+  if(parts[0]==='MENJA1'&&parts[1]==='BASE') return opsShowBaseQr(parts[2],true);
+  if(parts[0]==='MENJA1'&&parts[1]==='ING') return opsShowIngredientQr(parts[2],true);
+  const base=state.lots.find(l=>String(l.code).toLowerCase()===value.toLowerCase());
+  if(base)return opsShowBaseQr(base.id,true);
+  const ing=state.ingredient_lots.find(l=>String(l.supplier_lot_code).toLowerCase()===value.toLowerCase());
+  if(ing)return opsShowIngredientQr(ing.id,true);
+  toast('Lotto non trovato: controlla codice o aggiorna i dati.');
+}
+function opsAffectedBaseCustomers(lotId){
+  const map=new Map();
+  for(const a of state.lot_allocations.filter(x=>x.lot_id===lotId)){
+    const o=state.orders.find(x=>x.id===a.order_id);
+    if(!o||isCancelledOrder(o))continue;
+    const key=o.customer_id;
+    const row=map.get(key)||{customer_id:key,customer_name:customerName(key),quantity:0,orders:[]};
+    row.quantity+=Number(a.quantity||0);
+    row.orders.push({id:o.id,date:o.requested_date,status:o.status,quantity:a.quantity,delivered:allocationIsDelivered(a)});
+    map.set(key,row);
+  }
+  return [...map.values()];
+}
+function opsAffectedIngredientCustomers(lotId){
+  const productionIds=new Set(state.production_ingredient_usages.filter(u=>u.ingredient_lot_id===lotId).map(u=>u.production_id));
+  const baseLots=state.lots.filter(l=>productionIds.has(l.production_id));
+  const map=new Map();
+  for(const lot of baseLots)for(const row of opsAffectedBaseCustomers(lot.id)){
+    const current=map.get(row.customer_id)||{...row,quantity:0,orders:[],base_lots:[]};
+    current.quantity+=row.quantity; current.orders.push(...row.orders); current.base_lots.push(lot.code);
+    map.set(row.customer_id,current);
+  }
+  return [...map.values()];
+}
+function opsAffectedHtml(rows){
+  if(!rows.length)return '<div class="empty">Nessun cliente coinvolto nelle assegnazioni registrate.</div>';
+  return table(['Cliente','Basi','Ordini','Stato'],rows.map(r=>`<tr><td><strong>${esc(r.customer_name)}</strong>${r.base_lots?'<br><span class="muted">Lotti basi: '+esc([...new Set(r.base_lots)].join(', '))+'</span>':''}</td><td>${r.quantity}</td><td>${r.orders.map(o=>fmtDate(o.date)+' · '+o.quantity).join('<br>')}</td><td>${r.orders.some(o=>o.delivered)?'<span class="pill red">già consegnato/ritirato</span>':'<span class="pill">non ancora consegnato</span>'}</td></tr>`));
+}
+function opsShowBaseQr(id,scanned=false){
+  const lot=state.lots.find(l=>l.id===id);
+  if(!lot)return toast('Lotto basi non trovato.');
+  const affected=opsAffectedBaseCustomers(id);
+  openModal((scanned?'Lotto scansionato · ':'QR lotto · ')+lot.code,`
+    <div class="ops-qr-detail"><div>${qrSvg(opsBasePayload(lot),190)}<p class="muted ops-code">${esc(opsBasePayload(lot))}</p></div>
+    <div><h3>${esc(productName(lot.product_id))}</h3>
+      <p>Produzione ${fmtDate(lot.production_date)} · scadenza <strong>${fmtDate(lot.expiry_date)}</strong><br>Disponibili <strong>${lot.quantity_available}</strong> su ${lot.quantity_initial} · stato ${statusPill(lot.status)} · ${esc(opsRecallLabel(lot))}</p>
+      ${lot.block_reason?'<div class="notice error"><strong>Motivo blocco/richiamo:</strong> '+esc(lot.block_reason)+'</div>':''}
+      <div class="row"><button class="primary" onclick="printLotLabel('${lot.id}')">Etichetta completa</button><button onclick="opsPrintQrSheet('base','${lot.id}')">Stampa copie QR</button><button onclick="lotTrace('${lot.id}')">Tracciabilità</button></div>
+      <div class="row">${opsIsBlocked(lot)
+        ?`<button onclick="opsSetLotBlock('base','${lot.id}','unblocked')">Sblocca lotto</button>`
+        :`<button class="danger" onclick="opsSetLotBlock('base','${lot.id}','blocked')">Blocca lotto</button><button class="danger" onclick="opsSetLotBlock('base','${lot.id}','recall')">Avvia richiamo</button>`}
+      </div>
+    </div></div>
+    <h3>Clienti coinvolti</h3>${opsAffectedHtml(affected)}`);
+}
+function opsShowIngredientQr(id,scanned=false){
+  const lot=state.ingredient_lots.find(l=>l.id===id);
+  if(!lot)return toast('Lotto materia prima non trovato.');
+  const ing=state.ingredients.find(i=>i.id===lot.ingredient_id);
+  const affected=opsAffectedIngredientCustomers(id);
+  openModal((scanned?'Materia prima scansionata · ':'QR materia prima · ')+lot.supplier_lot_code,`
+    <div class="ops-qr-detail"><div>${qrSvg(opsIngredientPayload(lot),190)}<p class="muted ops-code">${esc(opsIngredientPayload(lot))}</p></div>
+    <div><h3>${esc(ing?.name||'Ingrediente')}</h3>
+      <p>Fornitore ${esc(ingredientSupplierName?.(ing)||ing?.supplier||'—')} · arrivato ${fmtDate(lot.received_date)} · scadenza <strong>${fmtDate(lot.expiry_date)}</strong><br>Disponibili <strong>${fmtQty(lot.quantity_available)} ${esc(ing?.unit||'')}</strong> su ${fmtQty(lot.quantity_initial)} · ${esc(opsRecallLabel(lot))}</p>
+      ${lot.block_reason?'<div class="notice error"><strong>Motivo blocco/richiamo:</strong> '+esc(lot.block_reason)+'</div>':''}
+      <div class="row"><button class="primary" onclick="opsPrintQrSheet('ingredient','${lot.id}')">Stampa copie QR</button><button onclick="ingredientLotForm('${lot.id}')">Modifica lotto</button></div>
+      <div class="row">${opsIsBlocked(lot)
+        ?`<button onclick="opsSetLotBlock('ingredient','${lot.id}','unblocked')">Sblocca lotto</button>`
+        :`<button class="danger" onclick="opsSetLotBlock('ingredient','${lot.id}','blocked')">Blocca lotto</button><button class="danger" onclick="opsSetLotBlock('ingredient','${lot.id}','recall')">Avvia richiamo</button>`}
+      </div>
+    </div></div>
+    <h3>Clienti potenzialmente coinvolti</h3>${opsAffectedHtml(affected)}`);
+}
+function opsPrintQrSheet(type,id){
+  const isBase=type==='base';
+  const lot=isBase?state.lots.find(l=>l.id===id):state.ingredient_lots.find(l=>l.id===id);
+  if(!lot)return toast('Lotto non trovato.');
+  const ing=isBase?null:state.ingredients.find(i=>i.id===lot.ingredient_id);
+  const title=isBase?productName(lot.product_id):(ing?.name||'Materia prima');
+  const code=isBase?lot.code:lot.supplier_lot_code;
+  const payload=isBase?opsBasePayload(lot):opsIngredientPayload(lot);
+  const copies=12;
+  printDocument('QR lotto '+code,`<h2>QR lotto ${esc(code)}</h2><p class="muted">${esc(title)} · scadenza ${fmtDate(lot.expiry_date)} · ${copies} copie. Ritaglia lungo i bordi.</p><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${Array.from({length:copies},()=>`<div style="border:1px dashed #888;padding:10px;text-align:center">${qrSvg(payload,150)}<div><strong>${esc(code)}</strong><br>${esc(title)}<br>Scad. ${fmtDate(lot.expiry_date)}</div></div>`).join('')}</div>`);
+}
+async function opsSetLotBlock(type,id,action){
+  const labels={blocked:'bloccare',recall:'avviare il richiamo per',unblocked:'sbloccare',closed:'chiudere'};
+  const reason=action==='unblocked'?'':prompt('Motivo per '+labels[action]+' questo lotto (obbligatorio):','');
+  if(action!=='unblocked'&&!String(reason||'').trim())return toast('Motivo obbligatorio: nessuna modifica.');
+  if(!confirm('Confermi di '+labels[action]+' il lotto?'+(action!=='unblocked'?' Non potrà più essere assegnato o usato in produzione.':'')))return;
+  try{
+    opsRequireMigration();
+    if(HAS_SUPABASE){
+      const {data,error}=await sb.rpc('set_lot_block_admin',{p_lot_type:type,p_lot_id:id,p_action:action,p_reason:reason||null});
+      if(error)throw error;
+      await loadData();
+      toast(action==='recall'?'Richiamo avviato e lotto bloccato.':action==='blocked'?'Lotto bloccato.':'Lotto sbloccato.');
+      closeModal(); render();
+      if(action==='recall') opsRecallCustomersModal(type,id,data?.affected_customers);
+    }else{
+      const tableName=type==='base'?'lots':'ingredient_lots';
+      const lot=state[tableName].find(l=>l.id===id);
+      const patch={recall_status:action==='unblocked'?'none':action,blocked_at:action==='unblocked'?null:new Date().toISOString(),block_reason:action==='unblocked'?null:reason,recalled_at:action==='recall'?new Date().toISOString():lot.recalled_at||null};
+      if(type==='base')patch.status=action==='unblocked'?(Number(lot.quantity_available)>0?'in_magazzino':'esaurito'):'bloccato';
+      await dbUpdate(tableName,id,patch);
+      await dbInsert('lot_recall_events',{lot_type:type,lot_id:id,lot_code_snapshot:type==='base'?lot.code:lot.supplier_lot_code,action,reason:reason||null,affected_customers:type==='base'?opsAffectedBaseCustomers(id):opsAffectedIngredientCustomers(id),created_by:profile.id});
+      toast('Lotto aggiornato.'); closeModal(); render();
+    }
+  }catch(e){toast(friendlyError(e));}
+}
+function opsRecallCustomersModal(type,id,affected){
+  const rows=Array.isArray(affected)&&affected.length?affected:(type==='base'?opsAffectedBaseCustomers(id):opsAffectedIngredientCustomers(id));
+  openModal('Richiamo: clienti da contattare',`<p>Il lotto è bloccato. Controlla i clienti coinvolti e invia un messaggio in chat solo dopo conferma.</p>${opsAffectedHtml(rows)}
+    <div class="row"><button class="primary" onclick="opsNotifyRecallCustomers('${type}','${id}')">Invia avviso in chat ai clienti coinvolti</button><button onclick="closeModal()">Chiudi</button></div>`);
+}
+async function opsNotifyRecallCustomers(type,id){
+  const rows=type==='base'?opsAffectedBaseCustomers(id):opsAffectedIngredientCustomers(id);
+  if(!rows.length)return toast('Nessun cliente da avvisare.');
+  const lot=type==='base'?state.lots.find(l=>l.id===id):state.ingredient_lots.find(l=>l.id===id);
+  const code=type==='base'?lot?.code:lot?.supplier_lot_code;
+  const message=prompt('Messaggio da inviare in chat ai clienti coinvolti:','Buongiorno, per sicurezza stiamo richiamando il lotto '+code+'. Non utilizzare le basi di questo lotto e contattaci per sostituzione o rimborso. Ci scusiamo per il disagio.');
+  if(!String(message||'').trim())return;
+  if(!confirm('Inviare questo avviso a '+rows.length+' clienti in chat?'))return;
+  try{
+    for(const row of rows)await dbInsert('chat_messages',{customer_id:row.customer_id,sender_profile_id:profile.id,sender_role:'admin',body:message.trim(),lot_id:type==='base'?id:null});
+    toast('Avviso richiamo inviato in chat a '+rows.length+' clienti.');
+    closeModal(); render();
+  }catch(e){toast(friendlyError(e));}
+}
+function opsRecallView(){
+  const base=state.lots.filter(l=>opsIsBlocked(l)||l.recall_status==='closed');
+  const ing=state.ingredient_lots.filter(l=>opsIsBlocked(l)||l.recall_status==='closed');
+  const events=[...(state.lot_recall_events||[])].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).slice(0,30);
+  return `<div class="ops-grid">
+    <section class="card ops-card"><h3>Lotti basi bloccati / richiamo</h3>
+      ${base.length?table(['Lotto','Prodotto','Scadenza','Disp.','Stato','Azioni'],base.map(l=>`<tr><td><strong>${esc(l.code)}</strong>${l.block_reason?'<br><span class="muted">'+esc(l.block_reason)+'</span>':''}</td><td>${esc(productName(l.product_id))}</td><td>${fmtDate(l.expiry_date)}</td><td>${l.quantity_available}</td><td><span class="pill red">${esc(opsRecallLabel(l))}</span></td><td><button class="small" onclick="opsShowBaseQr('${l.id}')">Apri</button> <button class="small" onclick="opsRecallCustomersModal('base','${l.id}')">Clienti</button></td></tr>`)):'<div class="empty">Nessun lotto basi bloccato.</div>'}
+      <label>Blocca un altro lotto basi<select id="opsRecallBaseSelect">${state.lots.filter(l=>!opsIsBlocked(l)).map(l=>`<option value="${l.id}">${esc(l.code)} · ${esc(productName(l.product_id))} · scad. ${fmtDate(l.expiry_date)}</option>`).join('')}</select></label>
+      <div class="row"><button class="danger" onclick="opsSetLotBlock('base',document.getElementById('opsRecallBaseSelect').value,'blocked')">Blocca</button><button class="danger" onclick="opsSetLotBlock('base',document.getElementById('opsRecallBaseSelect').value,'recall')">Richiamo</button></div>
+    </section>
+    <section class="card ops-card"><h3>Materie prime bloccate / richiamo</h3>
+      ${ing.length?table(['Lotto','Ingrediente','Scadenza','Disp.','Stato','Azioni'],ing.map(l=>{const i=state.ingredients.find(x=>x.id===l.ingredient_id);return `<tr><td><strong>${esc(l.supplier_lot_code)}</strong>${l.block_reason?'<br><span class="muted">'+esc(l.block_reason)+'</span>':''}</td><td>${esc(i?.name||'')}</td><td>${fmtDate(l.expiry_date)}</td><td>${fmtQty(l.quantity_available)} ${esc(i?.unit||'')}</td><td><span class="pill red">${esc(opsRecallLabel(l))}</span></td><td><button class="small" onclick="opsShowIngredientQr('${l.id}')">Apri</button> <button class="small" onclick="opsRecallCustomersModal('ingredient','${l.id}')">Clienti</button></td></tr>`;})):'<div class="empty">Nessuna materia prima bloccata.</div>'}
+      <label>Blocca un altro lotto materia prima<select id="opsRecallIngredientSelect">${state.ingredient_lots.filter(l=>!opsIsBlocked(l)).map(l=>{const i=state.ingredients.find(x=>x.id===l.ingredient_id);return `<option value="${l.id}">${esc(i?.name||'')} · ${esc(l.supplier_lot_code)} · scad. ${fmtDate(l.expiry_date)}</option>`;}).join('')}</select></label>
+      <div class="row"><button class="danger" onclick="opsSetLotBlock('ingredient',document.getElementById('opsRecallIngredientSelect').value,'blocked')">Blocca</button><button class="danger" onclick="opsSetLotBlock('ingredient',document.getElementById('opsRecallIngredientSelect').value,'recall')">Richiamo</button></div>
+    </section>
+  </div>
+  <section class="section card"><h3>Storico blocchi e richiami</h3>${events.length?table(['Data','Tipo','Lotto','Azione','Motivo'],events.map(e=>`<tr><td>${fmtDate(e.created_at)}</td><td>${e.lot_type==='base'?'Basi':'Materia prima'}</td><td>${esc(e.lot_code_snapshot||'')}</td><td>${esc(e.action)}</td><td>${esc(e.reason||'')}</td></tr>`)):'<div class="empty">Nessun evento registrato.</div>'}</section>`;
+}
+
+function opsInventoryView(){
+  const sessions=[...(state.inventory_sessions||[])].sort((a,b)=>new Date(b.started_at||b.created_at)-new Date(a.started_at||a.created_at));
+  const open=sessions.find(s=>s.status==='open');
+  const selected=sessions.find(s=>s.id===opsInventorySessionId)||open||sessions[0]||null;
+  if(selected)opsInventorySessionId=selected.id;
+  const items=selected?(state.inventory_items||[]).filter(i=>i.session_id===selected.id):[];
+  const counted=items.filter(i=>i.counted_quantity!==null&&i.counted_quantity!==undefined);
+  const diffs=counted.filter(i=>Number(i.counted_quantity)!==Number(i.expected_quantity));
+  return `<section class="card ops-card"><div class="section-head"><div><h3>Inventario guidato</h3><p class="muted">Conta basi e materie prime lotto per lotto. Le differenze richiedono un motivo e vengono applicate solo alla chiusura.</p></div>
+    <button class="primary" onclick="opsStartInventory()" ${open?'disabled':''}>${open?'Inventario già aperto':'Avvia inventario'}</button></div>
+    ${sessions.length?`<label>Sessione<select onchange="opsInventorySessionId=this.value;render()">${sessions.map(s=>`<option value="${s.id}" ${selected?.id===s.id?'selected':''}>${esc(s.title||'Inventario')} · ${fmtDate(s.started_at)} · ${esc(s.status)}</option>`).join('')}</select></label>`:''}
+    ${selected?`<div class="ops-summary"><span><strong>${counted.length}/${items.length}</strong> conteggiati</span><span><strong>${diffs.length}</strong> differenze</span><span>Stato <strong>${esc(selected.status)}</strong></span></div>
+    ${items.length?table(['Tipo','Lotto','Previsti','Contati','Differenza','Motivo rettifica',''],items.map(i=>{
+      const diff=i.counted_quantity==null?null:Number(i.counted_quantity)-Number(i.expected_quantity);
+      return `<tr><td>${i.item_type==='base_lot'?'Basi':'Materia prima'}<br><span class="muted">${esc(i.name_snapshot||'')}</span></td><td><strong>${esc(i.code_snapshot||'')}</strong></td><td>${fmtQty(i.expected_quantity)} ${esc(i.unit)}</td>
+      <td><input class="ops-count" type="number" inputmode="decimal" min="0" step="${i.item_type==='base_lot'?'1':'0.001'}" value="${i.counted_quantity??''}" placeholder="Conta" ${selected.status!=='open'?'disabled':''} onchange="opsSaveInventoryCount('${i.id}',this.value)"></td>
+      <td>${diff===null?'—':`<strong class="${diff?'text-danger':''}">${diff>0?'+':''}${fmtQty(diff)} ${esc(i.unit)}</strong>`}</td>
+      <td><input value="${esc(i.reason||'')}" placeholder="Obbligatorio se differenza" ${selected.status!=='open'?'disabled':''} onchange="opsSaveInventoryReason('${i.id}',this.value)"></td>
+      <td>${i.applied_at?'<span class="pill green">applicata</span>':''}</td></tr>`;
+    })):'<div class="empty">Nessun lotto da contare.</div>'}
+    ${selected.status==='open'?`<div class="row ops-sticky-actions"><button class="primary big-btn" onclick="opsApplyInventory('${selected.id}')">Chiudi e applica rettifiche</button><button class="danger-ghost" onclick="opsCancelInventory('${selected.id}')">Annulla inventario</button></div>`:''}
+    `:'<div class="empty">Avvia il primo inventario per creare l’elenco dei lotti da contare.</div>'}
+  </section>`;
+}
+async function opsStartInventory(){
+  try{
+    opsRequireMigration();
+    if((state.inventory_sessions||[]).some(s=>s.status==='open'))return toast('C’è già un inventario aperto.');
+    const session=await dbInsert('inventory_sessions',{title:'Inventario '+fmtDate(todayISO()),status:'open',started_by:profile.id});
+    const rows=[
+      ...state.lots.map(l=>({session_id:session.id,item_type:'base_lot',lot_id:l.id,code_snapshot:l.code,name_snapshot:productName(l.product_id),unit:'pz',expected_quantity:Number(l.quantity_available||0)})),
+      ...state.ingredient_lots.map(l=>{const i=state.ingredients.find(x=>x.id===l.ingredient_id);return {session_id:session.id,item_type:'ingredient_lot',lot_id:l.id,code_snapshot:l.supplier_lot_code,name_snapshot:i?.name||'Ingrediente',unit:i?.unit||'kg',expected_quantity:Number(l.quantity_available||0)};})
+    ];
+    for(const row of rows)await dbInsert('inventory_items',row);
+    opsInventorySessionId=session.id;
+    if(HAS_SUPABASE)await loadData();
+    toast('Inventario avviato: conta i lotti e inserisci le quantità reali.');
+    render();
+  }catch(e){toast(friendlyError(e));}
+}
+async function opsSaveInventoryCount(id,value){
+  const item=(state.inventory_items||[]).find(i=>i.id===id); if(!item)return;
+  const counted=value===''?null:Number(value);
+  if(counted!==null&&(!Number.isFinite(counted)||counted<0))return toast('Conteggio non valido.');
+  if(item.item_type==='base_lot'&&counted!==null&&!Number.isInteger(counted))return toast('Le basi si contano a pezzi interi.');
+  try{await dbUpdate('inventory_items',id,{counted_quantity:counted,updated_at:new Date().toISOString()});render();}
+  catch(e){toast(friendlyError(e));}
+}
+async function opsSaveInventoryReason(id,value){
+  try{await dbUpdate('inventory_items',id,{reason:String(value||'').trim()||null,updated_at:new Date().toISOString()});}
+  catch(e){toast(friendlyError(e));}
+}
+async function opsApplyInventory(sessionId){
+  const items=(state.inventory_items||[]).filter(i=>i.session_id===sessionId);
+  const counted=items.filter(i=>i.counted_quantity!==null&&i.counted_quantity!==undefined);
+  if(!counted.length)return toast('Conta almeno un lotto prima di chiudere.');
+  const missingReason=counted.filter(i=>Number(i.counted_quantity)!==Number(i.expected_quantity)&&!String(i.reason||'').trim());
+  if(missingReason.length)return toast('Inserisci il motivo per '+missingReason.length+' differenze prima di applicare.');
+  if(!confirm('Chiudere inventario e applicare '+counted.length+' conteggi? Le giacenze verranno rettificate e i movimenti registrati.'))return;
+  try{
+    opsRequireMigration();
+    if(HAS_SUPABASE){
+      const {error}=await sb.rpc('apply_inventory_session_admin',{p_session_id:sessionId});
+      if(error)throw error;
+      await loadData();
+    }else{
+      for(const item of counted){
+        const tableName=item.item_type==='base_lot'?'lots':'ingredient_lots';
+        const lot=state[tableName].find(l=>l.id===item.lot_id); if(!lot)continue;
+        const diff=Number(item.counted_quantity)-Number(lot.quantity_available||0);
+        const patch={quantity_available:Number(item.counted_quantity),quantity_initial:Math.max(Number(lot.quantity_initial||0),Number(item.counted_quantity))};
+        if(item.item_type==='base_lot')patch.status=opsIsBlocked(lot)?'bloccato':Number(item.counted_quantity)>0?'in_magazzino':'esaurito';
+        await dbUpdate(tableName,lot.id,patch);
+        if(diff)await dbInsert('stock_movements',{item_type:item.item_type,item_id:lot.id,description:'Rettifica inventario lotto '+(item.code_snapshot||''),quantity:diff,notes:item.reason});
+        await dbUpdate('inventory_items',item.id,{expected_quantity:Number(lot.quantity_available||0),applied_at:new Date().toISOString()});
+      }
+      await dbUpdate('inventory_sessions',sessionId,{status:'closed',closed_at:new Date().toISOString()});
+    }
+    toast('Inventario chiuso e rettifiche applicate.');
+    render();
+  }catch(e){toast(friendlyError(e));}
+}
+async function opsCancelInventory(sessionId){
+  if(!confirm('Annullare inventario senza modificare le giacenze?'))return;
+  try{await dbUpdate('inventory_sessions',sessionId,{status:'cancelled',closed_at:new Date().toISOString()});toast('Inventario annullato.');render();}
+  catch(e){toast(friendlyError(e));}
+}
+
+function opsCollectionRows(){
+  const rows=[];
+  const invoicedOrderIds=new Set();
+  for(const invoice of state.invoices||[]){
+    if(invoice.status==='annullata')continue;
+    if(invoice.order_id)invoicedOrderIds.add(invoice.order_id);
+    const residual=Math.max(0,Number(invoice.amount||0)-Number(invoice.paid_amount||0));
+    if(residual<=0.005)continue;
+    rows.push({key:'inv-'+invoice.id,customer_id:invoice.customer_id,invoice_id:invoice.id,order_id:invoice.order_id||null,
+      label:'Fattura '+(invoice.number||'da numerare'),due_date:invoice.due_date||invoice.issue_date,amount:residual,total:Number(invoice.amount||0)});
+  }
+  for(const order of visibleOrders()){
+    if(invoicedOrderIds.has(order.id))continue;
+    const info=orderPaymentInfo(order);
+    if(info.residual<=0.005)continue;
+    rows.push({key:'ord-'+order.id,customer_id:order.customer_id,invoice_id:null,order_id:order.id,
+      label:'Ordine '+fmtDate(order.requested_date||order.created_at),due_date:order.requested_date||String(order.created_at||'').slice(0,10),amount:info.residual,total:Number(order.total||0)});
+  }
+  return rows.map(r=>{
+    const due=r.due_date||todayISO();
+    const days=Math.floor((new Date(todayISO()+'T12:00:00')-new Date(due+'T12:00:00'))/864e5);
+    const reminders=(state.payment_reminders||[]).filter(x=>x.customer_id===r.customer_id&&((r.invoice_id&&x.invoice_id===r.invoice_id)||(r.order_id&&x.order_id===r.order_id)))
+      .sort((a,b)=>new Date(b.sent_at)-new Date(a.sent_at));
+    return {...r,days_overdue:days,last_reminder:reminders[0]||null,reminder_count:reminders.length};
+  }).sort((a,b)=>b.days_overdue-a.days_overdue||b.amount-a.amount);
+}
+function opsCollectionsView(){
+  const rows=opsCollectionRows();
+  const total=rows.reduce((a,r)=>a+r.amount,0);
+  const overdue=rows.filter(r=>r.days_overdue>0);
+  const buckets=[
+    ['Non ancora scaduti',rows.filter(r=>r.days_overdue<=0)],
+    ['Scaduti 1–7 giorni',rows.filter(r=>r.days_overdue>=1&&r.days_overdue<=7)],
+    ['Scaduti 8–30 giorni',rows.filter(r=>r.days_overdue>=8&&r.days_overdue<=30)],
+    ['Scaduti oltre 30 giorni',rows.filter(r=>r.days_overdue>30)]
+  ];
+  return `<section class="card ops-card"><div class="section-head"><div><h3>Scadenzario incassi</h3><p class="muted">Fatture e ordini non saldati, dal più urgente. Il sollecito parte in chat solo dopo la tua conferma.</p></div>
+    <div class="balance-card"><span>Da incassare</span><strong>${euro(total)}</strong><small>${overdue.length} scaduti</small></div></div>
+    <div class="ops-summary">${buckets.map(([label,items])=>`<span>${esc(label)}: <strong>${items.length} · ${euro(items.reduce((a,r)=>a+r.amount,0))}</strong></span>`).join('')}</div>
+    ${rows.length?table(['Cliente','Documento','Scadenza','Ritardo','Residuo','Ultimo sollecito','Azioni'],rows.map(r=>`<tr>
+      <td><strong>${esc(customerName(r.customer_id))}</strong></td><td>${esc(r.label)}</td><td>${fmtDate(r.due_date)}</td>
+      <td>${r.days_overdue>0?'<span class="pill red">'+r.days_overdue+' giorni</span>':r.days_overdue===0?'<span class="pill">oggi</span>':'<span class="pill green">tra '+Math.abs(r.days_overdue)+' giorni</span>'}</td>
+      <td><strong>${euro(r.amount)}</strong></td>
+      <td>${r.last_reminder?fmtDate(r.last_reminder.sent_at)+' · '+r.reminder_count+' invii':'Mai sollecitato'}</td>
+      <td><button class="small primary" onclick="opsSendPaymentReminder('${r.key}')">Sollecita in chat</button> <button class="small" onclick="selectedCustomerChat='${r.customer_id}';go('chat')">Apri chat</button></td></tr>`))
+      :'<div class="empty">Nessun incasso in sospeso: tutto saldato.</div>'}
+  </section>`;
+}
+async function opsSendPaymentReminder(key){
+  const row=opsCollectionRows().find(r=>r.key===key); if(!row)return;
+  const customer=state.customers.find(c=>c.id===row.customer_id);
+  const defaultMessage='Buongiorno '+(customer?.contact_name||customer?.name||'')+', le ricordiamo che risulta da saldare '+euro(row.amount)+' per '+row.label.toLowerCase()+' con scadenza '+fmtDate(row.due_date)+'. Può effettuare il pagamento secondo gli accordi o contattarci in questa chat. Grazie, Menja i Mut.';
+  const message=prompt('Messaggio di sollecito da inviare in chat:',defaultMessage);
+  if(!String(message||'').trim())return;
+  if(!confirm('Inviare il sollecito a '+customerName(row.customer_id)+' in chat?'))return;
+  try{
+    opsRequireMigration();
+    await dbInsert('chat_messages',{customer_id:row.customer_id,sender_profile_id:profile.id,sender_role:'admin',body:message.trim(),order_id:row.order_id});
+    await dbInsert('payment_reminders',{customer_id:row.customer_id,invoice_id:row.invoice_id,order_id:row.order_id,amount_due:row.amount,due_date:row.due_date,channel:'chat',message:message.trim(),sent_by:profile.id});
+    if(HAS_SUPABASE)await loadData();
+    toast('Sollecito inviato in chat e registrato.');
+    render();
+  }catch(e){toast(friendlyError(e));}
+}
+
+function opsRecurringItems(id){ return (state.recurring_order_items||[]).filter(i=>i.recurring_order_id===id); }
+function opsRecurringOccurrences(id=null){ return (state.recurring_order_occurrences||[]).filter(o=>!id||o.recurring_order_id===id).sort((a,b)=>String(a.scheduled_date).localeCompare(String(b.scheduled_date))); }
+function opsNextRecurringDate(row,fromDate){
+  const d=new Date((fromDate||row.next_date||todayISO())+'T12:00:00');
+  if(row.frequency==='weekly')d.setDate(d.getDate()+7);
+  else if(row.frequency==='biweekly')d.setDate(d.getDate()+14);
+  else { d.setMonth(d.getMonth()+1); d.setDate(Math.min(Number(row.day_of_month||d.getDate()),28)); }
+  return d.toISOString().slice(0,10);
+}
+function opsRecurringView(){
+  const rows=[...(state.recurring_orders||[])].sort((a,b)=>String(a.next_date).localeCompare(String(b.next_date)));
+  const pending=opsRecurringOccurrences().filter(o=>o.status==='pending');
+  return `<section class="card ops-card"><div class="section-head"><div><h3>Ordini ricorrenti aziende</h3><p class="muted">Esempio: hotel ogni lunedì 100 basi. Nessun ordine nasce da solo: prima vedi la proposta e la confermi tu.</p></div>
+    <div class="row"><button onclick="opsGenerateRecurringProposals()">Genera proposte prossime</button><button class="primary" onclick="opsRecurringForm()">+ Nuovo ricorrente</button></div></div>
+    ${pending.length?`<h3>Proposte da confermare</h3>${table(['Data','Cliente','Prodotti','Azioni'],pending.map(o=>{
+      const r=rows.find(x=>x.id===o.recurring_order_id); if(!r)return '';
+      const items=opsRecurringItems(r.id);
+      return `<tr><td><strong>${fmtDate(o.scheduled_date)}</strong></td><td>${esc(customerName(r.customer_id))}</td><td>${items.map(i=>esc(i.product_name_snapshot||productName(i.product_id))+' ×'+i.quantity).join('<br>')}</td>
+      <td><button class="small primary" onclick="opsConfirmRecurring('${o.id}')">Conferma e crea ordine</button> <button class="small" onclick="opsSkipRecurring('${o.id}')">Salta</button></td></tr>`;
+    }))}`:'<div class="empty">Nessuna proposta in attesa. Premi “Genera proposte prossime” quando vuoi controllare le prossime date.</div>'}
+    <h3>Ricorrenze impostate</h3>
+    ${rows.length?table(['Cliente','Frequenza','Prossima data','Prodotti','Stato','Azioni'],rows.map(r=>`<tr>
+      <td><strong>${esc(customerName(r.customer_id))}</strong><br><span class="muted">${esc(r.title||'')}</span></td>
+      <td>${{weekly:'Settimanale',biweekly:'Ogni 2 settimane',monthly:'Mensile'}[r.frequency]||esc(r.frequency)}${r.weekday?' · giorno '+r.weekday:''}${r.day_of_month?' · giorno '+r.day_of_month:''}</td>
+      <td>${fmtDate(r.next_date)}</td>
+      <td>${opsRecurringItems(r.id).map(i=>esc(i.product_name_snapshot||productName(i.product_id))+' ×'+i.quantity).join('<br>')}</td>
+      <td>${r.active?'<span class="pill green">attiva</span>':'<span class="pill">sospesa</span>'}</td>
+      <td><button class="small" onclick="opsRecurringForm('${r.id}')">Modifica</button> <button class="small" onclick="opsToggleRecurring('${r.id}')">${r.active?'Sospendi':'Riattiva'}</button></td></tr>`))
+      :'<div class="empty">Nessuna ricorrenza impostata.</div>'}
+  </section>`;
+}
+function opsRecurringForm(id=null){
+  const row=(state.recurring_orders||[]).find(r=>r.id===id);
+  const item=row?opsRecurringItems(row.id)[0]:null;
+  const businesses=state.customers.filter(c=>c.type==='azienda'&&c.active!==false);
+  if(!businesses.length)return toast('Serve almeno un cliente azienda attivo.');
+  openModal(row?'Modifica ordine ricorrente':'Nuovo ordine ricorrente aziende',`
+    <form id="opsRecurringForm" class="form-grid">
+      <label>Cliente azienda<select name="customer_id" required>${businesses.map(c=>`<option value="${c.id}" ${row?.customer_id===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
+      <label>Titolo<input name="title" value="${esc(row?.title||'Ordine ricorrente')}" required></label>
+      <label>Prodotto<select name="product_id" required>${sortedProducts(true).map(p=>`<option value="${p.id}" ${item?.product_id===p.id?'selected':''}>${esc(p.name)} ${esc(p.format||'')}</option>`).join('')}</select></label>
+      <label>Quantità basi<input name="quantity" type="number" min="50" step="1" value="${item?.quantity||50}" required><small>Minimo aziende: 50 basi.</small></label>
+      <label>Frequenza<select name="frequency">
+        <option value="weekly" ${row?.frequency==='weekly'?'selected':''}>Ogni settimana</option>
+        <option value="biweekly" ${row?.frequency==='biweekly'?'selected':''}>Ogni 2 settimane</option>
+        <option value="monthly" ${row?.frequency==='monthly'?'selected':''}>Ogni mese</option></select></label>
+      ${datePickerField({name:'next_date',label:'Prossima data',value:row?.next_date||todayISO(),min:todayISO(),required:true})}
+      <label>Modalità<select name="fulfillment"><option value="consegna" ${row?.fulfillment!=='ritiro'?'selected':''}>Consegna</option><option value="ritiro" ${row?.fulfillment==='ritiro'?'selected':''}>Ritiro</option></select></label>
+      <label class="full">Note<textarea name="notes" rows="2">${esc(row?.notes||'')}</textarea></label>
+      <div class="full row"><button class="primary">Salva ricorrenza</button><button type="button" onclick="closeModal()">Annulla</button></div>
+    </form>`);
+  $('#opsRecurringForm').onsubmit=async e=>{
+    e.preventDefault();
+    const f=new FormData(e.target);
+    try{
+      opsRequireMigration();
+      const customer=state.customers.find(c=>c.id===f.get('customer_id'));
+      if(customer?.type!=='azienda')throw new Error('Gli ordini ricorrenti sono solo per aziende.');
+      const qty=Number(f.get('quantity'));
+      if(!Number.isInteger(qty)||qty<50)throw new Error('Quantità minima aziende: 50 basi.');
+      const date=f.get('next_date');
+      const weekday=((new Date(date+'T12:00:00').getDay()+6)%7)+1;
+      const payload={customer_id:customer.id,title:String(f.get('title')||'Ordine ricorrente').trim(),frequency:f.get('frequency'),
+        weekday:f.get('frequency')==='monthly'?null:weekday,day_of_month:f.get('frequency')==='monthly'?Number(date.slice(8,10)):null,
+        next_date:date,fulfillment:f.get('fulfillment'),address:customer.delivery_address||customer.address||'',notes:String(f.get('notes')||'').trim()||null,
+        active:true,updated_at:new Date().toISOString()};
+      let saved;
+      if(row)saved=await dbUpdate('recurring_orders',row.id,payload);
+      else saved=await dbInsert('recurring_orders',{...payload,created_by:profile.id});
+      const product=state.products.find(p=>p.id===f.get('product_id'));
+      const existing=opsRecurringItems(saved.id);
+      if(existing[0])await dbUpdate('recurring_order_items',existing[0].id,{product_id:product.id,product_name_snapshot:product.name,quantity:qty});
+      else await dbInsert('recurring_order_items',{recurring_order_id:saved.id,product_id:product.id,product_name_snapshot:product.name,quantity:qty});
+      for(const extra of existing.slice(1))await dbDelete('recurring_order_items',extra.id);
+      if(HAS_SUPABASE)await loadData();
+      toast('Ordine ricorrente salvato. Dovrai confermare ogni proposta.');
+      closeModal(); render();
+    }catch(err){toast(friendlyError(err));}
+  };
+}
+async function opsToggleRecurring(id){
+  const row=(state.recurring_orders||[]).find(r=>r.id===id); if(!row)return;
+  try{opsRequireMigration();await dbUpdate('recurring_orders',id,{active:!row.active,updated_at:new Date().toISOString()});toast(row.active?'Ricorrenza sospesa.':'Ricorrenza riattivata.');render();}
+  catch(e){toast(friendlyError(e));}
+}
+async function opsGenerateRecurringProposals(){
+  try{
+    opsRequireMigration();
+    const horizon=addDaysISO(todayISO(),14);
+    let created=0;
+    for(const row of (state.recurring_orders||[]).filter(r=>r.active)){
+      let date=row.next_date;
+      let guard=0;
+      while(date&&date<=horizon&&guard++<8){
+        if(!opsRecurringOccurrences(row.id).some(o=>o.scheduled_date===date)){
+          await dbInsert('recurring_order_occurrences',{recurring_order_id:row.id,scheduled_date:date,status:'pending'});
+          created++;
+        }
+        date=opsNextRecurringDate(row,date);
+      }
+    }
+    if(HAS_SUPABASE)await loadData();
+    toast(created?created+' proposte ricorrenti generate da confermare.':'Nessuna nuova proposta nei prossimi 14 giorni.');
+    render();
+  }catch(e){toast(friendlyError(e));}
+}
+async function opsConfirmRecurring(occurrenceId){
+  const occ=(state.recurring_order_occurrences||[]).find(o=>o.id===occurrenceId);
+  const row=(state.recurring_orders||[]).find(r=>r.id===occ?.recurring_order_id);
+  if(!occ||!row)return;
+  const customer=state.customers.find(c=>c.id===row.customer_id);
+  const items=opsRecurringItems(row.id);
+  const totalQty=items.reduce((a,i)=>a+Number(i.quantity||0),0);
+  if(customer?.type!=='azienda')return toast('Ricorrenza valida solo per aziende.');
+  if(totalQty<50)return toast('Quantità totale sotto il minimo aziende di 50 basi.');
+  if(!confirm('Creare ordine per '+customer.name+' del '+fmtDate(occ.scheduled_date)+' con '+totalQty+' basi?'))return;
+  try{
+    opsRequireMigration();
+    let subtotal=0,vat=0; const lines=[];
+    for(const item of items){
+      const product=state.products.find(p=>p.id===item.product_id);
+      if(!product)throw new Error('Prodotto ricorrente non trovato: '+(item.product_name_snapshot||''));
+      const price=effectivePrice(customer,product);
+      const lineSubtotal=roundMoney(Number(item.quantity)*price.unit);
+      const lineVat=roundMoney(lineSubtotal*Number(product.vat_rate||0)/100);
+      subtotal=roundMoney(subtotal+lineSubtotal); vat=roundMoney(vat+lineVat);
+      lines.push({product,item,price});
+    }
+    let order=null;
+    if(HAS_SUPABASE&&lines.length===1&&!auditMigrationMissing){
+      const {product,item}=lines[0];
+      const {data,error}=await sb.rpc('create_order_atomic',{
+        p_customer_id:customer.id,p_product_id:product.id,p_quantity:Number(item.quantity),
+        p_requested_date:occ.scheduled_date,p_time_slot:null,p_fulfillment:row.fulfillment,
+        p_address:row.address||customer.delivery_address||customer.address||'',
+        p_notes:(row.notes?row.notes+' · ':'')+'Ordine ricorrente confermato da Massimo'
+      });
+      if(error&&/function|schema cache|PGRST202/i.test(error.message||''))auditMigrationMissing=true;
+      else if(error)throw error;
+      else order=data;
+    }
+    if(!order){
+      order=await dbInsert('orders',{customer_id:customer.id,status:'nuovo',fulfillment:row.fulfillment,requested_date:occ.scheduled_date,
+        address:row.address||customer.delivery_address||customer.address||'',notes:(row.notes?row.notes+' · ':'')+'Ordine ricorrente confermato da Massimo',
+        subtotal,vat_total:vat,total:roundMoney(subtotal+vat),created_by:profile.id});
+      for(const {product,item,price} of lines){
+        await dbInsert('order_items',{order_id:order.id,product_id:product.id,product_name:product.name,quantity:Number(item.quantity),
+          unit_price:price.unit,vat_rate:product.vat_rate,list_unit_price:price.list,
+          discount_percent_snapshot:price.hasCustom?price.discountPercent:null,custom_price_applied:price.hasCustom,price_note_snapshot:price.note||null});
+      }
+      if(!HAS_SUPABASE)await dbInsert('deliveries',{order_id:order.id,customer_id:customer.id,scheduled_date:occ.scheduled_date,
+        address:row.address||customer.delivery_address||customer.address||'',status:'da_preparare'});
+    }
+    await dbUpdate('recurring_order_occurrences',occ.id,{status:'confirmed',order_id:order.id,decided_by:profile.id,decided_at:new Date().toISOString()});
+    await dbUpdate('recurring_orders',row.id,{last_generated_date:occ.scheduled_date,next_date:opsNextRecurringDate(row,occ.scheduled_date),updated_at:new Date().toISOString()});
+    if(HAS_SUPABASE)await loadData();
+    toast('Ordine ricorrente confermato e creato.');
+    render();
+  }catch(e){toast(friendlyError(e));}
+}
+async function opsSkipRecurring(occurrenceId){
+  const occ=(state.recurring_order_occurrences||[]).find(o=>o.id===occurrenceId);
+  const row=(state.recurring_orders||[]).find(r=>r.id===occ?.recurring_order_id);
+  if(!occ||!row||!confirm('Saltare la proposta del '+fmtDate(occ.scheduled_date)+'?'))return;
+  try{
+    opsRequireMigration();
+    await dbUpdate('recurring_order_occurrences',occ.id,{status:'skipped',decided_by:profile.id,decided_at:new Date().toISOString()});
+    if(row.next_date===occ.scheduled_date)await dbUpdate('recurring_orders',row.id,{next_date:opsNextRecurringDate(row,occ.scheduled_date),updated_at:new Date().toISOString()});
+    toast('Proposta saltata.');
+    render();
+  }catch(e){toast(friendlyError(e));}
+}
+
+function opsLabelIngredients(product,lot=null){
+  if(product?.ingredients_label)return product.ingredients_label;
+  const production=lot?state.productions.find(p=>p.id===lot.production_id):null;
+  const selected=Array.isArray(production?.selected_ingredients)?production.selected_ingredients:[];
+  const names=selected.map(x=>x.name||x.ingredient_name||state.ingredients.find(i=>i.id===(x.ingredient_id||x.id))?.name).filter(Boolean);
+  if(names.length)return names.join(', ');
+  const recipe=(state.product_recipe_items||[]).filter(r=>r.product_id===product?.id)
+    .map(r=>state.ingredients.find(i=>i.id===r.ingredient_id)?.name).filter(Boolean);
+  return recipe.length?recipe.join(', '):'Farina di grano tenero, acqua, sale, lievito, olio — DA VALIDARE';
+}
+function opsLabelsView(){
+  const products=sortedProducts(true);
+  const lots=[...state.lots].sort((a,b)=>String(a.expiry_date).localeCompare(String(b.expiry_date))).slice(0,50);
+  return `<div class="ops-grid">
+    <section class="card ops-card"><h3>Etichetta completa lotto</h3>
+      <p class="muted">Ingredienti, allergeni, peso netto, scadenza, conservazione, produttore e QR. Testo da validare con HACCP/consulente prima della vendita.</p>
+      <label>Lotto<select id="opsLabelLotSelect">${lots.map(l=>`<option value="${l.id}">${esc(l.code)} · ${esc(productName(l.product_id))} · scad. ${fmtDate(l.expiry_date)}</option>`).join('')}</select></label>
+      <div class="row"><button class="primary" onclick="printLotLabel(document.getElementById('opsLabelLotSelect').value)">Stampa etichetta completa</button>
+      <button onclick="opsLabelSettingsForm()">Imposta testi etichetta</button></div>
+    </section>
+    <section class="card ops-card"><h3>Testi salvati per prodotto</h3>
+      ${products.map(p=>`<div class="ops-label-row"><strong>${esc(p.name)}</strong><span>Peso netto ${esc(p.label_net_weight_g||p.weight_g||'da inserire')} g · Allergeni ${esc(p.allergens||'da inserire')}</span><small>${esc(opsLabelIngredients(p))}</small><button class="small" onclick="opsLabelSettingsForm('${p.id}')">Modifica testi</button></div>`).join('')}
+    </section>
+  </div>`;
+}
+function opsLabelSettingsForm(productId=null){
+  const product=state.products.find(p=>p.id===productId)||mainProduct();
+  if(!product)return toast('Nessun prodotto attivo.');
+  genericForm('Testi etichetta · '+product.name,[
+    {name:'ingredients_label',label:'Ingredienti in ordine decrescente',type:'textarea',value:product.ingredients_label||opsLabelIngredients(product)},
+    {name:'allergens',label:'Allergeni',value:product.allergens||'Glutine',required:true},
+    {name:'label_net_weight_g',label:'Peso netto reale (g)',type:'number',step:'1',min:'1',value:product.label_net_weight_g||product.weight_g||''},
+    {name:'storage_label',label:'Conservazione e uso',type:'textarea',value:product.storage_label||'Conservare in luogo fresco e asciutto, lontano da calore e luce diretta. Condire e infornare a 220–250°C per 4–8 minuti. Assorbitore di ossigeno non commestibile: rimuovere prima dell’uso.'},
+    {name:'producer_label',label:'Produttore / indirizzo',value:product.producer_label||'Menja i Mut — Pizza Lab, Alghero (SS) — indirizzo da completare'},
+    {name:'nutrition_label',label:'Valori nutrizionali medi per 100 g',type:'textarea',value:product.nutrition_label||'Energia, grassi, carboidrati, zuccheri, proteine e sale: valori da inserire dopo analisi/validazione.'},
+    {name:'label_notes',label:'Note interne validazione',type:'textarea',value:product.label_notes||''}
+  ],product,async v=>{
+    opsRequireMigration();
+    await dbUpdate('products',product.id,v);
+    toast('Testi etichetta salvati. Validali con HACCP/consulente prima dell’uso.');
+  });
+}
+
+/* Etichetta completa: sostituisce la precedente etichetta lotto essenziale. */
+function printLotLabel(id){
+  const lot=state.lots.find(x=>x.id===id); if(!lot)return;
+  const p=state.products.find(x=>x.id===lot.product_id);
+  const net=p?.label_net_weight_g||p?.weight_g;
+  printDocument('Etichetta lotto '+lot.code,`
+    <div style="border:2px solid #111;padding:22px;max-width:640px">
+      <div style="display:flex;gap:20px;align-items:flex-start">
+        <div style="flex:1">
+          <h2 style="margin-top:0">${esc(p?.name||'Base pizza precotta')}</h2>
+          <p><strong>Formato:</strong> ${esc(p?.format||'Ø 30 cm')}<br>
+          <strong>Peso netto:</strong> ${net?esc(net)+' g':'DA VERIFICARE'}<br>
+          <strong>Lotto:</strong> ${esc(lot.code)}<br>
+          <strong>Produzione:</strong> ${fmtDate(lot.production_date)}<br>
+          <strong>Da consumarsi preferibilmente entro:</strong> ${fmtDate(lot.expiry_date)}</p>
+        </div>
+        <div style="text-align:center">${qrSvg(opsBasePayload(lot),170)}<div><strong>${esc(lot.code)}</strong></div></div>
+      </div>
+      <p><strong>Ingredienti:</strong> ${esc(opsLabelIngredients(p,lot))}</p>
+      <p><strong>Allergeni:</strong> ${esc(p?.allergens||'Glutine — DA VALIDARE')}</p>
+      <p><strong>Conservazione e uso:</strong> ${esc(p?.storage_label||'Conservare in luogo fresco e asciutto, lontano da calore e luce diretta. Condire e infornare a 220–250°C per 4–8 minuti. Assorbitore di ossigeno non commestibile: rimuovere prima dell’uso.')}</p>
+      <p><strong>Valori nutrizionali medi per 100 g:</strong> ${esc(p?.nutrition_label||'Da inserire dopo analisi/validazione.')}</p>
+      <p><strong>Produttore:</strong> ${esc(p?.producer_label||'Menja i Mut — Pizza Lab, Alghero (SS) — indirizzo da completare')}</p>
+      <p style="border-top:1px solid #999;padding-top:10px"><strong>DA VALIDARE</strong> con HACCP/consulente alimentare prima della vendita: ingredienti, allergeni, peso netto reale, valori nutrizionali, diciture e indirizzo produttore.</p>
+    </div>`);
+}
+
+function opsStableStringify(value){
+  if(value===null||typeof value!=='object')return JSON.stringify(value);
+  if(Array.isArray(value))return '['+value.map(opsStableStringify).join(',')+']';
+  return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+opsStableStringify(value[k])).join(',')+'}';
+}
+async function opsBackupChecksum(stateData){ return sha256Hex(opsStableStringify(stateData)); }
+async function opsRecordBackupRun(kind,fileName,sha256,counts,complete,omitted,notes){
+  if(operationsMigrationMissing)return;
+  try{
+    await dbInsert('backup_runs',{kind,file_name:fileName||null,sha256:sha256||null,
+      total_rows:Object.values(counts||{}).reduce((a,n)=>a+Number(n||0),0),
+      table_counts:counts||{},complete:!!complete,omitted_tables:omitted||[],notes:notes||null,created_by:profile?.id||null});
+  }catch(e){ console.warn('backup_runs',e.message); }
+}
+function opsBackupVerifyHtml(){
+  const r=opsBackupReport;
+  if(!r)return '<p class="muted">Scegli un file backup JSON: controllo checksum, tabelle, conteggi e collegamenti principali senza modificare dati.</p>';
+  return `<div class="notice ${r.ok?'':'error'}"><strong>${r.ok?'Backup verificato':'Backup da controllare'}</strong><br>
+    File ${esc(r.file_name)} · esportato ${esc(r.exported_at||'data non indicata')} · ${r.total_rows} righe · completezza dichiarata: ${r.complete?'completo':'incompleto'}<br>
+    Checksum SHA-256: ${r.checksum_status==='ok'?'corretto':r.checksum_status==='missing'?'assente (backup vecchio)':'NON corrispondente'}<br>
+    ${r.omitted.length?'Tabelle omesse: '+esc(r.omitted.join(', '))+'<br>':''}
+    ${r.problems.length?'Problemi: '+esc(r.problems.join(' · ')):'Nessun problema strutturale rilevato.'}
+    </div>
+    <div class="row"><button class="primary" onclick="opsGuidedRestore()">Ripristino guidato sicuro</button></div>`;
+}
+async function opsVerifyBackupFile(event){
+  const file=event.target.files?.[0]; if(!file)return;
+  try{
+    const data=JSON.parse(await file.text());
+    const incoming=data.state||data;
+    if(!incoming||typeof incoming!=='object'||Array.isArray(incoming))throw new Error('Struttura backup non valida.');
+    const problems=[], counts={};
+    for(const table of TABLES){
+      if(!Array.isArray(incoming[table])){if(!OPTIONAL_TABLES.has(table))problems.push('tabella mancante '+table);counts[table]=0;}
+      else counts[table]=incoming[table].length;
+    }
+    const ids=table=>new Set((incoming[table]||[]).map(r=>r.id).filter(Boolean));
+    const customers=ids('customers'),orders=ids('orders'),products=ids('products'),lots=ids('lots');
+    const broken=[
+      ['ordini senza cliente',(incoming.orders||[]).filter(o=>o.customer_id&&!customers.has(o.customer_id)).length],
+      ['righe ordine senza ordine',(incoming.order_items||[]).filter(i=>i.order_id&&!orders.has(i.order_id)).length],
+      ['righe ordine senza prodotto',(incoming.order_items||[]).filter(i=>i.product_id&&!products.has(i.product_id)).length],
+      ['allocazioni senza ordine/lotto',(incoming.lot_allocations||[]).filter(a=>(a.order_id&&!orders.has(a.order_id))||(a.lot_id&&!lots.has(a.lot_id))).length]
+    ].filter(([,n])=>n>0);
+    broken.forEach(([label,n])=>problems.push(label+': '+n));
+    let checksumStatus='missing';
+    if(data.sha256){
+      const actual=await opsBackupChecksum(incoming);
+      checksumStatus=actual===data.sha256?'ok':'mismatch';
+      if(checksumStatus!=='ok')problems.push('checksum non corrispondente');
+    }
+    if(data.counts){
+      for(const [table,count] of Object.entries(data.counts))
+        if(Number(count)!==Number(counts[table]||0))problems.push('conteggio diverso '+table);
+    }
+    opsBackupReport={
+      ok:!problems.length,file_name:file.name,exported_at:data.exported_at||'',
+      complete:data.complete!==false&&!(data.omitted_tables||[]).length,
+      omitted:data.omitted_tables||[],counts,total_rows:Object.values(counts).reduce((a,n)=>a+n,0),
+      checksum_status:checksumStatus,sha256:data.sha256||null,problems,data,incoming
+    };
+    await opsRecordBackupRun('verify',file.name,data.sha256||null,counts,opsBackupReport.complete,opsBackupReport.omitted,problems.join(' · ')||'Verifica superata');
+    toast(opsBackupReport.ok?'Backup verificato correttamente.':'Backup letto, ma ci sono problemi da controllare.');
+    render();
+  }catch(e){
+    opsBackupReport=null;
+    toast('Verifica backup non riuscita: '+friendlyError(e));
+  }finally{event.target.value='';}
+}
+async function opsGuidedRestore(){
+  const r=opsBackupReport;
+  if(!r)return toast('Verifica prima un file backup.');
+  if(!r.ok&&!confirm('Il backup ha problemi ('+r.problems.join(' · ')+'). Continuare comunque con il piano di ripristino?'))return;
+  if(!HAS_SUPABASE){
+    if(!confirm('Ripristinare questo backup nella demo locale? I dati demo attuali verranno sostituiti.'))return;
+    const seed=demoSeed(); state={...seed};
+    for(const t of TABLES)state[t]=Array.isArray(r.incoming[t])?r.incoming[t]:(seed[t]||[]);
+    saveDemo();
+    await opsRecordBackupRun('restore_plan',r.file_name,r.sha256,r.counts,r.complete,r.omitted,'Ripristino demo locale eseguito');
+    toast('Backup ripristinato nella demo locale.');
+    render();
+    return;
+  }
+  const plan=[
+    'PIANO DI RIPRISTINO SICURO — GESTIONALE MENJA I MUT',
+    'File: '+r.file_name,
+    'Esportato: '+(r.exported_at||'non indicato'),
+    'Righe totali: '+r.total_rows,
+    'Checksum: '+r.checksum_status,
+    'Completo: '+(r.complete?'sì':'no'),
+    'Tabelle omesse: '+(r.omitted.join(', ')||'nessuna'),
+    '',
+    '1. Non sovrascrivere mai il progetto Supabase attivo senza una copia verificata.',
+    '2. Crea un nuovo progetto Supabase gratuito di prova.',
+    '3. Esegui supabase/schema.sql nel SQL Editor del nuovo progetto.',
+    '4. Importa le tabelle rispettando le chiavi esterne: customers/products/ingredients/suppliers, poi orders/productions/lots, poi relazioni, chat, fidelity e operative.',
+    '5. Ricrea gli account Auth: il JSON non contiene password; ricollega profiles.customer_id.',
+    '6. Verifica conteggi, login admin/cliente, ordini, lotti, chat e push prima di cambiare config.js.',
+    '7. Solo dopo la prova, punta l’app al nuovo progetto e conserva il vecchio come fallback.',
+    '',
+    'Conteggi per tabella:',
+    ...Object.entries(r.counts).map(([t,n])=>'- '+t+': '+n)
+  ].join('\n');
+  download('piano-ripristino-menja-i-mut-'+todayISO()+'.txt',plan,'text/plain');
+  await opsRecordBackupRun('restore_plan',r.file_name,r.sha256,r.counts,r.complete,r.omitted,'Piano guidato scaricato; nessun dato sovrascritto');
+  openModal('Ripristino guidato sicuro',`<p>Ho scaricato il piano di ripristino. <strong>Non ho sovrascritto nessun dato</strong>: il ripristino Supabase va provato prima su un progetto separato, perché account/password Auth non sono nel JSON.</p>
+    <ol><li>Crea un progetto Supabase di prova.</li><li>Esegui <code>schema.sql</code>.</li><li>Importa le tabelle in ordine di dipendenza.</li><li>Ricrea account e collegamenti cliente.</li><li>Verifica tutto prima di cambiare configurazione.</li></ol>
+    <p class="muted">Conteggi verificati: ${r.total_rows} righe · checksum ${esc(r.checksum_status)} · ${r.complete?'backup completo':'backup incompleto'}.</p>`);
 }
 
 init();

@@ -1287,3 +1287,30 @@ button:disabled{cursor:wait;opacity:.62}
   .alert-row-value{white-space:normal;text-align:right;max-width:34%}
   .storage-compact .section-head{align-items:flex-start}
 }
+
+/* Controlli e QR — migliorie operative */
+.ops-page{display:grid;gap:16px}
+.ops-tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 10px;scrollbar-width:none}
+.ops-tabs::-webkit-scrollbar{display:none}
+.ops-tabs button{flex:0 0 auto;min-height:44px;border-radius:999px}
+.ops-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.ops-card{display:grid;gap:14px}
+.ops-card h3{margin:0}
+.ops-scan-box{min-height:220px;border:1px dashed var(--border,#8a7a55);border-radius:18px;display:grid;place-items:center;overflow:hidden;background:rgba(0,0,0,.18);text-align:center;padding:16px}
+.ops-scan-box video{width:100%;max-height:420px;object-fit:cover;border-radius:14px}
+.ops-qr-detail{display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:start}
+.ops-qr{background:#fff;border-radius:12px;max-width:100%;height:auto}
+.ops-code{word-break:break-all;font-size:.78rem}
+.ops-summary{display:flex;flex-wrap:wrap;gap:8px}
+.ops-summary span{border:1px solid var(--border,#8a7a55);border-radius:999px;padding:7px 11px}
+.ops-count{min-width:92px}
+.ops-sticky-actions{position:sticky;bottom:calc(76px + env(safe-area-inset-bottom));background:var(--surface,#171512);padding:10px;border-radius:16px;z-index:5}
+.ops-label-row{display:grid;gap:4px;padding:12px 0;border-bottom:1px solid rgba(201,162,75,.22)}
+.ops-label-row button{justify-self:start}
+.file-button{display:inline-flex;align-items:center;min-height:44px;padding:10px 16px;border:1px solid var(--border,#8a7a55);border-radius:999px;cursor:pointer;font-weight:700}
+@media(max-width:820px){
+  .ops-grid{grid-template-columns:1fr}
+  .ops-qr-detail{grid-template-columns:1fr;justify-items:center;text-align:center}
+  .ops-qr-detail .row{justify-content:center}
+  .ops-card .table-wrap{overflow-x:auto}
+}
