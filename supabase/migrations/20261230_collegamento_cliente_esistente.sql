@@ -53,7 +53,7 @@ declare
   profile_row public.profiles;
   customer_row public.customers;
   product_row public.products;
-  customer_type text;
+  v_customer_type text;
   exact_count int := 0;
   possible_count int := 0;
   already_approved boolean := false;
@@ -69,7 +69,7 @@ begin
   if profile_row.id is null then raise exception 'Registrazione inesistente'; end if;
   if profile_row.role='admin' then raise exception 'Account amministratore non approvabile come cliente'; end if;
   already_approved := profile_row.approved;
-  customer_type := coalesce(profile_row.customer_type,'privato');
+  v_customer_type := coalesce(profile_row.customer_type,'privato');
 
   if p_product_id is not null then
     select * into product_row from public.products where id=p_product_id;
@@ -99,7 +99,7 @@ begin
 
   if customer_row.id is null and p_link_mode='auto' then
     select count(*) into exact_count from public.customers c
-    where c.type=customer_type
+    where c.type=v_customer_type
       and public.normalize_customer_phone(c.phone) is not null
       and public.normalize_customer_phone(c.phone)=public.normalize_customer_phone(profile_row.phone)
       and (public.normalize_customer_name(c.name)=public.normalize_customer_name(profile_row.full_name)
@@ -107,7 +107,7 @@ begin
 
     if exact_count=1 then
       select c.* into customer_row from public.customers c
-      where c.type=customer_type
+      where c.type=v_customer_type
         and public.normalize_customer_phone(c.phone)=public.normalize_customer_phone(profile_row.phone)
         and (public.normalize_customer_name(c.name)=public.normalize_customer_name(profile_row.full_name)
           or public.normalize_customer_name(c.contact_name)=public.normalize_customer_name(profile_row.full_name))
@@ -133,7 +133,7 @@ begin
 
   if customer_row.id is null then
     insert into public.customers(name,type,email,phone,delivery_address,address,vat_number,active)
-    values(coalesce(nullif(profile_row.full_name,''),profile_row.email),customer_type,profile_row.email,
+    values(coalesce(nullif(profile_row.full_name,''),profile_row.email),v_customer_type,profile_row.email,
       coalesce(profile_row.phone,''),coalesce(profile_row.delivery_address,''),
       coalesce(profile_row.delivery_address,''),coalesce(profile_row.vat_number,''),true)
     returning * into customer_row;
@@ -150,7 +150,7 @@ begin
         else contact_name end,
       active=true
     where id=customer_row.id returning * into customer_row;
-    customer_type := customer_row.type;
+    v_customer_type := customer_row.type;
   end if;
 
   if p_product_id is not null then
@@ -166,10 +166,10 @@ begin
     end if;
   end if;
 
-  update public.profiles set approved=true,customer_id=customer_row.id,role='cliente',customer_type=customer_type
+  update public.profiles set approved=true,customer_id=customer_row.id,role='cliente',customer_type=v_customer_type
   where id=p_profile_id returning * into profile_row;
 
-  if customer_type='privato' then
+  if v_customer_type='privato' then
     insert into public.fidelity_accounts(customer_id) values(customer_row.id)
     on conflict(customer_id) do nothing;
   end if;
@@ -298,7 +298,7 @@ declare
   profile_row public.profiles;
   customer_row public.customers;
   product_row public.products;
-  customer_type text;
+  v_customer_type text;
   exact_count int := 0;
   possible_count int := 0;
   already_approved boolean := false;
@@ -314,7 +314,7 @@ begin
   if profile_row.id is null then raise exception 'Registrazione inesistente'; end if;
   if profile_row.role='admin' then raise exception 'Account amministratore non approvabile come cliente'; end if;
   already_approved := profile_row.approved;
-  customer_type := coalesce(profile_row.customer_type,'privato');
+  v_customer_type := coalesce(profile_row.customer_type,'privato');
 
   if p_product_id is not null then
     select * into product_row from public.products where id=p_product_id;
@@ -344,7 +344,7 @@ begin
 
   if customer_row.id is null and p_link_mode='auto' then
     select count(*) into exact_count from public.customers c
-    where c.type=customer_type
+    where c.type=v_customer_type
       and public.normalize_customer_phone(c.phone) is not null
       and public.normalize_customer_phone(c.phone)=public.normalize_customer_phone(profile_row.phone)
       and (public.normalize_customer_name(c.name)=public.normalize_customer_name(profile_row.full_name)
@@ -352,7 +352,7 @@ begin
 
     if exact_count=1 then
       select c.* into customer_row from public.customers c
-      where c.type=customer_type
+      where c.type=v_customer_type
         and public.normalize_customer_phone(c.phone)=public.normalize_customer_phone(profile_row.phone)
         and (public.normalize_customer_name(c.name)=public.normalize_customer_name(profile_row.full_name)
           or public.normalize_customer_name(c.contact_name)=public.normalize_customer_name(profile_row.full_name))
@@ -378,9 +378,9 @@ begin
 
   if customer_row.id is null then
     insert into public.customers(name,type,email,phone,delivery_address,address,vat_number,birth_date,active)
-    values(coalesce(nullif(profile_row.full_name,''),profile_row.email),customer_type,profile_row.email,
+    values(coalesce(nullif(profile_row.full_name,''),profile_row.email),v_customer_type,profile_row.email,
       coalesce(profile_row.phone,''),coalesce(profile_row.delivery_address,''),
-      coalesce(profile_row.delivery_address,''),coalesce(profile_row.vat_number,''),case when customer_type='privato' then profile_row.birth_date else null end,true)
+      coalesce(profile_row.delivery_address,''),coalesce(profile_row.vat_number,''),case when v_customer_type='privato' then profile_row.birth_date else null end,true)
     returning * into customer_row;
   else
     -- Integra solo campi vuoti: nome, tipo, storico, prezzi, Fidelity, Club e chat restano quelli esistenti.
@@ -396,7 +396,7 @@ begin
       birth_date=case when type='privato' then coalesce(birth_date,profile_row.birth_date) else null end,
       active=true
     where id=customer_row.id returning * into customer_row;
-    customer_type := customer_row.type;
+    v_customer_type := customer_row.type;
   end if;
 
   if p_product_id is not null then
@@ -412,15 +412,15 @@ begin
     end if;
   end if;
 
-  update public.profiles set approved=true,customer_id=customer_row.id,role='cliente',customer_type=customer_type
+  update public.profiles set approved=true,customer_id=customer_row.id,role='cliente',customer_type=v_customer_type
   where id=p_profile_id returning * into profile_row;
 
-  if customer_type='privato' then
+  if v_customer_type='privato' then
     insert into public.fidelity_accounts(customer_id) values(customer_row.id)
     on conflict(customer_id) do nothing;
   end if;
 
-  if customer_type='privato' and profile_row.birth_date is not null
+  if v_customer_type='privato' and profile_row.birth_date is not null
      and customer_row.birth_date is not null and customer_row.birth_date<>profile_row.birth_date
      and not already_approved then
     insert into public.notifications(recipient_role,title,body,link_section)
