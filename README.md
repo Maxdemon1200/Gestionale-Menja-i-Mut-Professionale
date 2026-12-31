@@ -491,7 +491,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-produzione9`.
+Versione frontend/cache: `20261231-produzione10`.
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -790,3 +790,11 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Ingredienti compatti, eccezioni (mancanti/eccesso/oltre giacenza) in cima; lotti automatici FEFO riassunti in una riga e modificabili solo toccando **Modifica lotti** (lotti multipli, kg usati/persi, motivo, ripartizione automatica invariati). Ingredienti **Non usati** raggruppati e collassati, sempre ignorati.
 - Percentuali farine rapide nella riga: campo % + pulsanti **0/25/50/75/100** e **Dividi in parti uguali** nel calcolo (totale obbligatorio 100% invariato).
 - Mantenute tutte le funzioni: calcolatore impasto/blend, Usa/Non usato, ingredienti automatici da magazzino, scelta lotti, kg usati/persi, timer fasi, data/responsabile/note/ricetta, pianifica/avvia/completa, modifica/completa/ingredienti/elimina dalle produzioni recenti (ora collassabili). Nessuna migrazione, nessun dato reale modificato.
+
+### Buste e assorbitori automatici in Produzione 31/12/2026 (versione 20261231-produzione10)
+- Richiesta di Massimo: producendo es. 100 basi, automaticamente **1 busta e 1 assorbitore per base**, quindi 100 buste + 100 assorbitori.
+- Riconoscimento automatico da magazzino anche al plurale (es. **BUSTE SIGILLATURA**, **ASSORBITORI D OSSIGENO**, sacchetti/oxygen absorber): il candidato principale di ciascuna categoria è selezionato **✓ Usa** di default con quantità **1 per base buona** (quantità − scarti; es. 100 basi con 5 scarti = 95 buste + 95 assorbitori), anche se la ricetta salvata non aveva ancora righe confezionamento.
+- Se esistono più tipi di busta/assorbitore, gli altri restano **Non usato** come alternative: toccando **Usa** su un'alternativa si seleziona quella al posto della principale, senza doppi scarichi 100+100. Quantità per base buona modificabile in **Modifica lotti** o in ricetta; **Non usato** sempre possibile. Una quantità esplicita in ricetta (anche 0) viene rispettata e non viene sostituita dall'alternativa.
+- Lotti automatici **FEFO** con ripartizione su più lotti se uno non basta, scelta manuale multi-lotto, pz usati/persi con motivo, avvisi **Mancano/Eccesso/oltre giacenza**, scarico e tracciabilità lotto basi → lotti buste/assorbitori come gli altri ingredienti.
+- Il **fabbisogno MRP** include buste e assorbitori (1 per base da produrre, o quantità ricetta modificata) nei suggerimenti acquisto per fornitore.
+- Nessuna migrazione, nessun dato reale modificato.

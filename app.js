@@ -2561,20 +2561,33 @@ function prodDefaultPerBase(ing){
   if(/acqua/.test(n)) return kg(0.105);
   if(/sale/.test(n)) return kg(0.005);
   if(/lievito/.test(n)) return kg(0.002);
-  if(/assorbitore|busta|sacchetto|etichetta/.test(n)) return 1;
+  if(prodPackagingRole(ing)) return 0; // busta/assorbitore: 1/base buona solo per il candidato principale (prodRecipe)
+  if(/etichetta/.test(n)) return 1;
   return 0;
 }
 function prodRecipe(productId){
   const saved=prodRecipeStore()[productId]||{};
   const dbRows=(state.product_recipe_items||[]).filter(r=>r.product_id===productId);
   const dbMap=Object.fromEntries(dbRows.map(r=>[r.ingredient_id,Number(r.quantity_per_base||0)]));
+  // Confezionamento automatico: se nessuna busta/assorbitore ha una quantità
+  // esplicita in ricetta, il candidato principale di magazzino vale 1 per base
+  // buona. Quantità esplicite (anche 0 = Non usato) vengono sempre rispettate;
+  // più quantità esplicite >0 restano tutte in ricetta.
+  const packagingDefaultIds=new Set();
+  for(const role of Object.keys(PACKAGING_ROLE_LABELS)){
+    const candidates=prodPackagingCandidates(role,productId);
+    if(candidates.length&&candidates[0].explicitPer===null&&!candidates.some(c=>c.explicitPer!==null&&c.explicitPer>0)) packagingDefaultIds.add(candidates[0].ing.id);
+  }
   return state.ingredients.filter(i=>i.active!==false).map(ing=>{
-    const per=dbRows.length?(dbMap[ing.id]??0):(saved[ing.id]!==undefined?Number(saved[ing.id]):prodDefaultPerBase(ing));
+    const hasDb=Object.prototype.hasOwnProperty.call(dbMap,ing.id);
+    const hasSaved=saved[ing.id]!==undefined;
+    const per=hasDb?dbMap[ing.id]:(hasSaved?Number(saved[ing.id]):(packagingDefaultIds.has(ing.id)?1:prodDefaultPerBase(ing)));
     const allLots=state.ingredient_lots.filter(l=>l.ingredient_id===ing.id)
       .sort((a,b)=>String(a.expiry_date||'9999').localeCompare(String(b.expiry_date||'9999'))||String(a.received_date||'').localeCompare(String(b.received_date||'')));
     const lots=allLots.filter(l=>Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=todayISO()));
     const avail=lots.reduce((a,l)=>a+Number(l.quantity_available),0);
-    return {ing,per,lots,allLots,avail};
+    const packagingRole=prodPackagingRole(ing);
+    return {ing,per,lots,allLots,avail,packagingRole,packagingPrimary:!!packagingRole&&(packagingDefaultIds.has(ing.id)||per>0)};
   }).filter(r=>r.per>0);
 }
 function prodIngredientRows(productId){
@@ -2603,6 +2616,35 @@ function prodDoughRole(ing){
   return 'other';
 }
 function prodWarehouseIngredients(){ return state.ingredients.filter(i=>i.active!==false&&prodDoughRole(i)!=='pdr'); }
+/* Confezionamento: buste e assorbitori di magazzino riconosciuti dal nome,
+   anche al plurale (es. "BUSTE SIGILLATURA", "ASSORBITORI D OSSIGENO").
+   Default: 1 per base buona (quantità - scarti), selezionato Usa. */
+const PACKAGING_ROLE_LABELS={bag:'Busta',absorber:'Assorbitore'};
+function prodPackagingRole(ing){
+  const n=' '+prodIngredientNorm(ing)+' ';
+  if(/ (assorbitore|assorbitori|assorbente|assorbenti|oxygen absorber|oxygen absorbers) /.test(n)||/ assorbitor[ei] .*ossigeno /.test(n)) return 'absorber';
+  if(/ (busta|buste|bustina|bustine|sacchetto|sacchetti|sacco|sacchi) /.test(n)) return 'bag';
+  return null;
+}
+function prodPackagingCandidates(role,productId=prodDraft?.product_id||''){
+  const saved=prodRecipeStore()[productId]||{};
+  const dbMap=Object.fromEntries((state.product_recipe_items||[]).filter(r=>r.product_id===productId).map(r=>[r.ingredient_id,Number(r.quantity_per_base||0)]));
+  return prodWarehouseIngredients().filter(i=>prodPackagingRole(i)===role).map(ing=>{
+    const n=prodIngredientNorm(ing);
+    const explicitPer=Object.prototype.hasOwnProperty.call(dbMap,ing.id)?dbMap[ing.id]:(saved[ing.id]!==undefined?Number(saved[ing.id]):null);
+    const avail=state.ingredient_lots.filter(l=>l.ingredient_id===ing.id&&Number(l.quantity_available)>0&&(!l.expiry_date||l.expiry_date>=todayISO()))
+      .reduce((a,l)=>a+Number(l.quantity_available||0),0);
+    const unit=String(ing.unit||'').toLowerCase();
+    const score=(role==='bag'&&/^(busta|buste|sacchetto|sacchetti)\b/.test(n)?60:0)
+      +(role==='absorber'&&/^assorbitor[ei]\b/.test(n)?60:0)
+      +(role==='bag'&&/sigillatura|barriera|pp|bx/.test(n)?15:0)
+      +(role==='absorber'&&/ossigeno|oxygen/.test(n)?15:0)
+      +(unit==='pz'||unit==='pezzi'?20:0)
+      +(avail>0?15:0);
+    return {ing,score,avail,explicitPer};
+  }).sort((a,b)=>b.score-a.score||b.avail-a.avail||String(a.ing.name).localeCompare(String(b.ing.name),'it'));
+}
+function prodPackagingPrimaryId(role,productId=prodDraft?.product_id||''){ return prodPackagingCandidates(role,productId)[0]?.ing.id||''; }
 function prodRoleCandidates(role){
   const rows=Object.fromEntries(prodIngredientRows(prodDraft?.product_id||'').map(r=>[r.ing.id,r]));
   return prodWarehouseIngredients().filter(i=>prodDoughRole(i)===role).map(ing=>{
@@ -2791,7 +2833,7 @@ function prodEnsureSelection(){
   // Nuovi ingredienti attivi in magazzino: aggiunti automaticamente, senza duplicati.
   const recipe=Object.fromEntries(prodRecipe(prodDraft.product_id).map(r=>[r.ing.id,r]));
   for(const ing of prodWarehouseIngredients()) if(!prodDraft.ingredientSelection[ing.id])
-    prodDraft.ingredientSelection[ing.id]={selected:!!recipe[ing.id],per:recipe[ing.id]?.per||0,extra:false};
+    prodDraft.ingredientSelection[ing.id]={selected:prodDraft.selectionExplicit?false:!!recipe[ing.id],per:recipe[ing.id]?.per||0,extra:false};
   return prodDraft.ingredientSelection;
 }
 function prodSelectedRecipe(){
@@ -2802,7 +2844,13 @@ function prodCandidateRows(){
   const doughList=doughRows(prodDraft.product_id,Math.trunc(Number(prodDraft.qty)||0),dough);
   const others=prodIngredientRows(prodDraft.product_id)
     .filter(r=>!managed.has(r.ing.id)&&prodDoughRole(r.ing)==='other')
-    .map(r=>({...r,selected:!!sel[r.ing.id]?.selected,per:sel[r.ing.id]?.per!==undefined&&sel[r.ing.id]?.per!==null?Number(sel[r.ing.id].per)||0:r.per,extra:!!sel[r.ing.id]?.extra}));
+    .map(r=>{
+      const packagingRole=prodPackagingRole(r.ing);
+      const per=sel[r.ing.id]?.per!==undefined&&sel[r.ing.id]?.per!==null?Number(sel[r.ing.id].per)||0:r.per;
+      return {...r,selected:!!sel[r.ing.id]?.selected,per,extra:!!sel[r.ing.id]?.extra,packagingRole,
+        packagingPrimary:!!packagingRole&&(r.packagingPrimary||per>0||prodPackagingPrimaryId(packagingRole,prodDraft.product_id)===r.ing.id)};
+    })
+    .sort((a,b)=>({bag:0,absorber:1}[a.packagingRole]??2)-({bag:0,absorber:1}[b.packagingRole]??2));
   const seen=new Set();
   return [...doughList,...others].filter(r=>!seen.has(r.ing.id)&&seen.add(r.ing.id));
 }
@@ -2819,11 +2867,24 @@ function prodIngredientToggle(ingId){
     render(); return;
   }
   const sel=prodEnsureSelection();
+  const ing=state.ingredients.find(i=>i.id===ingId);
+  const packagingRole=prodPackagingRole(ing);
   const cur=sel[ingId]||{selected:false,per:prodIngredientRows(prodDraft.product_id).find(r=>r.ing.id===ingId)?.per||0,extra:false};
   if(cur.selected&&prodDraft.id&&state.production_ingredient_usages.some(u=>u.production_id===prodDraft.id&&state.ingredient_lots.some(l=>l.id===u.ingredient_lot_id&&l.ingredient_id===ingId))){
     return toast('Questo ingrediente è già stato scaricato in questa produzione: resta selezionato per non perdere la tracciabilità.');
   }
   cur.selected=!cur.selected;
+  if(packagingRole&&cur.selected){
+    if(!(Number(cur.per)>0)) cur.per=1; // default confezionamento: 1 per base buona
+    // Alternative della stessa categoria (es. due tipi di busta): ne resta
+    // selezionata una, così non si scaricano 100 + 100 per errore. Un'alternativa
+    // già scaricata in questa produzione resta selezionata per tracciabilità.
+    for(const other of prodWarehouseIngredients().filter(i=>i.id!==ingId&&prodPackagingRole(i)===packagingRole)){
+      const otherSel=sel[other.id]; if(!otherSel?.selected) continue;
+      const consumed=prodDraft.id&&state.production_ingredient_usages.some(u=>u.production_id===prodDraft.id&&state.ingredient_lots.some(l=>l.id===u.ingredient_lot_id&&l.ingredient_id===other.id));
+      if(!consumed){ otherSel.selected=false; if(prodDraft.lotSelections?.[other.id]) prodDraft.lotSelections[other.id].open=false; }
+    }
+  }
   sel[ingId]=cur;
   if(!cur.selected&&prodDraft.lotSelections?.[ingId]) prodDraft.lotSelections[ingId].open=false;
   render();
@@ -2846,7 +2907,7 @@ function prodAddExtraIngredient(){
   render();
 }
 function prodSelectionPayload(){
-  return prodSelectedRecipe().map(r=>({ingredient_id:r.ing.id,name:r.ing.name,unit:r.ing.unit||'',quantity_per_base:r.per,quantity_total:r.needTotal??null,dough_role:r.doughRole||null,blend_percent:r.blendPercent??null,extra:!!r.extra}));
+  return prodSelectedRecipe().map(r=>({ingredient_id:r.ing.id,name:r.ing.name,unit:r.ing.unit||'',quantity_per_base:r.per,quantity_total:r.needTotal??null,dough_role:r.doughRole||null,packaging_role:r.packagingRole||prodPackagingRole(r.ing),blend_percent:r.blendPercent??null,extra:!!r.extra}));
 }
 function prodDraftInit(){
   const prod=sortedProducts(true)[0]||sortedProducts()[0];
@@ -3102,7 +3163,7 @@ function viewProduction(){
   const sectionHead=(num,key,open,title,summary,badge='')=>`<button type="button" class="prod-step-head" aria-expanded="${open}" onclick="prodSectionToggle('${key}')"><span class="prod-step-num">${num}</span><span class="prod-step-title"><strong>${title}</strong><small>${summary}</small></span>${badge?`<span class="prod-step-badge">${badge}</span>`:''}<span class="prod-step-chevron" aria-hidden="true">${open?'⌃':'⌄'}</span></button>`;
   const ingRows=candidates.map(r=>{
     if(!r.selected) return `<div class="prod-ing-wrap unused"><div class="prod-ing unused compact"><span class="prod-dot" aria-hidden="true"></span>
-      <div class="prod-ing-main"><strong>${esc(r.ing.name)}</strong>${r.extra?' <span class="prod-mode manual">Extra</span>':''}<small>${r.doughRole==='flour'?`Farina · ${fmtQty(r.blendPercent)}% · `:r.doughRole&&!r.roleLinked?`Alternativa ${DOUGH_ROLE_LABELS[r.doughRole]} · `:''}ignorato</small></div>
+      <div class="prod-ing-main"><strong>${esc(r.ing.name)}</strong>${r.extra?' <span class="prod-mode manual">Extra</span>':''}<small>${r.doughRole==='flour'?`Farina · ${fmtQty(r.blendPercent)}% · `:r.doughRole&&!r.roleLinked?`Alternativa ${DOUGH_ROLE_LABELS[r.doughRole]} · `:r.packagingRole?`${r.packagingPrimary?PACKAGING_ROLE_LABELS[r.packagingRole]:'Alternativa '+PACKAGING_ROLE_LABELS[r.packagingRole].toLowerCase()} · `:''}ignorato</small></div>
       <button type="button" class="prod-use-toggle off" aria-pressed="false" onclick="prodIngredientToggle('${r.ing.id}')">○ Non usato</button></div></div>`;
     const need=prodNeed(r,produced), sel=prodSelection(r,need,existingByLot);
     const ok=sel.missing<=0&&!sel.overAvail.length, low=!ok&&sel.totalUsed>0; const step=prodLotStepSize(r.ing.unit);
@@ -3138,6 +3199,7 @@ function viewProduction(){
         <small class="prod-lot-summary">${chosen} ${esc(r.ing.unit||'')}</small>
         ${r.doughRole==='flour'?`<div class="prod-blend-quick"><label><input aria-label="Percentuale ${esc(r.ing.name)}" inputmode="decimal" type="number" min="0" max="100" step="0.01" value="${r.blendPercent||''}" placeholder="0" onchange="prodBlendPercent('${r.ing.id}',this.value)">%</label>${[0,25,50,75,100].map(v=>`<button type="button" class="${Number(r.blendPercent)===v?'active':''}" onclick="prodBlendPercent('${r.ing.id}',${v})">${v}</button>`).join('')}</div>`
         :r.doughRole?`<small>Calcolo: <strong>${fmtQty(r.needTotal)} ${esc(r.ing.unit||'')}</strong></small>`
+        :r.packagingRole?`<small>Confezionamento automatico: <strong>${fmtQty(r.per)} ${esc(r.ing.unit||'')}/base buona × ${produced} basi buone = ${fmtQty(need)} ${esc(r.ing.unit||'')}</strong></small>`
         :`<small>${fmtQty(r.per)} ${esc(r.ing.unit||'')}/base</small>`}
         ${sel.missing>0?`<small class="prod-warn">⚠ Mancano ${fmtQty(sel.missing)} ${esc(r.ing.unit||'')}</small>`:''}
         ${sel.excess>0?`<small class="prod-warn">⚠ Eccesso ${fmtQty(sel.excess)} ${esc(r.ing.unit||'')}</small>`:''}
@@ -3147,7 +3209,7 @@ function viewProduction(){
         <div class="prod-ing-qty"><button type="button" class="prod-use-toggle on" aria-pressed="true" onclick="prodIngredientToggle('${r.ing.id}')">✓ Usa</button><strong>${fmtQty(sel.totalUsed)} / ${fmtQty(sel.need)} ${esc(r.ing.unit||'')}</strong><small>disp. ${fmtQty(r.avail)}</small>
         <button type="button" class="small prod-choose" aria-expanded="${sel.open}" onclick="prodLotToggleOpen('${r.ing.id}')">${sel.open?'Chiudi':'Modifica lotti'}</button></div></div>
       ${sel.open?`<div class="prod-lot-picker">
-        ${!r.doughRole?`<label class="prod-per">Quantità per base <input inputmode="decimal" type="number" min="0" step="0.001" value="${r.per||''}" placeholder="0" onchange="prodIngredientPer('${r.ing.id}',this.value)"> ${esc(r.ing.unit||'')}/base${r.per>0?'':' · oppure scrivi i kg nei lotti'}</label>`:''}
+        ${!r.doughRole?`<label class="prod-per">Quantità per base${r.packagingRole?' buona':''} <input inputmode="decimal" type="number" min="0" step="0.001" value="${r.per||''}" placeholder="0" onchange="prodIngredientPer('${r.ing.id}',this.value)"> ${esc(r.ing.unit||'')}/base${r.per>0?'':' · oppure scrivi i kg nei lotti'}</label>`:''}
         <div class="prod-lot-tools">
           ${sel.manual?`<button type="button" class="small" onclick="prodLotRedistribute('${r.ing.id}')">Ripartisci automaticamente</button><button type="button" class="small" onclick="prodLotAuto('${r.ing.id}')">Torna automatico FEFO</button>`
                       :`<button type="button" class="small primary" onclick="prodLotManual('${r.ing.id}')">Scegli io i lotti</button><span class="muted">Oppure tocca direttamente un campo kg: diventa manuale subito. Automatico usa prima i lotti in scadenza.</span>`}
@@ -3242,7 +3304,7 @@ function viewProduction(){
       </div>
       <h4>Ricetta per 1 base — salvata sul dispositivo</h4>
       <div class="prod-recipe">${state.ingredients.filter(i=>i.active!==false).map(ing=>{const r=candidates.find(x=>x.ing.id===ing.id)||recipe.find(x=>x.ing.id===ing.id);return `<label>${esc(ing.name)} <span class="muted">(${esc(ing.unit||'')}/base)</span><input inputmode="decimal" type="number" min="0" step="0.001" value="${r?r.per:0}" onchange="prodRecipeEdit('${d.product_id}','${ing.id}',this.value)"></label>`}).join('')||'<p class="muted">Aggiungi prima gli ingredienti in magazzino.</p>'}</div>
-      <p class="muted">Farina, acqua, sale, olio e lievito vengono dal calcolatore impasto qui sopra. Qui restano gli altri ingredienti per base (es. assorbitore/busta 1 pz). Additivi non preimpostati finché il dosaggio non è confermato.</p>
+      <p class="muted">Farina, acqua, sale, olio e lievito vengono dal calcolatore impasto qui sopra. Busta e assorbitore riconosciuti in magazzino sono automatici: 1 per base buona (es. 100 basi buone = 100 buste + 100 assorbitori), modificabili o Non usato. Additivi non preimpostati finché il dosaggio non è confermato.</p>
           </div>`:''}
     </section>
 
@@ -4999,7 +5061,7 @@ function productionForm(id=null){
       for(const ingId of Object.keys(lotSelections)) ingredientSelection[ingId]={selected:true,per:prodRecipe(p.product_id).find(r=>r.ing.id===ingId)?.per||0,extra:!prodRecipe(p.product_id).some(r=>r.ing.id===ingId)};
     }else ingredientSelection=prodSelectionInit(p.product_id);
     const savedDough=p.dough_calculation?{enabled:p.dough_calculation.enabled!==false,...(p.dough_calculation.params||{}),blend:p.dough_calculation.blend||{},roles:p.dough_calculation.roles||{},roleSelected:p.dough_calculation.roleSelected||{}}:doughSavedSettings(p.product_id);
-    prodDraft={id:p.id,product_id:p.product_id,qty:p.planned_quantity,waste:p.waste_quantity||0,date:p.production_date,responsible:p.responsible||'',notes:p.notes||'',phase:null,phases:{},consume:true,ui:{s1:true,s2:false,s3:true,s4:false,unused:false},lotSelections,ingredientSelection,dough:doughInit(p.product_id,savedDough)};
+    prodDraft={id:p.id,product_id:p.product_id,qty:p.planned_quantity,waste:p.waste_quantity||0,date:p.production_date,responsible:p.responsible||'',notes:p.notes||'',phase:null,phases:{},consume:true,selectionExplicit:Array.isArray(p.selected_ingredients)||Object.keys(lotSelections).length>0,ui:{s1:true,s2:false,s3:true,s4:false,unused:false},lotSelections,ingredientSelection,dough:doughInit(p.product_id,savedDough)};
   }
   else prodDraft=null;
   go('production'); window.scrollTo({top:0,behavior:'smooth'});
