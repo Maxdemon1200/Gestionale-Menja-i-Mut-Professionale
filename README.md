@@ -292,7 +292,7 @@ Impostazioni predefinite, modificabili dall’admin in **Fidelity privati → Mo
 - **1 base gratis subito** con buono benvenuto;
 - **punti doppi per 30 giorni**, accreditati automaticamente dal database al ritiro e una sola volta per ordine;
 - **1 base gratis al compleanno**, con data di nascita facoltativa: l’attivazione non viene bloccata se manca e il buono viene preparato quando la data viene inserita;
-- **diritto al menu condimenti riservato** con idee, ingredienti, dosi e preparazione, incluso solo con Menja Club attivo;
+- **diritto al menu di ispirazione ai condimenti riservato** con ricette, ingredienti, dosi e preparazione da ispirarsi o copiare a casa, incluso solo con Menja Club attivo; **i condimenti non sono acquistabili né ordinabili, non hanno prezzo e non entrano in carrello/ordine**;
 - accesso anticipato a offerte e assaggi;
 - durata iscrizione predefinita 365 giorni, validità buono benvenuto 90 giorni e buono compleanno 30 giorni dal compleanno.
 
@@ -877,3 +877,5 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Migration da eseguire una volta su Supabase: `supabase/migrations/20270101_menja_club_condimenti.sql` (stessa logica aggiunta a `supabase/schema.sql`). Nessun dato reale modificato in fase di implementazione; nessun condimento di esempio inserito.
 - **Anteprima foto più piccola e proporzionata (versione 20270101-club-condimenti2):** card socio/admin max 270 px su PC e anteprima admin centrata max 270 px; su telefono card max 300 px centrata e anteprima max 270 px. Foto e placeholder usano sempre rapporto **4:3** con `object-fit:cover` centrato, senza deformazioni e con taglio più contenuto rispetto al precedente 16:10; anche la foto nel dettaglio è ridotta e proporzionata (max 460 px, 4:3). Nessuna migrazione e nessun dato reale modificato.
 - **Regole visibili al cliente (versione 20270101-club-condimenti3):** registrazione/completamento dati privati, Fidelity, benefici e modulo “Voglio il Menja Club”, invito ai non soci, Dashboard e menu attivo dicono chiaramente che aderendo al Menja Club, con iscrizione attiva, il cliente privato ha diritto anche al menu condimenti riservato. La stessa regola precisa che la Fidelity gratuita da sola non lo include e che richiesta in attesa, iscrizione scaduta e account azienda non danno accesso. Nessuna migrazione e nessun dato reale modificato.
+
+- **Menu solo ispirazione, non acquistabile (versione 20270101-club-condimenti4):** tutti i testi cliente, admin e regole chiariscono che il menu condimenti Menja Club è un **menu di ispirazione**: i condimenti non si comprano, non si ordinano, non hanno prezzo/carrello e le ricette servono solo a ispirarsi o copiarle a casa. Card e dettaglio socio mostrano l’avviso “Solo ispirazione”; il pulsante nel dettaglio ordina solo le basi precotte. Admin aggiunge/modifica “ricette di ispirazione”. Nessuna migrazione e nessun dato reale modificato.

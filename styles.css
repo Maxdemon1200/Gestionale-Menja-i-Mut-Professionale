@@ -1484,6 +1484,8 @@ button:disabled{cursor:wait;opacity:.62}
 .club-topping-body{padding:14px;min-width:0}
 .club-topping-body h3{margin:6px 0;font-size:1.2rem;line-height:1.2;overflow-wrap:normal;word-break:normal}
 .club-topping-body p{line-height:1.5;overflow-wrap:normal;word-break:normal}
+.club-inspiration-note{margin:12px 0;line-height:1.5}
+.club-topping-card .club-inspiration-note{font-size:.92rem}
 .club-topping-actions{align-items:stretch}
 .club-topping-actions button{min-height:48px;white-space:normal}
 .club-topping-filters{display:flex;flex-wrap:wrap;gap:9px;margin:0 0 16px}
