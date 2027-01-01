@@ -7,7 +7,7 @@ Web app PWA statica per **Menja i Mut — Pizza Lab**, pensata per essere pubbli
 
 Obiettivo di sicurezza: **l’amministratore vede tutto; ogni cliente approvato vede solo ordini, consegne/ritiri, fatture, pagamenti e chat collegati al proprio `customer_id`.**
 
-> Non sono incluse credenziali reali. Non pubblicare mai la chiave Supabase `service_role` nel frontend.
+> `config.js` di questa copia contiene URL Supabase e chiavi **pubbliche** (anon/publishable e VAPID pubblica), non segreti. Non pubblicare mai la chiave Supabase `service_role`, password database, VAPID privata o `.push-secrets.local.json`.
 
 ## Cosa è implementato
 
@@ -24,9 +24,10 @@ Obiettivo di sicurezza: **l’amministratore vede tutto; ogni cliente approvato 
 - Magazzino basi/ingredienti, movimenti e soglie.
 - Consegne/ritiri e DDT base.
 - Fatture e pagamenti base con residuo.
-- HACCP: attrezzature precaricate/modificabili, checklist giornaliera fatto/non fatto, salvataggio automatico, storico per giorno e export CSV.
+- HACCP: attrezzature precaricate/modificabili, checklist giornaliera fatto/non fatto, salvataggio automatico, storico per giorno, export CSV e **Controllo ASL** con fascicolo/stampa A4 e archivio documenti esterni solo admin.
 - Chat stile WhatsApp per ogni cliente, badge non letti, messaggi rapidi admin, realtime Supabase e notifiche in-app/browser ad app aperta.
-- **Fidelity e Menja Club esclusivamente per clienti privati**: punti, premio, storico, richieste Club e buoni; le aziende non vedono la sezione, non accumulano punti e non possono entrare nel Menja Club.
+- **Fidelity e Menja Club esclusivamente per clienti privati**: punti, premio, storico, richieste Club, buoni, badge socio nella lista Clienti e **menu di ispirazione ai condimenti** per soci attivi (ricette da copiare a casa, non acquistabili né ordinabili); le aziende non vedono la sezione, non accumulano punti e non possono entrare nel Menja Club.
+- Controlli e QR lotti, blocco/richiamo, inventario guidato, scadenzario incassi, ordini ricorrenti aziende, etichette complete da validare e backup JSON verificabile con ripristino guidato non distruttivo.
 - **Web Push reali ad app chiusa**: pulsante Attiva/Disattiva per admin e clienti, subscription per dispositivo collegata a profilo/cliente con RLS, Edge Function Supabase `send-push`, trigger `pg_net` sulle notifiche in-app, deep-link alla sezione e pulizia subscription scadute (404/410).
 - Statistiche base e backup JSON scaricabile.
 - Logo originale copiato senza modifiche in `assets/logo-originale.jpg` (il file sorgente aveva estensione `.png` ma contenuto JPEG; i byte sono identici).
@@ -44,22 +45,18 @@ gestionale-menja-i-mut-web/
 ├── sw.js
 ├── assets/
 │   ├── logo-originale.jpg
-│   └── menja-club-logo.webp
+│   ├── menja-club-logo.webp
+│   └── icon-180.png / icon-192.png / icon-512.png / icon-maskable-512.png
 └── supabase/
     ├── schema.sql
     ├── config.toml
     ├── functions/send-push/index.ts
-    └── migrations/
-        ├── 20261227_professional_upgrade.sql
-        ├── 20261227_fidelity_privati.sql
-        ├── 20261227_ingredienti_modificabili.sql
-        ├── 20261227_ingredienti_liberta_admin.sql
-        └── 20261227_produzione_liberta_admin.sql
+    └── migrations/  (storico completo; vedi avviso ordine sotto)
 ```
 
 ## Modalità demo locale
 
-Se `config.js` è vuoto, l’app parte in **demo locale**:
+Se `config.js` viene svuotato, l’app parte in **demo locale** (la copia attuale è invece configurata per Supabase):
 
 - pulsanti “Demo amministratore”, “Demo azienda” e “Demo privato”;
 - dati salvati solo nel `localStorage` del browser;
@@ -78,8 +75,8 @@ Per clienti reali devi configurare Supabase.
 ## Passo 2 — Eseguire lo schema SQL
 
 1. In Supabase apri **SQL Editor**.
-2. Copia tutto il contenuto di `supabase/schema.sql`.
-3. Eseguilo.
+2. Per un **nuovo progetto vuoto**, copia tutto il contenuto di `supabase/schema.sql`.
+3. Eseguilo una volta. **Non applicare poi l’intera cartella `migrations/`**: lo schema contiene già lo stato cumulativo. Le migrazioni servono per aggiornare un database esistente, nell’ordine cronologico documentato nelle sezioni finali, e non vanno rieseguite in ordine alfabetico né quelle vecchie dopo le nuove.
 4. Controlla in **Table Editor** che esistano tabelle come `profiles`, `customers`, `orders`, `lots`, `chat_messages`, `haccp_items`.
 5. Controlla in **Authentication → Policies** che RLS sia attiva.
 
@@ -492,7 +489,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache: `20261231-annullati-nascosti1`.
+Versione frontend/cache corrente: `20270101-audit1` (la sezione Web Push è stata introdotta in una versione precedente).
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -881,7 +878,7 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - **Menu solo ispirazione, non acquistabile (versione 20270101-club-condimenti4):** tutti i testi cliente, admin e regole chiariscono che il menu condimenti Menja Club è un **menu di ispirazione**: i condimenti non si comprano, non si ordinano, non hanno prezzo/carrello e le ricette servono solo a ispirarsi o copiarle a casa. Card e dettaglio socio mostrano l’avviso “Solo ispirazione”; il pulsante nel dettaglio ordina solo le basi precotte. Admin aggiunge/modifica “ricette di ispirazione”. Nessuna migrazione e nessun dato reale modificato.
 - **Logo Menja Club nella lista Clienti (versione 20270101-clienti-club1):** i clienti privati con membership Menja Club attiva mostrano subito, accanto al nome e senza aprire la scheda, un piccolo badge con logo Menja Club e scritta CLUB; tooltip e legenda spiegano il significato e la ricerca “Menja Club” li trova. Richiesta in attesa e iscrizione scaduta sono indicate in modo discreto sotto il nome. Le aziende non mostrano mai badge Club. Griglia regolare, nomi interi e una riga per cliente restano invariati su PC e telefono. Nessuna migrazione e nessun dato reale modificato.
 
-- **Prezzo Menja Club 10,00 € (versione 20270101-club-prezzo10-1):** su correzione di Massimo il costo del Menja Club passa da 5,00 € a **10,00 €** per regole, benefici, richiesta, admin, notifiche e impostazioni/default. Le nuove richieste registrano 10,00 €; membership, richieste già esistenti, snapshot prezzo e pagamenti/incassi già registrati **non vengono modificati**. Migration da eseguire una volta su Supabase: `supabase/migrations/20270101_menja_club_prezzo_10.sql` (aggiorna solo `fidelity_settings.menja_club_price` e i default futuri, senza toccare `menja_club_memberships` o pagamenti). Stessa logica aggiunta a `supabase/schema.sql`.
+- **Prezzo Menja Club 10,00 € (versione 20270101-club-prezzo10-1):** su correzione di Massimo il costo del Menja Club passa da 5,00 € a **10,00 €** per regole, benefici, richiesta, admin, notifiche e impostazioni/default. Le nuove richieste registrano 10,00 €; membership, richieste già esistenti, snapshot prezzo e pagamenti/incassi già registrati **non vengono modificati**. Migration da eseguire una volta su Supabase: `supabase/migrations/20270101_menja_club_prezzo_10.sql` (aggiorna solo `fidelity_settings.menja_club_price` e i default futuri, senza toccare `menja_club_memberships` o pagamenti). Default 10,00 € presenti anche in `supabase/schema.sql`; dall’audit 01/01/2027 lo schema non forza più l’UPDATE dell’impostazione esistente.
 
 
 ### HACCP · Controllo ASL e fascicolo stampabile 01/01/2027 (versione 20270101-haccp-asl1)
@@ -895,6 +892,16 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Riepilogo mancanze automatico: dati azienda/documenti mancanti o scaduti, checklist aperte/incomplete/non fatte, azioni correttive o temperature da verificare, giacenze scadute, lotti bloccati/in richiamo, produzioni senza lotti ingredienti, consegne senza lotto, etichette da completare/validare e fornitori con anagrafica incompleta. È un aiuto organizzativo, non una certificazione di conformità.
 - Sicurezza: tabelle `haccp_company_profile` e `haccp_documents` con RLS solo admin; bucket `haccp-documents` privato e policy Storage solo admin. Backup JSON include metadati/percorso documenti, non i file caricati.
 - Migration da eseguire una volta su Supabase: `supabase/migrations/20270101_haccp_controllo_asl.sql`. Stessa logica aggiunta a `supabase/schema.sql`. Nessun dato reale modificato in fase di implementazione.
-- **Correzione abbonamento attivo Menja Club a 10,00 € (versione 20270101-club-attivo10-1):** su segnalazione di Massimo, la membership attiva ancora mostrata a 5,00 € viene corretta a **10,00 €** in snapshot, importo pagato, fattura collegata, pagamento collegato e Incassi Club. La migration idempotente `supabase/migrations/20270101_menja_club_attivo_prezzo_10.sql` aggiorna solo membership attive non scadute registrate a 5,00 € e i relativi record già collegati, senza creare o duplicare pagamenti e senza modificare richieste o membership non attive. Stessa logica aggiunta a `supabase/schema.sql`.
+- **Correzione abbonamento attivo Menja Club a 10,00 € (versione 20270101-club-attivo10-1):** su segnalazione di Massimo, la membership attiva ancora mostrata a 5,00 € viene corretta a **10,00 €** in snapshot, importo pagato, fattura collegata, pagamento collegato e Incassi Club. La migration idempotente `supabase/migrations/20270101_menja_club_attivo_prezzo_10.sql` aggiorna solo membership attive non scadute registrate a 5,00 € e i relativi record già collegati, senza creare o duplicare pagamenti e senza modificare richieste o membership non attive. Dall’audit 01/01/2027 questa correzione one-off **non è più incorporata in `schema.sql`**, per evitare riscritture se lo schema viene rieseguito.
 
 - **Dicitura Menja Club “Offerte in anteprima” (versione 20270101-club-offerte-anteprima1):** su correzione di Massimo, “Offerte e assaggi in anteprima” diventa **“Offerte in anteprima”** in regole, benefici, testi admin/cliente e notifiche di attivazione. Migration idempotente `supabase/migrations/20270101_menja_club_offerte_anteprima.sql` aggiorna solo il testo delle future notifiche generate dal database, senza modificare notifiche o dati esistenti; stessa dicitura aggiornata in `supabase/schema.sql`.
+
+
+### Audit anomalie 01/01/2027 (versione 20270101-audit1)
+- Controllo completo codice/schema/migrazioni recenti Club/HACCP/prezzi/testi, sintassi, riferimenti, RLS, cache e coerenze. Nessun dato reale modificato in fase di implementazione.
+- **Frontend:** relazioni caricate a pagine senza troncamento silenzioso a 1.000 righe; foto ricetta duplicata protetta dalla rimozione condivisa; URL firmati foto con scadenza cache; anteprima ricetta senza pulsante dettaglio non valido; fascicolo ASL con ricaricamento in coda se il periodo cambia durante il caricamento, stampa bloccata se il periodo non è ancora caricato e caricamento parziale dichiarato se fornitori/richiami/migrazione documenti non sono completi; impostazioni Fidelity/Club con valori nulli ricaduti sui default (Club 10,00 €); prezzi personalizzati/sconti da DB limitati a valori non negativi; form prodotto con avviso Classica a prezzo fisso 3,00 € + IVA / 3,50 € e prezzi non-Classica obbligatoriamente maggiori di zero; rimossa la vecchia definizione duplicata di etichetta lotto; backup con versione corrente e ambito esplicito (esclusi Auth/password, `push_subscriptions` e file Storage); realtime impostazioni Fidelity e ricaricamento fascicolo ASL dopo modifiche profilo/documenti.
+- **PWA/cache:** versione `20270101-audit1`; libreria Supabase fissata a `2.121.0` invece del canale mobile `@2`; scritture cache del service worker attese con `waitUntil`. Resta da valutare SRI o copia locale della libreria.
+- **SQL:** corretta in `schema.sql` la variabile `v_v_customer_type` che avrebbe rotto `complete_my_customer_data` in un’installazione fresca; rimossi da `schema.sql` l’UPDATE forzato del prezzo Club e la correzione dati one-off dell’abbonamento attivo, così rieseguire lo schema non riscrive impostazioni/membership/pagamenti. I default Club restano 10,00 €.
+- **Migrazione da eseguire una volta su Supabase:** `supabase/migrations/20270101_audit_anomalie.sql` (transazionale/idempotente; stessa logica in fondo a `supabase/schema.sql`). Ripara eventuale refuso funzione, verifica in modo non silenzioso “offerte in anteprima”, rende espliciti grant tabelle con revoca `anon/public`, limita le policy recenti ad `authenticated`, revoca esecuzione anonima di funzioni interne recenti e richiede HTTPS per nuovi URL foto/documenti (`NOT VALID` per non bloccare eventuali vecchi link HTTP).
+- **Ordine migrazioni:** installazione fresca da `schema.sql` ⇒ non applicare la cartella migrazioni. Database esistente ⇒ applicare solo le migrazioni nuove nell’ordine documentato; non rieseguire migrazioni vecchie dopo le nuove e non usare l’ordine alfabetico come ordine di dipendenza.
+- **Anomalie residue note:** costi prodotto ancora leggibili via API dai clienti approvati (serve vista/RPC o privilegi di colonna con adeguamento app); backup senza Auth/password, subscription push e file Storage, senza ripristino Supabase automatico/testato; password movimenti magazzino solo protezione interfaccia; documenti/etichette/HACCP da validare con consulente; asset sorgente logo Club duplicato non riferito in `assets/`; handler inline con ID/categorie controllati restano un pattern da sostituire gradualmente con `data-*`/listener.

@@ -520,9 +520,11 @@ function customerPriceRecord(customerId,productId){ return (state.customer_produ
 function effectivePrice(customer,product){
   const list=roundMoney(standardUnitPrice(customer,product));
   const record=customer&&product?customerPriceRecord(customer.id,product.id):null;
-  const custom=record?.custom_unit_price===null||record?.custom_unit_price===undefined?null:Number(record.custom_unit_price);
-  const storedDiscount=record?.discount_percent===null||record?.discount_percent===undefined?null:Number(record.discount_percent);
-  const unit=roundMoney(custom!==null?custom:list*(1-(storedDiscount||0)/100));
+  const rawCustom=record?.custom_unit_price===null||record?.custom_unit_price===undefined?null:Number(record.custom_unit_price);
+  const custom=Number.isFinite(rawCustom)?Math.max(0,rawCustom):null;
+  const rawDiscount=record?.discount_percent===null||record?.discount_percent===undefined?null:Number(record.discount_percent);
+  const storedDiscount=Number.isFinite(rawDiscount)?Math.min(100,Math.max(-1000,rawDiscount)):null;
+  const unit=Math.max(0,roundMoney(custom!==null?custom:list*(1-(storedDiscount||0)/100)));
   const discount=storedDiscount!==null?storedDiscount:(record&&list>0?roundMoney((1-unit/list)*100):0);
   return {list,unit,record,customPrice:custom,discountPercent:discount,note:record?.note||'',hasCustom:Boolean(record),saving:roundMoney(list-unit)};
 }
@@ -558,7 +560,7 @@ function pricePreviewHtml(type,product,customRaw,discountRaw){
   }catch(e){ return esc(e.message); }
 }
 const MENJA_CLUB_DEFAULTS = {menja_club_enabled:true,menja_club_price:10,menja_club_double_points_days:30,menja_club_points_multiplier:2,menja_club_membership_days:365,menja_club_welcome_voucher_days:90,menja_club_birthday_voucher_days:30};
-function fidelitySettings(){ return {...MENJA_CLUB_DEFAULTS,id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato',...(state.fidelity_settings?.[0]||{})}; }
+function fidelitySettings(){ const row=Object.fromEntries(Object.entries(state.fidelity_settings?.[0]||{}).filter(([,v])=>v!==null&&v!==undefined)); return {...MENJA_CLUB_DEFAULTS,id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato',...row}; }
 function menjaClubSettings(){ const s=fidelitySettings(); return {enabled:s.enabled!==false&&s.menja_club_enabled!==false,price:Number(s.menja_club_price??10),doubleDays:Math.max(1,Number(s.menja_club_double_points_days||30)),multiplier:Math.max(1,Number(s.menja_club_points_multiplier||2)),membershipDays:Math.max(1,Number(s.menja_club_membership_days||365)),welcomeDays:Math.max(1,Number(s.menja_club_welcome_voucher_days||90)),birthdayDays:Math.max(1,Number(s.menja_club_birthday_voucher_days||30))}; }
 function menjaClubMemberships(customerId=null){ return [...(state.menja_club_memberships||[])].filter(m=>!customerId||m.customer_id===customerId).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)); }
 function menjaClubEffectiveStatus(m){
@@ -610,7 +612,8 @@ function clubToppings(){ return [...(state.menja_club_toppings||[])].sort((a,b)=
 function clubToppingIsActiveMember(customerId){ return state.customers.find(c=>c.id===customerId)?.type==='privato'&&menjaClubEffectiveStatus(menjaClubCurrent(customerId))==='active'; }
 function clubToppingLines(text){ return String(text||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean); }
 function clubToppingImageHtml(t,cls='club-topping-image'){
-  const url=t?.image_url||clubToppingImageUrls.get(t?.image_path)||'';
+  const cached=t?.image_path?clubToppingImageUrls.get(t.image_path):null;
+  const url=t?.image_url||(cached&&cached.expiresAt>Date.now()?cached.url:'');
   if(url) return `<img class="${cls}" src="${esc(url)}" alt="${esc(t.name||'Condimento Menja Club')}" loading="lazy" decoding="async">`;
   if(t?.image_path) return `<div class="${cls} club-topping-placeholder" data-club-topping-image="${esc(t.image_path)}" role="img" aria-label="Foto ${esc(t.name||'condimento')}">🍕</div>`;
   return `<div class="${cls} club-topping-placeholder" role="img" aria-label="Nessuna foto per ${esc(t?.name||'condimento')}">🍕</div>`;
@@ -620,11 +623,12 @@ async function hydrateClubToppingImages(root=document){
   const nodes=[...root.querySelectorAll('[data-club-topping-image]')];
   await Promise.all(nodes.map(async node=>{
     const path=node.dataset.clubToppingImage; if(!path) return;
-    let url=clubToppingImageUrls.get(path);
+    const cached=clubToppingImageUrls.get(path);
+    let url=cached&&cached.expiresAt>Date.now()?cached.url:'';
     if(!url){
       const {data,error}=await sb.storage.from('menja-club-toppings').createSignedUrl(path,3600);
       if(error||!data?.signedUrl) return;
-      url=data.signedUrl; clubToppingImageUrls.set(path,url);
+      url=data.signedUrl; clubToppingImageUrls.set(path,{url,expiresAt:Date.now()+55*60*1000});
     }
     const img=document.createElement('img'); img.className=node.className; img.src=url; img.alt=node.getAttribute('aria-label')||'Foto condimento'; img.loading='lazy'; img.decoding='async';
     node.replaceWith(img);
@@ -637,7 +641,7 @@ function clubToppingCardHtml(t,{admin=false,preview=false}={}){
     <div class="club-topping-body"><span class="eyebrow">${esc(meta)}</span><h3>${esc(t.name)}</h3>
     ${t.description?`<p>${esc(t.description)}</p>`:''}
     <p class="notice club-inspiration-note"><strong>Solo ispirazione:</strong> non acquistabile né ordinabile. Copia la ricetta e preparala a casa.</p>
-    <div class="row club-topping-actions"><button type="button" class="primary" onclick="clubToppingDetail('${t.id}')">Vedi ricetta da copiare a casa</button>
+    <div class="row club-topping-actions">${preview?'<button type="button" class="primary" disabled>Anteprima ricetta da copiare a casa</button>':`<button type="button" class="primary" onclick="clubToppingDetail('${t.id}')">Vedi ricetta da copiare a casa</button>`}
     ${admin?`<button type="button" onclick="clubToppingForm('${t.id}')">Modifica</button><button type="button" onclick="clubToppingDuplicate('${t.id}')">Duplica</button><button type="button" onclick="clubToppingMove('${t.id}',-1)" aria-label="Sposta su">↑</button><button type="button" onclick="clubToppingMove('${t.id}',1)" aria-label="Sposta giù">↓</button><button type="button" class="danger" onclick="clubToppingDelete('${t.id}')">Elimina</button>`:''}</div>
     ${admin?`<p class="muted">${t.active===false?'⚪ Nascosto ai soci':'🟢 Visibile ai soci attivi'} · ordine ${Number(t.sort_order||0)}</p>`:''}
     ${preview?'<p class="muted">Anteprima amministratore</p>':''}</div></article>`;
@@ -689,11 +693,12 @@ async function clubToppingMove(id,direction){
     render();
   }catch(e){toast(friendlyError(e));}
 }
+async function clubToppingRemoveImageIfUnused(path,exceptId=null){ if(!HAS_SUPABASE||!path) return; if(clubToppings().some(x=>x.id!==exceptId&&x.image_path===path)) return; await sb.storage.from('menja-club-toppings').remove([path]); clubToppingImageUrls.delete(path); }
 async function clubToppingDuplicate(id){
   if(!isAdmin()) return;
   const t=clubToppings().find(x=>x.id===id); if(!t) return;
   const {id:_id,created_at:_c,updated_at:_u,created_by:_b,...copy}=t;
-  try{ await dbInsert('menja_club_toppings',{...copy,name:t.name+' (copia)',active:false,sort_order:Math.max(0,...clubToppings().map(x=>Number(x.sort_order||0)))+10}); toast('Ricetta di ispirazione duplicata e nascosta: modificala e attivala quando è pronta.'); render(); }
+  try{ await dbInsert('menja_club_toppings',{...copy,name:(t.name+' (copia)').slice(0,120),active:false,sort_order:Math.max(0,...clubToppings().map(x=>Number(x.sort_order||0)))+10}); toast('Ricetta di ispirazione duplicata e nascosta: modificala e attivala quando è pronta.'); render(); }
   catch(e){toast(friendlyError(e));}
 }
 async function clubToppingDelete(id){
@@ -701,8 +706,7 @@ async function clubToppingDelete(id){
   const t=clubToppings().find(x=>x.id===id); if(!t||!confirm(`Eliminare definitivamente “${t.name}” dal menu di ispirazione ai condimenti?`)) return;
   try{
     await dbDelete('menja_club_toppings',id);
-    if(HAS_SUPABASE&&t.image_path) await sb.storage.from('menja-club-toppings').remove([t.image_path]);
-    clubToppingImageUrls.delete(t.image_path); toast('Ricetta di ispirazione eliminata.'); render();
+    await clubToppingRemoveImageIfUnused(t.image_path,id); toast('Ricetta di ispirazione eliminata.'); render();
   }catch(e){toast(friendlyError(e));}
 }
 function clubToppingForm(id=''){
@@ -725,10 +729,12 @@ function clubToppingForm(id=''){
     ${id&&(t.image_path||t.image_url)?'<label class="full checkbox-row"><input name="remove_photo" type="checkbox" value="1"> Rimuovi la foto attuale</label>':''}
     <div class="full club-topping-preview"><strong>Anteprima socio · solo ispirazione, non acquistabile</strong><div id="clubToppingPreview"></div></div>
     <div class="full row"><button class="primary">Salva ricetta di ispirazione</button><button type="button" onclick="closeModal()">Annulla</button></div></form>`,{modalClass:'wide-modal'});
-  const form=$('#clubToppingForm');
+  const form=$('#clubToppingForm'); let previewObjectUrl='';
   const preview=()=>{
     const f=new FormData(form), file=form.elements.photo.files?.[0];
-    const draft={...t,name:f.get('name')||'Nome ricetta / condimento',category:f.get('category'),difficulty:f.get('difficulty'),prep_minutes:f.get('prep_minutes'),description:f.get('description'),image_url:file?URL.createObjectURL(file):(f.get('remove_photo')?'':f.get('image_url')),image_path:file||f.get('remove_photo')||f.get('image_url')?'':t.image_path,active:f.get('active')==='true',sort_order:f.get('sort_order')};
+    if(previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+    previewObjectUrl=file?URL.createObjectURL(file):'';
+    const draft={...t,name:f.get('name')||'Nome ricetta / condimento',category:f.get('category'),difficulty:f.get('difficulty'),prep_minutes:f.get('prep_minutes'),description:f.get('description'),image_url:previewObjectUrl||(f.get('remove_photo')?'':f.get('image_url')),image_path:file||f.get('remove_photo')||f.get('image_url')?'':t.image_path,active:f.get('active')==='true',sort_order:f.get('sort_order')};
     $('#clubToppingPreview').innerHTML=clubToppingCardHtml(draft,{preview:true});
     hydrateClubToppingImages(form);
   };
@@ -742,7 +748,7 @@ function clubToppingForm(id=''){
     try{
       const row={name:String(f.get('name')||'').trim(),category:f.get('category'),difficulty:f.get('difficulty'),prep_minutes:f.get('prep_minutes')?Number(f.get('prep_minutes')):null,sort_order:Number(f.get('sort_order')||0),active:f.get('active')==='true',description:String(f.get('description')||'').trim()||null,ingredients:String(f.get('ingredients')||'').trim()||null,preparation:String(f.get('preparation')||'').trim()||null,image_url:String(f.get('image_url')||'').trim()||null,image_path:oldPath||null};
       if(!row.name) throw new Error('Inserisci il nome della ricetta / condimento.');
-      if(row.image_url&&!/^https?:\/\//i.test(row.image_url)) throw new Error('L’indirizzo foto deve iniziare con https://');
+      if(row.image_url&&!/^https:\/\//i.test(row.image_url)) throw new Error('L’indirizzo foto deve iniziare con https://');
       if(file){
         if(!['image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('Foto non valida: usa JPG, PNG o WebP.');
         if(file.size>5*1024*1024) throw new Error('Foto troppo grande: massimo 5 MB.');
@@ -762,8 +768,7 @@ function clubToppingForm(id=''){
         row.image_path=null;
       }
       if(id) await dbUpdate('menja_club_toppings',id,row); else await dbInsert('menja_club_toppings',row);
-      if(HAS_SUPABASE&&oldPath&&oldPath!==row.image_path) await sb.storage.from('menja-club-toppings').remove([oldPath]);
-      clubToppingImageUrls.delete(oldPath);
+      if(oldPath&&oldPath!==row.image_path) await clubToppingRemoveImageIfUnused(oldPath,id||null);
       closeModal(); toast('Ricetta salvata nel menu di ispirazione Menja Club.'); render();
     }catch(err){
       if(HAS_SUPABASE&&uploadedPath) await sb.storage.from('menja-club-toppings').remove([uploadedPath]);
@@ -886,10 +891,17 @@ async function fetchRows(table,{limit=PAGE_SIZE,order=['created_at',false],apply
   return data||[];
 }
 async function fetchInChunks(table,column,ids,{limit=1000}={}){
-  const unique=[...new Set((ids||[]).filter(Boolean))]; const out=[];
+  const unique=[...new Set((ids||[]).filter(Boolean))]; const out=[]; const seen=new Set();
+  const pageSize=Math.max(1,Math.min(1000,Number(limit)||1000));
   for(let i=0;i<unique.length;i+=100){
-    const {data,error}=await sb.from(table).select('*').in(column,unique.slice(i,i+100)).limit(limit);
-    if(error) throw error; out.push(...(data||[]));
+    const chunk=unique.slice(i,i+100); let from=0;
+    while(true){
+      const {data,error}=await sb.from(table).select('*').in(column,chunk).order('id',{ascending:true}).range(from,from+pageSize-1);
+      if(error) throw error;
+      for(const row of data||[]){ const key=row?.id||JSON.stringify(row); if(!seen.has(key)){seen.add(key);out.push(row);} }
+      if(!data||data.length<pageSize) break;
+      from+=pageSize;
+    }
   }
   return out;
 }
@@ -1768,13 +1780,14 @@ function setupRealtime(){
       if(cancelled) removeCancelledOrderFromUi(changed.id);
       if(!isInteracting()||(cancelled&&['dashboard','orders','customers','deliveries'].includes(section))) render(); else updateBadges();
     })
+    .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_settings'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_transactions'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_accounts'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_memberships'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_vouchers'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_toppings'},async()=>{clubToppingImageUrls.clear();await loadData(); if(!isInteracting()) render();})
-    .on('postgres_changes',{event:'*',schema:'public',table:'haccp_company_profile'},async()=>{aslDataset=null;await loadData(); if(!isInteracting()) render();})
-    .on('postgres_changes',{event:'*',schema:'public',table:'haccp_documents'},async()=>{aslDataset=null;await loadData(); if(!isInteracting()) render();})
+    .on('postgres_changes',{event:'*',schema:'public',table:'haccp_company_profile'},async()=>{aslDataset=null;await loadData(); if(section==='haccp'&&haccpTab==='asl') void aslLoadDataset(true); if(!isInteracting()) render();})
+    .on('postgres_changes',{event:'*',schema:'public',table:'haccp_documents'},async()=>{aslDataset=null;await loadData(); if(section==='haccp'&&haccpTab==='asl') void aslLoadDataset(true); if(!isInteracting()) render();})
     .subscribe();
 }
 function renderSection(){
@@ -3992,7 +4005,7 @@ const ASL_DOCUMENT_CATEGORIES=[
   ['altro','Altro documento',false]
 ];
 const ASL_EXTERNAL_DOCS_TEXT='Documenti esterni da caricare: manuale di autocontrollo/HACCP firmato, SCIA o registrazione sanitaria, planimetria, attestati di formazione, schede tecniche di materie prime e imballaggi, dichiarazioni di conformità dei materiali a contatto, schede di sicurezza dei detergenti, tarature, manutenzioni, eventuali analisi, controllo infestanti, rifiuti, etichette approvate, procedure di richiamo e verbali ASL. Il gestionale li archivia e ne segnala scadenze/mancanze, ma non li crea né li valida.';
-let aslFrom=addDaysISO(todayISO(),-89), aslTo=todayISO(), aslDataset=null, aslDatasetKey='', aslLoading=false, aslLoadError='', aslDocCategory='tutte', aslDocSearch='';
+let aslFrom=addDaysISO(todayISO(),-89), aslTo=todayISO(), aslDataset=null, aslDatasetKey='', aslLoading=false, aslReloadPending=false, aslLoadError='', aslDocCategory='tutte', aslDocSearch='';
 function aslCategoryLabel(v){ return ASL_DOCUMENT_CATEGORIES.find(c=>c[0]===v)?.[1]||'Altro documento'; }
 function aslCompany(){ return (state.haccp_company_profile||[]).find(x=>Number(x.id)===1)||(state.haccp_company_profile||[])[0]||{}; }
 function aslDocuments(){ return [...(state.haccp_documents||[])].filter(d=>d.active!==false).sort((a,b)=>String(a.expiry_date||'9999-12-31').localeCompare(String(b.expiry_date||'9999-12-31'))||String(b.document_date||b.created_at||'').localeCompare(String(a.document_date||a.created_at||''))); }
@@ -4037,7 +4050,8 @@ async function aslFetchByIds(table,column,ids){
   return aslUniqueRows(out);
 }
 async function aslLoadDataset(force=false){
-  if(!isAdmin()||aslLoading) return;
+  if(!isAdmin()) return;
+  if(aslLoading){ aslReloadPending=true; return; }
   const key=aslFrom+'|'+aslTo;
   if(!force&&aslDataset&&aslDatasetKey===key) return;
   if(!HAS_SUPABASE){ aslDataset=aslStateDataset(); aslDatasetKey=key; aslLoadError=''; return; }
@@ -4047,7 +4061,7 @@ async function aslLoadDataset(force=false){
       haccpAslMigrationMissing?Promise.resolve([]):fetchAllRowsPaginated('haccp_company_profile'),
       haccpAslMigrationMissing?Promise.resolve([]):fetchAllRowsPaginated('haccp_documents',{apply:q=>q.eq('active',true)}),
       fetchAllRowsPaginated('products'),fetchAllRowsPaginated('customers'),
-      fetchAllRowsPaginated('suppliers').catch(()=>state.suppliers||[]),
+      fetchAllRowsPaginated('suppliers').then(rows=>({rows,ok:true})).catch(()=>({rows:state.suppliers||[],ok:false})),
       fetchAllRowsPaginated('ingredients'),fetchAllRowsPaginated('haccp_items'),
       fetchAllRowsPaginated('haccp_days',{apply:q=>q.gte('day',aslFrom).lte('day',aslTo)}),
       fetchAllRowsPaginated('productions',{apply:q=>q.gte('production_date',aslFrom).lte('production_date',aslTo)}),
@@ -4055,8 +4069,9 @@ async function aslLoadDataset(force=false){
       fetchAllRowsPaginated('lots',{apply:q=>q.gte('production_date',aslFrom).lte('production_date',aslTo)}),
       fetchAllRowsPaginated('lots',{apply:q=>q.gt('quantity_available',0)}),
       fetchAllRowsPaginated('ingredient_lots',{apply:q=>q.or(`quantity_available.gt.0,expiry_date.gte.${aslFrom}`)}),
-      fetchAllRowsPaginated('lot_recall_events',{apply:q=>q.gte('created_at',aslFrom+'T00:00:00').lte('created_at',aslTo+'T23:59:59')}).catch(()=>[])
+      fetchAllRowsPaginated('lot_recall_events',{apply:q=>q.gte('created_at',aslFrom+'T00:00:00').lte('created_at',aslTo+'T23:59:59')}).then(rows=>({rows,ok:true})).catch(()=>({rows:[],ok:false}))
     ]);
+    const suppliersRows=suppliers.rows, recallPeriodRows=recallPeriod.rows;
     const productions=aslUniqueRows([...productionsPeriod,...productionsOpen]);
     const lotsByProduction=await aslFetchByIds('lots','production_id',productions.map(p=>p.id));
     const lots=aslUniqueRows([...lotsPeriod,...lotsAvailable,...lotsByProduction]);
@@ -4073,13 +4088,15 @@ async function aslLoadDataset(force=false){
     ]);
     const orders=aslUniqueRows([...ordersByAllocation,...ordersPeriod]).filter(o=>o.status!=='annullato');
     const deliveries=await aslFetchByIds('deliveries','order_id',orders.map(o=>o.id));
-    const blockedEvents=await fetchAllRowsPaginated('lot_recall_events',{apply:q=>q.in('action',['blocked','recall'])}).catch(()=>[]);
-    aslDataset={source:'Supabase, caricamento completo del periodo',complete:true,loadedAt:new Date().toISOString(),
+    const blockedResult=await fetchAllRowsPaginated('lot_recall_events',{apply:q=>q.in('action',['blocked','recall'])}).then(rows=>({rows,ok:true})).catch(()=>({rows:[],ok:false})); const blockedEvents=blockedResult.rows;
+    const aslComplete=!haccpAslMigrationMissing&&suppliers.ok&&recallPeriod.ok&&blockedResult.ok;
+    if(!aslComplete) aslLoadError='Caricamento ASL parziale: '+(haccpAslMigrationMissing?'migrazione profilo/documenti non attiva. ':'')+(!suppliers.ok?'fornitori non caricati completamente. ':'')+(!recallPeriod.ok||!blockedResult.ok?'blocchi/richiami non caricati completamente.':'');
+    aslDataset={source:aslComplete?'Supabase, caricamento completo del periodo':'Supabase, caricamento parziale del periodo',complete:aslComplete,loadedAt:new Date().toISOString(),
       company:companyRows.find(x=>Number(x.id)===1)||companyRows[0]||aslCompany(),
       documents:[...documents].sort((a,b)=>String(a.expiry_date||'9999-12-31').localeCompare(String(b.expiry_date||'9999-12-31'))),
-      products,customers,suppliers,ingredients,haccp_items:haccpItems,haccp_days:days,haccp_checks:checks,
+      products,customers,suppliers:suppliersRows,ingredients,haccp_items:haccpItems,haccp_days:days,haccp_checks:checks,
       productions,lots,usages,ingredient_lots:ingredientLots,allocations,orders,deliveries,
-      recall_events:aslUniqueRows([...recallPeriod,...blockedEvents])};
+      recall_events:aslUniqueRows([...recallPeriodRows,...blockedEvents])};
     aslDatasetKey=key;
   }catch(e){
     aslLoadError=friendlyError(e);
@@ -4087,6 +4104,7 @@ async function aslLoadDataset(force=false){
   }finally{
     aslLoading=false;
     if(section==='haccp'&&haccpTab==='asl'&&!isInteracting()) render();
+    if(aslReloadPending){ aslReloadPending=false; void aslLoadDataset(true); }
   }
 }
 function aslData(){ return aslDataset&&aslDatasetKey===aslFrom+'|'+aslTo?aslDataset:aslStateDataset(); }
@@ -4399,7 +4417,7 @@ function aslDocumentForm(id=''){
         active:true,file_path:oldPath||null,file_name:d.file_name||null,mime_type:d.mime_type||null,file_size:d.file_size||null};
       if(!row.title) throw new Error('Inserisci il titolo del documento.');
       if(row.document_date&&row.expiry_date&&row.expiry_date<row.document_date) throw new Error('La scadenza non può essere prima della data del documento.');
-      if(row.external_url&&!/^https?:\/\//i.test(row.external_url)) throw new Error('Il collegamento deve iniziare con https://');
+      if(row.external_url&&!/^https:\/\//i.test(row.external_url)) throw new Error('Il collegamento deve iniziare con https://');
       if(file){
         if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('File non valido: usa PDF, JPG, PNG o WebP.');
         if(file.size>20*1024*1024) throw new Error('File troppo grande: massimo 20 MB.');
@@ -4487,7 +4505,8 @@ function aslPrintSections(data,mode='completo'){
 }
 function printAslFascicolo(mode='completo'){
   if(!isAdmin()) return toast('Fascicolo ASL riservato all’amministratore.');
-  if(aslLoading) return toast('Attendi il caricamento completo dei dati ASL, poi stampa.');
+  if(aslLoading||aslReloadPending) return toast('Attendi il caricamento completo dei dati ASL, poi stampa.');
+  if(HAS_SUPABASE&&aslDatasetKey!==aslFrom+'|'+aslTo){ void aslLoadDataset(true); return toast('Dati ASL del periodo non ancora caricati: attendi qualche secondo e riprova la stampa.'); }
   const data=aslData(), titles={completo:'Fascicolo completo controllo ASL',checklist:'Checklist HACCP, temperature e pulizie',tracciabilita:'Tracciabilità lotti e scadenze',documenti:'Indice documenti esterni ASL'};
   const w=window.open('','_blank'); if(!w) return toast('Consenti le finestre pop-up per stampare o salvare il PDF.');
   const company=data.company||{};
@@ -5465,7 +5484,7 @@ function viewStats(){
 }
 function viewBackup(){
   return `${databaseStorageSection(true)}<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
-  ${paginationMigrationMissing?'<div class="notice error">Migrazione paginazione non ancora eseguita: aggregati server non disponibili, uso i dati caricati a pagine.</div>':''}${HAS_SUPABASE&&!warehouseMovementsUnlocked?'<div class="notice error">Attenzione: i movimenti di magazzino sono bloccati e NON saranno inclusi nel backup JSON. Sbloccali in Magazzino prima di scaricare un backup completo.</div>':''}<div class="notice">Il file JSON contiene dati personali e aziendali in chiaro: conservalo in un luogo sicuro, fuori dal telefono. Non include password/account di accesso, file caricati nell’archivio Controllo ASL o foto Menja Club (solo metadati e percorsi) e non si ripristina automaticamente su Supabase.</div><div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
+  ${paginationMigrationMissing?'<div class="notice error">Migrazione paginazione non ancora eseguita: aggregati server non disponibili, uso i dati caricati a pagine.</div>':''}${HAS_SUPABASE&&!warehouseMovementsUnlocked?'<div class="notice error">Attenzione: i movimenti di magazzino sono bloccati e NON saranno inclusi nel backup JSON. Sbloccali in Magazzino prima di scaricare un backup completo.</div>':''}<div class="notice">Il file JSON contiene dati personali e aziendali in chiaro: conservalo in un luogo sicuro, fuori dal telefono. Non include password/account di accesso, subscription push, file caricati nell’archivio Controllo ASL o foto Menja Club (solo metadati e percorsi) e non si ripristina automaticamente su Supabase.</div><div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
   <section class="section card"><h3>Verifica e ripristino guidato</h3>${opsBackupVerifyHtml()}<div class="row"><label class="file-button">Verifica file backup<input type="file" accept="application/json,.json" onchange="opsVerifyBackupFile(event)" hidden></label></div><p class="muted">La verifica non modifica dati. Su Supabase il ripristino è guidato e non distruttivo: prima prova su progetto separato, mai sovrascrittura diretta.</p></section>
   <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity e il Menja Club sono visibili solo ai clienti privati e solo per i propri punti, richieste e buoni; il menu di ispirazione ai condimenti attivo (non acquistabile né ordinabile) è leggibile via RLS solo da admin e privati con Menja Club attivo, mentre foto caricate stanno in bucket Storage privato con URL firmati; le aziende sono bloccate in interfaccia, RLS e funzioni database; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
@@ -5487,9 +5506,9 @@ async function exportBackup(){
     const sha256=await opsBackupChecksum(exported);
     const fileName='backup-gestionale-menja-i-mut-'+todayISO()+'.json';
     download(fileName,JSON.stringify({
-      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20270101-haccp-asl1',
+      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20270101-audit1',
       pagination:'server-range-1000',counts,truncated_tables:[],omitted_tables:omitted,
-      complete:!omitted.length,sha256,state:exported
+      complete:!omitted.length,complete_scope:'tabelle applicative del gestionale; esclusi account/password Auth, push_subscriptions e file Storage',excluded_tables:['push_subscriptions'],sha256,state:exported
     },null,2));
     await opsRecordBackupRun('export',fileName,sha256,counts,!omitted.length,omitted,omitted.length?'Backup incompleto':'Backup completo verificabile');
     toast('Backup completo scaricato.');
@@ -5793,11 +5812,12 @@ function customerForm(id){
 function productForm(id){
   const p=state.products.find(x=>x.id===id);
   genericForm(p?'Modifica prodotto':'Nuovo prodotto',[
+    {type:'note',html:'<strong>Classica:</strong> prezzo sempre fissato a <strong>3,00 € + IVA aziende</strong> e <strong>3,50 € privati</strong>, anche se modifichi i campi prezzo. Per gli altri prodotti i prezzi devono essere maggiori di zero.'},
     {name:'name',label:'Nome',required:true,full:true},{name:'sku',label:'SKU'},{name:'format',label:'Formato'},
     {name:'weight_g',label:'Peso g',type:'number'},{name:'price_business',label:'Prezzo aziende + IVA',type:'number',step:'0.01',value:3},
     {name:'price_private',label:'Prezzo privati',type:'number',step:'0.01',value:3.5},{name:'vat_rate',label:'IVA %',type:'number',step:'0.01',value:10},
     {name:'shelf_life_days',label:'Shelf life giorni',type:'number',value:40},{name:'unit_cost',label:'Costo produzione per base €',type:'number',step:'0.0001',value:0},{name:'packaging_cost',label:'Packaging/assorbitore €',type:'number',step:'0.0001',value:0},{name:'allergens',label:'Allergeni',full:true},{name:'active',label:'Stato prodotto',type:'select',value:'true',options:[{value:'true',label:'Attivo'},{value:'false',label:'Non attivo'}]}
-  ],p?{...p,active:String(p.active!==false)}:null,async v=>{ v={...v,active:v.active!=='false'}; try{ if(p) await dbUpdate('products',id,v); else await dbInsert('products',v); }catch(e){ if(!/unit_cost|packaging_cost|column/i.test(e.message)) throw e; const {unit_cost,packaging_cost,...rest}=v; if(p) await dbUpdate('products',id,rest); else await dbInsert('products',{...rest,active:true}); toast('Prodotto salvato. Esegui la migrazione Supabase per salvare anche i costi.'); return; } toast('Prodotto salvato.'); });
+  ],p?{...p,active:String(p.active!==false)}:null,async v=>{ v={...v,active:v.active!=='false'}; if(isClassicProduct({...p,...v})){v.price_business=3;v.price_private=3.5;} else if(!(Number(v.price_business)>0)||!(Number(v.price_private)>0)) throw new Error('Per un prodotto non Classica inserisci prezzi aziende e privati maggiori di zero.'); if(Number(v.unit_cost||0)<0||Number(v.packaging_cost||0)<0) throw new Error('I costi prodotto non possono essere negativi.'); try{ if(p) await dbUpdate('products',id,v); else await dbInsert('products',v); }catch(e){ if(!/unit_cost|packaging_cost|column/i.test(e.message)) throw e; const {unit_cost,packaging_cost,...rest}=v; if(p) await dbUpdate('products',id,rest); else await dbInsert('products',{...rest,active:true}); toast('Prodotto salvato. Esegui la migrazione Supabase per salvare anche i costi.'); return; } toast('Prodotto salvato.'); });
 }
 async function saveProduction(id,v){
   const current=id?state.productions.find(x=>x.id===id):null;
@@ -6781,8 +6801,6 @@ function printOrder(id){ const o=state.orders.find(x=>x.id===id); if(!o||isCance
  printDocument('Conferma ordine',`<h2>Conferma ordine</h2><p><strong>Cliente:</strong> ${esc(customerName(o.customer_id))}<br><strong>Data richiesta:</strong> ${fmtDate(o.requested_date)}${isAdmin()&&o.time_slot?' · '+esc(o.time_slot):''}<br><strong>Modalità:</strong> ${esc(o.fulfillment)}<br><strong>Stato:</strong> ${esc(o.status)}<br><strong>Lotti:</strong> ${esc(lots||'da assegnare')}</p><table><tr><th>Prodotto</th><th>Quantità</th><th>Prezzo</th><th>Totale</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}${i.custom_price_applied?`<br><span class="muted">Prezzo personalizzato${i.discount_percent_snapshot?' · sconto '+String(i.discount_percent_snapshot).replace('.',',')+'%':''}${i.list_unit_price?' · listino '+euro(i.list_unit_price):''}${i.price_note_snapshot?' · '+esc(i.price_note_snapshot):''}</span>`:''}</td><td>${i.quantity}</td><td>${euro(i.unit_price)}</td><td>${euro(i.quantity*i.unit_price)}</td></tr>`).join('')}</table><p>Subtotale ${euro(o.subtotal)} · IVA ${euro(o.vat_total)} · <span class="big">Totale ${euro(o.total)}</span></p><p>${esc(o.notes||'')}</p>`); }
 function printDelivery(id){ const d=state.deliveries.find(x=>x.id===id); if(!d||d.hidden_at)return; const o=state.orders.find(x=>x.id===d.order_id); if(o&&isCancelledOrder(o)){ removeCancelledOrderFromUi(o.id); return; } const items=o?state.order_items.filter(i=>i.order_id===o.id):[]; const lots=o?state.lot_allocations.filter(a=>a.order_id===o.id).map(a=>`${allocationLotCode(a)} ×${a.quantity}`).join(', '):'';
  printDocument('DDT Menja i Mut',`<h2>Documento di trasporto</h2><p><strong>DDT:</strong> ${esc(d.ddt_number||'da numerare')}<br><strong>Data:</strong> ${fmtDate(d.scheduled_date)} ${esc(d.time_slot||'')}<br><strong>Destinatario:</strong> ${esc(customerName(d.customer_id))}<br><strong>Indirizzo:</strong> ${esc(d.address||'ritiro in sede')}<br><strong>Lotti:</strong> ${esc(lots||'—')}</p><table><tr><th>Prodotto</th><th>Quantità</th></tr>${items.map(i=>`<tr><td>${esc(i.product_name)}</td><td>${i.quantity}</td></tr>`).join('')}</table><p>Firma mittente __________________ &nbsp;&nbsp; Firma destinatario __________________</p>`); }
-function printLotLabel(id){ const l=state.lots.find(x=>x.id===id); if(!l)return; const p=state.products.find(x=>x.id===l.product_id);
- printDocument('Etichetta lotto',`<div style="border:2px solid #111;padding:22px;max-width:560px"><h2>${esc(p?.name||'Base pizza precotta')}</h2><p class="big">Lotto ${esc(l.code)}</p><p>Formato: ${esc(p?.format||'Ø 30 cm')} · Peso netto da verificare: ${esc(p?.weight_g||'')} g<br>Produzione: ${fmtDate(l.production_date)}<br>Da consumarsi preferibilmente entro: <strong>${fmtDate(l.expiry_date)}</strong><br>Conservare in luogo fresco e asciutto, lontano da calore e luce diretta.<br>Allergeni: <strong>${esc(p?.allergens||'Glutine')}</strong><br>Assorbitore di ossigeno: non commestibile, rimuovere prima dell’uso.</p></div>`); }
 function lotTrace(id){ void opsShowBaseQr(id,false); }
 async function toggleHaccpClose(id){ const d=state.haccp_days.find(x=>x.id===id); await dbUpdate('haccp_days',id,{closed:!d.closed,closed_at:!d.closed?new Date().toISOString():null}); toast(!d.closed?'Giornata HACCP chiusa e salvata.':'Giornata HACCP riaperta.'); render(); }
 function printHaccpDay(){ const day=state.haccp_days.find(d=>d.day===haccpDate); const checks=day?state.haccp_checks.filter(c=>c.day_id===day.id):[];

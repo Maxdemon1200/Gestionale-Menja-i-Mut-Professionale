@@ -1,6 +1,6 @@
-const CACHE = 'menja-i-mut-v20270101-club-offerte-anteprima1';
-const CDN_ASSETS = ['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2'];
-const ASSETS = ['./','./index.html','./styles.css?v=20270101-club-offerte-anteprima1','./app.js?v=20270101-club-offerte-anteprima1','./config.js?v=20270101-club-offerte-anteprima1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
+const CACHE = 'menja-i-mut-v20270101-audit1';
+const CDN_ASSETS = ['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0'];
+const ASSETS = ['./','./index.html','./styles.css?v=20270101-audit1','./app.js?v=20270101-audit1','./config.js?v=20270101-audit1','./manifest.webmanifest','./assets/logo-originale.jpg','./assets/menja-club-logo.webp','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable-512.png','./assets/icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(async c => {
   const core = ASSETS.slice(0, 6); // guscio app: se manca, meglio non attivare una cache rotta
   const optional = ASSETS.slice(6);
@@ -17,15 +17,21 @@ self.addEventListener('fetch', e => {
     // l'app si avvia anche offline o con connessione debole.
     e.respondWith(caches.open(CACHE).then(async c => {
       const cached = await c.match(e.request);
-      const network = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; }).catch(() => cached);
+      const network = fetch(e.request).then(async r => { if (r.ok) await c.put(e.request, r.clone()).catch(() => null); return r; }).catch(() => cached);
       return cached || network;
     }));
     return;
   }
-  e.respondWith(fetch(e.request).then(r => {
-    if (r.ok && url.origin === self.location.origin) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
+  const network = fetch(e.request).then(async r => {
+    if (r.ok && url.origin === self.location.origin) {
+      const copy = r.clone();
+      const cache = await caches.open(CACHE);
+      await cache.put(e.request, copy).catch(() => null);
+    }
     return r;
-  }).catch(async () => (await caches.match(e.request)) || (e.request.mode==='navigate' ? await caches.match('./index.html') : Response.error())));
+  });
+  e.waitUntil(network.catch(() => null));
+  e.respondWith(network.catch(async () => (await caches.match(e.request)) || (e.request.mode==='navigate' ? await caches.match('./index.html') : Response.error())));
 });
 function safeSection(value) { return /^[a-z-]+$/.test(value || '') ? value : 'dashboard'; }
 function alarmType(data) {
