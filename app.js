@@ -3,11 +3,12 @@ const CFG = window.MENJA_CONFIG || {};
 const CONFIGURED = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
 const HAS_SUPABASE = Boolean(CONFIGURED && window.supabase);
 const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
-const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','menja_club_toppings','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts','lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs'];
-const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','menja_club_toppings','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts','lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs']);
+const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','haccp_company_profile','haccp_documents','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','menja_club_toppings','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts','lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs'];
+const OPTIONAL_TABLES = new Set(['haccp_company_profile','haccp_documents','suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','menja_club_toppings','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts','lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs']);
 let fidelityMigrationMissing = false;
 let menjaClubMigrationMissing = false;
 let clubToppingsMigrationMissing = false;
+let haccpAslMigrationMissing = false;
 let clubToppingCategory='Tutte';
 const clubToppingImageUrls=new Map();
 let pricingMigrationMissing = false;
@@ -143,7 +144,7 @@ const WAREHOUSE_MOVEMENTS_HASH = 'c18bc338f9f5f90e6311172d51515b7195767d1330bc11
 let warehouseMovementsUnlocked = sessionStorage.getItem('menja-warehouse-movements-unlocked') === '1';
 let warehouseMovementsError = '';
 let state = Object.fromEntries(TABLES.map(t => [t, []]));
-let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, selectedCustomerId = null, pendingOrderCustomerId = null, haccpDate = todayISO(), realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',orderPayment:'tutti',fidelity:'',ingredients:'',suppliers:'',customerHistory:'',customerHistoryStatus:'tutti',customerHistoryPeriod:'tutti',customerHistoryPayment:'tutti',customerType:'tutti',customerStatus:'tutti',purchaseOrders:'',purchaseStatus:'tutti',lotsMode:'tutti',ingredientsMode:'tutti'};
+let user = null, profile = null, section = 'dashboard', selectedCustomerChat = null, selectedCustomerId = null, pendingOrderCustomerId = null, haccpDate = todayISO(), haccpTab = 'checklist', realtimeChannel = null, pollTimer = null, lastDataFingerprint = '', filters = {orders:'',customers:'',chat:'',orderStatus:'tutti',orderPayment:'tutti',fidelity:'',ingredients:'',suppliers:'',customerHistory:'',customerHistoryStatus:'tutti',customerHistoryPeriod:'tutti',customerHistoryPayment:'tutti',customerType:'tutti',customerStatus:'tutti',purchaseOrders:'',purchaseStatus:'tutti',lotsMode:'tutti',ingredientsMode:'tutti'};
 const app = document.getElementById('app');
 /* Ordini annullati: record tecnico conservato nel database per coerenza
    magazzino/pagamenti/tracciabilità, ma mai mostrato nelle schermate operative. */
@@ -829,7 +830,7 @@ function demoSeed(){
     customer_product_prices:[{id:'demo-price-hotel',customer_id:customerId,product_id:productId,custom_unit_price:2.7,discount_percent:10,note:'Prezzo demo riservato'}],
     orders:[],order_items:[],productions:[],lots:[],lot_allocations:[],ingredients:[],suppliers:[{id:'demo-supplier',name:'Ditta Calaresu (demo)',contact_name:'Referente demo',phone:'',whatsapp:'',email:'',city:'Alghero',active:true}],ingredient_lots:[],production_ingredient_usages:[],stock_movements:[],deliveries:[],invoices:[],payments:[],
     haccp_items:['Impastatrice','Impallinatrice','Banco di lavoro','Ferma-lievita / frigo','Forno','Sigillatrice','Lavapentole','Area confezionamento','Pavimenti','Servizi igienici'].map((equipment,i)=>({id:'haccp-'+i,equipment,check_type:equipment.includes('frigo')?'temperatura':'pulizia',frequency:'giornaliera',expected_value:equipment.includes('frigo')?'0–4 °C':'Pulito',active:true,sort_order:i})),
-    haccp_days:[],haccp_checks:[],chat_messages:[],notifications:[],
+    haccp_days:[],haccp_checks:[],haccp_company_profile:[{id:1,trade_name:'Menja i Mut — Pizza Lab',city:'Alghero',province:'SS',activity_description:'Produzione e vendita di basi pizza precotte'}],haccp_documents:[],chat_messages:[],notifications:[],
     fidelity_settings:[{id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato',...MENJA_CLUB_DEFAULTS}],
     fidelity_accounts:[{customer_id:privateCustomerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}],mrp_settings:[{id:1,horizon_days:14,safety_bases:0,batch_multiple:1,include_new_orders:true}],product_recipe_items:[],product_dough_settings:[],supplier_orders:[],supplier_order_items:[],supplier_order_receipts:[],lot_recall_events:[],inventory_sessions:[],inventory_items:[],payment_reminders:[],recurring_orders:[],recurring_order_items:[],recurring_order_occurrences:[],backup_runs:[],
     fidelity_transactions:[],fidelity_point_lots:[],menja_club_memberships:[],menja_club_vouchers:[],menja_club_toppings:[],order_reminder_settings:[{id:1,enabled:true,reminder_time:'18:00',timezone:'Europe/Rome'}]
@@ -929,7 +930,7 @@ async function reconcileLoadedRows(table,previousRows,freshRows){
 }
 async function loadDataInner(){
   if(!HAS_SUPABASE){ saveDemo(); processAdminAlarmNotifications(); return; }
-  fidelityMigrationMissing=false; menjaClubMigrationMissing=false; clubToppingsMigrationMissing=false; pricingMigrationMissing=false;
+  fidelityMigrationMissing=false; menjaClubMigrationMissing=false; clubToppingsMigrationMissing=false; haccpAslMigrationMissing=false; pricingMigrationMissing=false;
   suppliersMigrationMissing=false; orderReminderMigrationMissing=false; purchaseMigrationMissing=false; doughMigrationMissing=false; operationsMigrationMissing=false; dataTruncatedTables=[];
   const previous=state;
   const specs={
@@ -938,7 +939,7 @@ async function loadDataInner(){
     lots:{limit:500,order:['expiry_date',true]},ingredients:{limit:500,order:['name',true]},
     suppliers:{limit:500,order:['name',true]},ingredient_lots:{limit:500,order:['expiry_date',true]},
     production_ingredient_usages:{limit:100},deliveries:{limit:100},invoices:{limit:100},payments:{limit:100},
-    haccp_items:{limit:500,order:['sort_order',true]},haccp_days:{limit:62,order:['day',false]},
+    haccp_items:{limit:500,order:['sort_order',true]},haccp_days:{limit:62,order:['day',false]},haccp_company_profile:{limit:1,order:null},haccp_documents:{limit:500,order:['expiry_date',true]},
     customer_product_prices:{limit:1000,order:['updated_at',false]},fidelity_settings:{limit:1,order:null},
     fidelity_accounts:{limit:1000,order:['updated_at',false]},fidelity_transactions:{limit:PAGE_SIZE},
     fidelity_point_lots:{limit:500,order:['expires_at',true],apply:q=>q.gt('points_remaining',0)},
@@ -959,6 +960,7 @@ async function loadDataInner(){
         else if(['lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs'].includes(table)) operationsMigrationMissing=true;
         else if(['mrp_settings','product_recipe_items','supplier_orders','supplier_order_items','supplier_order_receipts'].includes(table)) purchaseMigrationMissing=true;
         else if(table==='menja_club_toppings') clubToppingsMigrationMissing=true;
+        else if(['haccp_company_profile','haccp_documents'].includes(table)) haccpAslMigrationMissing=true;
         else if(table.startsWith('menja_club_')) menjaClubMigrationMissing=true;
         else fidelityMigrationMissing=true;
       }
@@ -1771,6 +1773,8 @@ function setupRealtime(){
     .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_memberships'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_vouchers'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_toppings'},async()=>{clubToppingImageUrls.clear();await loadData(); if(!isInteracting()) render();})
+    .on('postgres_changes',{event:'*',schema:'public',table:'haccp_company_profile'},async()=>{aslDataset=null;await loadData(); if(!isInteracting()) render();})
+    .on('postgres_changes',{event:'*',schema:'public',table:'haccp_documents'},async()=>{aslDataset=null;await loadData(); if(!isInteracting()) render();})
     .subscribe();
 }
 function renderSection(){
@@ -3964,14 +3968,614 @@ function viewInvoices(){
   ${table(['Numero','Cliente','Emissione','Scadenza','Importo','Pagato','Residuo','Stato'],[...invoices].map(i=>`<tr><td>${esc(i.number||'—')}</td><td>${esc(customerName(i.customer_id))}</td><td>${fmtDate(i.issue_date)}</td><td>${fmtDate(i.due_date)}</td><td>${euro(i.amount)}</td><td>${euro(i.paid_amount)}</td><td>${euro(i.status==='annullata'?0:Math.max(0,Number(i.amount)-Number(i.paid_amount||0)))}</td><td>${statusPill(i.status)}${i.order_id?'<br><span class="muted">ordine collegato</span>':''}</td></tr>`))}
   <section class="section"><h2>Pagamenti</h2>${table(['Data','Cliente','Importo','Metodo','Note'],[...state.payments].map(p=>`<tr class="${p.voided_at?'payment-row-voided':''}"><td>${fmtDate(p.paid_at)}</td><td>${esc(customerName(p.customer_id))}</td><td>${euro(p.amount)}${p.voided_at?'<br><span class="pill red">annullato</span>':''}</td><td>${esc(p.method||'—')}</td><td>${esc(p.notes||'')}${p.void_reason?'<br><span class="muted">Annullo: '+esc(p.void_reason)+'</span>':''}</td></tr>`))}${loadMoreButton('invoices','Carica altre fatture')}${loadMoreButton('payments','Carica altri pagamenti')}</section>`;
 }
+/* ---------- HACCP · Controllo ASL ----------
+   Fascicolo solo admin: riunisce dati già registrati nel gestionale e
+   l'archivio dei documenti esterni. Non crea manuale, SCIA, analisi o
+   certificati: quelli vanno caricati da Massimo/consulente. */
+const ASL_DOCUMENT_CATEGORIES=[
+  ['manuale_autocontrollo','Manuale di autocontrollo / HACCP',true],
+  ['scia_registrazione','SCIA / registrazione sanitaria',true],
+  ['planimetria','Planimetria e layout locali',true],
+  ['formazione','Formazione alimentaristi / HACCP',true],
+  ['schede_tecniche','Schede tecniche materie prime',true],
+  ['conformita_imballaggi','Conformità imballaggi e materiali a contatto',true],
+  ['schede_sicurezza','Schede sicurezza detergenti',true],
+  ['tarature','Taratura termometri / bilance',true],
+  ['manutenzione','Manutenzione attrezzature',false],
+  ['analisi','Analisi acqua / prodotti / shelf-life',false],
+  ['controllo_infestanti','Controllo infestanti',false],
+  ['rifiuti','Gestione rifiuti',false],
+  ['contratti_fornitori','Contratti e documenti fornitori',false],
+  ['etichette_approvate','Etichette approvate',true],
+  ['procedure_richiamo','Procedure di richiamo / ritiro',true],
+  ['verbali_asl','Verbali ASL e prescrizioni',false],
+  ['altro','Altro documento',false]
+];
+const ASL_EXTERNAL_DOCS_TEXT='Documenti esterni da caricare: manuale di autocontrollo/HACCP firmato, SCIA o registrazione sanitaria, planimetria, attestati di formazione, schede tecniche di materie prime e imballaggi, dichiarazioni di conformità dei materiali a contatto, schede di sicurezza dei detergenti, tarature, manutenzioni, eventuali analisi, controllo infestanti, rifiuti, etichette approvate, procedure di richiamo e verbali ASL. Il gestionale li archivia e ne segnala scadenze/mancanze, ma non li crea né li valida.';
+let aslFrom=addDaysISO(todayISO(),-89), aslTo=todayISO(), aslDataset=null, aslDatasetKey='', aslLoading=false, aslLoadError='', aslDocCategory='tutte', aslDocSearch='';
+function aslCategoryLabel(v){ return ASL_DOCUMENT_CATEGORIES.find(c=>c[0]===v)?.[1]||'Altro documento'; }
+function aslCompany(){ return (state.haccp_company_profile||[]).find(x=>Number(x.id)===1)||(state.haccp_company_profile||[])[0]||{}; }
+function aslDocuments(){ return [...(state.haccp_documents||[])].filter(d=>d.active!==false).sort((a,b)=>String(a.expiry_date||'9999-12-31').localeCompare(String(b.expiry_date||'9999-12-31'))||String(b.document_date||b.created_at||'').localeCompare(String(a.document_date||a.created_at||''))); }
+function aslDateInRange(v,from=aslFrom,to=aslTo){ const d=String(v||'').slice(0,10); return !!d&&d>=from&&d<=to; }
+function aslUniqueRows(rows){ const map=new Map(); for(const r of rows||[]) if(r?.id) map.set(r.id,r); return [...map.values()]; }
+function aslStateDataset(){
+  const productions=(state.productions||[]).filter(p=>aslDateInRange(p.production_date)||['pianificata','in_corso'].includes(p.status));
+  const prodIds=new Set(productions.map(p=>p.id));
+  const lots=(state.lots||[]).filter(l=>prodIds.has(l.production_id)||aslDateInRange(l.production_date)||Number(l.quantity_available||0)>0);
+  const lotIds=new Set(lots.map(l=>l.id));
+  const usages=(state.production_ingredient_usages||[]).filter(u=>prodIds.has(u.production_id));
+  const usedLotIds=new Set(usages.map(u=>u.ingredient_lot_id).filter(Boolean));
+  const ingredientLots=(state.ingredient_lots||[]).filter(l=>usedLotIds.has(l.id)||Number(l.quantity_available||0)>0||(l.expiry_date&&l.expiry_date>=aslFrom));
+  const allocations=(state.lot_allocations||[]).filter(a=>lotIds.has(a.lot_id));
+  const allocOrderIds=new Set(allocations.map(a=>a.order_id));
+  const orders=(state.orders||[]).filter(o=>o.status!=='annullato'&&(allocOrderIds.has(o.id)||aslDateInRange(o.requested_date)||aslDateInRange(o.created_at)));
+  const orderIds=new Set(orders.map(o=>o.id));
+  const days=(state.haccp_days||[]).filter(d=>aslDateInRange(d.day));
+  const dayIds=new Set(days.map(d=>d.id));
+  return {
+    source:HAS_SUPABASE?'dati già caricati nel gestionale':'demo locale',complete:!HAS_SUPABASE,loadedAt:new Date().toISOString(),
+    company:aslCompany(),documents:aslDocuments(),products:state.products||[],customers:state.customers||[],
+    suppliers:state.suppliers||[],ingredients:state.ingredients||[],haccp_items:state.haccp_items||[],
+    haccp_days:days,haccp_checks:(state.haccp_checks||[]).filter(c=>dayIds.has(c.day_id)),
+    productions,lots,usages,ingredient_lots:ingredientLots,allocations,orders,
+    deliveries:(state.deliveries||[]).filter(d=>orderIds.has(d.order_id)||aslDateInRange(d.scheduled_date)),
+    recall_events:(state.lot_recall_events||[]).filter(e=>aslDateInRange(e.created_at)||['blocked','recall'].includes(e.action))
+  };
+}
+async function aslFetchByIds(table,column,ids){
+  const unique=[...new Set((ids||[]).filter(Boolean))], out=[];
+  for(let i=0;i<unique.length;i+=100){
+    const chunk=unique.slice(i,i+100); let from=0;
+    while(true){
+      const {data,error}=await sb.from(table).select('*').in(column,chunk).order('id',{ascending:true}).range(from,from+999);
+      if(error) throw error;
+      out.push(...(data||[]));
+      if(!data||data.length<1000) break;
+      from+=1000;
+    }
+  }
+  return aslUniqueRows(out);
+}
+async function aslLoadDataset(force=false){
+  if(!isAdmin()||aslLoading) return;
+  const key=aslFrom+'|'+aslTo;
+  if(!force&&aslDataset&&aslDatasetKey===key) return;
+  if(!HAS_SUPABASE){ aslDataset=aslStateDataset(); aslDatasetKey=key; aslLoadError=''; return; }
+  aslLoading=true; aslLoadError=''; if(section==='haccp'&&haccpTab==='asl') render();
+  try{
+    const [companyRows,documents,products,customers,suppliers,ingredients,haccpItems,days,productionsPeriod,productionsOpen,lotsPeriod,lotsAvailable,ingredientAvailable,recallPeriod]=await Promise.all([
+      haccpAslMigrationMissing?Promise.resolve([]):fetchAllRowsPaginated('haccp_company_profile'),
+      haccpAslMigrationMissing?Promise.resolve([]):fetchAllRowsPaginated('haccp_documents',{apply:q=>q.eq('active',true)}),
+      fetchAllRowsPaginated('products'),fetchAllRowsPaginated('customers'),
+      fetchAllRowsPaginated('suppliers').catch(()=>state.suppliers||[]),
+      fetchAllRowsPaginated('ingredients'),fetchAllRowsPaginated('haccp_items'),
+      fetchAllRowsPaginated('haccp_days',{apply:q=>q.gte('day',aslFrom).lte('day',aslTo)}),
+      fetchAllRowsPaginated('productions',{apply:q=>q.gte('production_date',aslFrom).lte('production_date',aslTo)}),
+      fetchAllRowsPaginated('productions',{apply:q=>q.in('status',['pianificata','in_corso'])}),
+      fetchAllRowsPaginated('lots',{apply:q=>q.gte('production_date',aslFrom).lte('production_date',aslTo)}),
+      fetchAllRowsPaginated('lots',{apply:q=>q.gt('quantity_available',0)}),
+      fetchAllRowsPaginated('ingredient_lots',{apply:q=>q.or(`quantity_available.gt.0,expiry_date.gte.${aslFrom}`)}),
+      fetchAllRowsPaginated('lot_recall_events',{apply:q=>q.gte('created_at',aslFrom+'T00:00:00').lte('created_at',aslTo+'T23:59:59')}).catch(()=>[])
+    ]);
+    const productions=aslUniqueRows([...productionsPeriod,...productionsOpen]);
+    const lotsByProduction=await aslFetchByIds('lots','production_id',productions.map(p=>p.id));
+    const lots=aslUniqueRows([...lotsPeriod,...lotsAvailable,...lotsByProduction]);
+    const [checks,usages,allocations]=await Promise.all([
+      aslFetchByIds('haccp_checks','day_id',days.map(d=>d.id)),
+      aslFetchByIds('production_ingredient_usages','production_id',productions.map(p=>p.id)),
+      aslFetchByIds('lot_allocations','lot_id',lots.map(l=>l.id))
+    ]);
+    const usedIngredientLots=await aslFetchByIds('ingredient_lots','id',usages.map(u=>u.ingredient_lot_id));
+    const ingredientLots=aslUniqueRows([...ingredientAvailable,...usedIngredientLots]);
+    const [ordersByAllocation,ordersPeriod]=await Promise.all([
+      aslFetchByIds('orders','id',allocations.map(a=>a.order_id)),
+      fetchAllRowsPaginated('orders',{apply:q=>q.neq('status','annullato').gte('requested_date',aslFrom).lte('requested_date',aslTo)})
+    ]);
+    const orders=aslUniqueRows([...ordersByAllocation,...ordersPeriod]).filter(o=>o.status!=='annullato');
+    const deliveries=await aslFetchByIds('deliveries','order_id',orders.map(o=>o.id));
+    const blockedEvents=await fetchAllRowsPaginated('lot_recall_events',{apply:q=>q.in('action',['blocked','recall'])}).catch(()=>[]);
+    aslDataset={source:'Supabase, caricamento completo del periodo',complete:true,loadedAt:new Date().toISOString(),
+      company:companyRows.find(x=>Number(x.id)===1)||companyRows[0]||aslCompany(),
+      documents:[...documents].sort((a,b)=>String(a.expiry_date||'9999-12-31').localeCompare(String(b.expiry_date||'9999-12-31'))),
+      products,customers,suppliers,ingredients,haccp_items:haccpItems,haccp_days:days,haccp_checks:checks,
+      productions,lots,usages,ingredient_lots:ingredientLots,allocations,orders,deliveries,
+      recall_events:aslUniqueRows([...recallPeriod,...blockedEvents])};
+    aslDatasetKey=key;
+  }catch(e){
+    aslLoadError=friendlyError(e);
+    aslDataset=aslStateDataset(); aslDatasetKey=key;
+  }finally{
+    aslLoading=false;
+    if(section==='haccp'&&haccpTab==='asl'&&!isInteracting()) render();
+  }
+}
+function aslData(){ return aslDataset&&aslDatasetKey===aslFrom+'|'+aslTo?aslDataset:aslStateDataset(); }
+function aslSetPeriod(days){
+  if(days==='custom') return;
+  aslTo=todayISO(); aslFrom=addDaysISO(aslTo,-(Number(days)-1)); aslDataset=null; render(); void aslLoadDataset(true);
+}
+function aslSetDate(which,value){
+  if(!value) return;
+  if(which==='from') aslFrom=value; else aslTo=value;
+  if(aslFrom>aslTo){ const t=aslFrom; aslFrom=aslTo; aslTo=t; }
+  aslDataset=null; render(); void aslLoadDataset(true);
+}
+function aslCheckKind(item){
+  const t=`${item?.equipment||''} ${item?.check_type||''}`.toLowerCase();
+  if(/temperatura|frigo|freezer|congelatore|termometro/.test(t)) return 'temperature';
+  if(/puliz|igien|sanific|lavaggio|disinf/.test(t)) return 'pulizie';
+  return 'altri';
+}
+function aslCheckRows(data){
+  const items=new Map((data.haccp_items||[]).map(i=>[i.id,i]));
+  const days=new Map((data.haccp_days||[]).map(d=>[d.id,d]));
+  return (data.haccp_checks||[]).map(c=>{
+    const item=items.get(c.item_id)||{}, day=days.get(c.day_id)||{};
+    return {...c,item,day:day.day||'',closed:!!day.closed,kind:aslCheckKind(item)};
+  }).sort((a,b)=>String(a.day).localeCompare(String(b.day))||String(a.item.equipment||'').localeCompare(String(b.item.equipment||''),'it'));
+}
+function aslTempStatus(row){
+  if(row.kind!=='temperature') return '';
+  const value=String(row.value||'').replace(',','.');
+  const num=Number((value.match(/-?\d+(?:\.\d+)?/)||[])[0]);
+  if(!Number.isFinite(num)) return row.done===true?'valore non numerico':'valore mancante';
+  const expected=String(row.item.expected_value||'');
+  const nums=[...expected.replaceAll(',','.').matchAll(/-?\d+(?:\.\d+)?/g)].map(m=>Number(m[0]));
+  if(nums.length>=2){ const min=Math.min(nums[0],nums[1]),max=Math.max(nums[0],nums[1]); return num<min||num>max?`fuori intervallo ${min}–${max} °C`:'nei limiti indicati'; }
+  if(nums.length===1&&/max|massimo|≤|<=|entro/.test(expected.toLowerCase())) return num>nums[0]?`sopra ${nums[0]} °C`:'nei limiti indicati';
+  return 'da confrontare con il limite del manuale';
+}
+function aslSupplierForIngredient(data,ingredient){
+  return (data.suppliers||[]).find(s=>s.id===ingredient?.supplier_id)?.name||ingredient?.supplier||'—';
+}
+function aslTraceRows(data){
+  const products=new Map((data.products||[]).map(p=>[p.id,p]));
+  const productions=new Map((data.productions||[]).map(p=>[p.id,p]));
+  const ingredients=new Map((data.ingredients||[]).map(i=>[i.id,i]));
+  const ingredientLots=new Map((data.ingredient_lots||[]).map(l=>[l.id,l]));
+  const orders=new Map((data.orders||[]).map(o=>[o.id,o]));
+  const customers=new Map((data.customers||[]).map(c=>[c.id,c]));
+  return [...(data.lots||[])].sort((a,b)=>String(b.production_date||'').localeCompare(String(a.production_date||''))||String(a.code).localeCompare(String(b.code))).map(lot=>{
+    const production=productions.get(lot.production_id)||null;
+    const usages=(data.usages||[]).filter(u=>u.production_id===lot.production_id).map(u=>{
+      const il=ingredientLots.get(u.ingredient_lot_id), ing=ingredients.get(il?.ingredient_id||u.ingredient_id_snapshot);
+      return {usage:u,lot:il,ingredient:ing,name:ing?.name||u.ingredient_name_snapshot||'Ingrediente eliminato',
+        supplier:ing?aslSupplierForIngredient(data,ing):(u.supplier_snapshot||'—'),
+        code:il?.supplier_lot_code||u.supplier_lot_code_snapshot||'lotto eliminato',
+        expiry:il?.expiry_date||u.lot_expiry_date_snapshot||null,unit:ing?.unit||u.unit_snapshot||''};
+    });
+    const customerMap=new Map();
+    for(const a of (data.allocations||[]).filter(x=>x.lot_id===lot.id)){
+      const order=orders.get(a.order_id); if(!order||order.status==='annullato') continue;
+      const customer=customers.get(order.customer_id);
+      const delivery=(data.deliveries||[]).find(d=>d.order_id===order.id&&!d.hidden_at);
+      const delivered=!!a.delivered||['consegnato','ritirato'].includes(order.status)||['consegnata','ritirata'].includes(delivery?.status);
+      const key=order.customer_id;
+      const row=customerMap.get(key)||{name:customer?.name||'Cliente',type:customer?.type||'',quantity:0,deliveredQuantity:0,orders:[]};
+      row.quantity+=Number(a.quantity||0); if(delivered) row.deliveredQuantity+=Number(a.quantity||0);
+      row.orders.push({date:delivery?.scheduled_date||order.requested_date||String(order.created_at||'').slice(0,10),quantity:a.quantity,status:order.status,delivered,ddt:delivery?.ddt_number||''});
+      customerMap.set(key,row);
+    }
+    return {lot,production,product:products.get(lot.product_id)||null,usages,customers:[...customerMap.values()]};
+  });
+}
+function aslMissingSummary(data){
+  const today=todayISO(), soon=addDaysISO(today,30), missing=[];
+  const company=data.company||{};
+  const companyFields=[['legal_name','ragione sociale'],['address','indirizzo sede'],['city','città'],['postal_code','CAP'],['province','provincia'],['vat_number','P. IVA'],['responsible_name','responsabile autocontrollo'],['activity_description','attività'],['registration_type','tipo registrazione/SCIA'],['registration_number','numero registrazione/SCIA']];
+  const companyMissing=companyFields.filter(([k])=>!String(company[k]||'').trim()).map(([,label])=>label);
+  if(companyMissing.length) missing.push({level:'attenzione',title:'Dati azienda incompleti',detail:companyMissing.join(', ')});
+  const docs=data.documents||[];
+  for(const [category,label,required] of ASL_DOCUMENT_CATEGORIES){
+    const rows=docs.filter(d=>d.category===category);
+    if(required&&!rows.length) missing.push({level:'mancante',title:'Documento esterno mancante',detail:label});
+    for(const d of rows){
+      if(d.expiry_date&&d.expiry_date<today) missing.push({level:'scaduto',title:'Documento scaduto',detail:`${d.title} · ${label} · scaduto il ${fmtDate(d.expiry_date)}`});
+      else if(d.expiry_date&&d.expiry_date<=soon) missing.push({level:'attenzione',title:'Documento in scadenza',detail:`${d.title} · ${label} · scade il ${fmtDate(d.expiry_date)}`});
+      if(!d.file_path&&!d.external_url) missing.push({level:'attenzione',title:'Documento senza file o collegamento',detail:`${d.title} · ${label}`});
+    }
+  }
+  const checks=aslCheckRows(data);
+  const openDays=(data.haccp_days||[]).filter(d=>!d.closed).length;
+  const incomplete=checks.filter(c=>c.done===null||c.done===undefined);
+  const notDone=checks.filter(c=>c.done===false);
+  const noCorrective=notDone.filter(c=>!String(c.corrective_action||c.notes||'').trim());
+  const tempIssues=checks.filter(c=>/fuori|mancante|sopra|non numerico/.test(aslTempStatus(c)));
+  if(!(data.haccp_days||[]).length) missing.push({level:'mancante',title:'Nessuna checklist nel periodo',detail:`Nessuna giornata HACCP registrata dal ${fmtDate(aslFrom)} al ${fmtDate(aslTo)}`});
+  if(openDays) missing.push({level:'attenzione',title:'Giornate HACCP non chiuse',detail:`${openDays} giornate nel periodo risultano ancora aperte`});
+  if(incomplete.length) missing.push({level:'attenzione',title:'Controlli non compilati',detail:`${incomplete.length} controlli senza esito fatto/non fatto`});
+  if(notDone.length) missing.push({level:'non conformità',title:'Controlli non fatti',detail:`${notDone.length} controlli segnati non fatti nel periodo`});
+  if(noCorrective.length) missing.push({level:'mancante',title:'Azioni correttive mancanti',detail:`${noCorrective.length} controlli non fatti senza nota/azione correttiva`});
+  if(tempIssues.length) missing.push({level:'non conformità',title:'Temperature da verificare',detail:`${tempIssues.length} valori mancanti, non numerici o fuori dai limiti indicati nella checklist`});
+  const expiredBase=(data.lots||[]).filter(l=>Number(l.quantity_available||0)>0&&l.expiry_date<today);
+  const expiredIng=(data.ingredient_lots||[]).filter(l=>Number(l.quantity_available||0)>0&&l.expiry_date&&l.expiry_date<today);
+  if(expiredBase.length) missing.push({level:'scaduto',title:'Basi scadute ancora disponibili',detail:expiredBase.map(l=>`${l.code} (${l.quantity_available} pz, scad. ${fmtDate(l.expiry_date)})`).join('; ')});
+  if(expiredIng.length) missing.push({level:'scaduto',title:'Materie prime scadute ancora disponibili',detail:expiredIng.map(l=>`${l.supplier_lot_code} (scad. ${fmtDate(l.expiry_date)})`).join('; ')});
+  const blocked=[...(data.lots||[]).filter(l=>['blocked','recall'].includes(l.recall_status)||l.status==='bloccato'),...(data.ingredient_lots||[]).filter(l=>['blocked','recall'].includes(l.recall_status))];
+  if(blocked.length) missing.push({level:'bloccato',title:'Lotti bloccati o in richiamo',detail:`${blocked.length} lotti da mantenere separati e non utilizzare/consegnare`});
+  const trace=aslTraceRows(data);
+  const noUsage=trace.filter(r=>r.production?.status==='completata'&&!r.usages.length);
+  if(noUsage.length) missing.push({level:'attenzione',title:'Produzioni senza lotti ingredienti registrati',detail:noUsage.map(r=>r.lot.code).join(', ')});
+  const deliveredNoLot=(data.orders||[]).filter(o=>['consegnato','ritirato'].includes(o.status)&&!(data.allocations||[]).some(a=>a.order_id===o.id));
+  if(deliveredNoLot.length) missing.push({level:'attenzione',title:'Ordini consegnati/ritirati senza lotto assegnato',detail:`${deliveredNoLot.length} ordini nel periodo senza tracciabilità lotto`});
+  for(const p of (data.products||[]).filter(p=>p.active!==false)){
+    const fields=[];
+    if(!String(p.allergens||'').trim()) fields.push('allergeni');
+    if(!String(p.ingredients_label||'').trim()) fields.push('ingredienti etichetta');
+    if(!(p.label_net_weight_g||p.weight_g)) fields.push('peso netto');
+    if(!String(p.storage_label||'').trim()) fields.push('conservazione/uso');
+    if(!String(p.producer_label||'').trim()||/da completare/i.test(p.producer_label||'')) fields.push('produttore/indirizzo');
+    if(!String(p.nutrition_label||'').trim()||/da inserire|da validare/i.test(p.nutrition_label||'')) fields.push('valori nutrizionali validati');
+    if(fields.length) missing.push({level:'attenzione',title:'Etichetta da completare/validare',detail:`${p.name}: ${fields.join(', ')}`});
+  }
+  const supplierIssues=(data.suppliers||[]).filter(s=>s.active!==false&&(!String(s.address||'').trim()||!String(s.vat_number||s.fiscal_code||'').trim()));
+  if(supplierIssues.length) missing.push({level:'attenzione',title:'Fornitori con anagrafica incompleta',detail:supplierIssues.map(s=>s.name).join(', ')+' · manca indirizzo e/o P. IVA/codice fiscale'});
+  if(haccpAslMigrationMissing) missing.push({level:'mancante',title:'Archivio ASL non ancora attivato su Supabase',detail:'Esegui la migrazione 20270101_haccp_controllo_asl.sql per salvare profilo azienda e documenti'});
+  if(aslLoadError) missing.push({level:'attenzione',title:'Caricamento completo non riuscito',detail:aslLoadError+' · il fascicolo usa i dati già caricati'});
+  return missing;
+}
+function aslCompanyHtml(data,print=false){
+  const c=data.company||{};
+  const address=[c.address,[c.postal_code,c.city,c.province?`(${c.province})`:''].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const rows=[
+    ['Ragione sociale',c.legal_name],['Insegna / attività',c.trade_name||'Menja i Mut — Pizza Lab'],
+    ['Sede',address],['P. IVA / codice fiscale',[c.vat_number,c.fiscal_code].filter(Boolean).join(' · ')],
+    ['Telefono / email',[c.phone,c.email,c.pec].filter(Boolean).join(' · ')],
+    ['Responsabile autocontrollo',[c.responsible_name,c.responsible_role].filter(Boolean).join(' · ')],
+    ['Attività',c.activity_description],
+    ['Registrazione / SCIA',[c.registration_type,c.registration_number,c.registration_date?fmtDate(c.registration_date):''].filter(Boolean).join(' · ')],
+    ['Note',c.notes]
+  ];
+  if(print) return `<table><tbody>${rows.map(([k,v])=>`<tr><th style="width:28%">${esc(k)}</th><td>${esc(v||'DA COMPLETARE')}</td></tr>`).join('')}</tbody></table>`;
+  return `<div class="asl-company-grid">${rows.map(([k,v])=>`<div><span>${esc(k)}</span><strong>${esc(v||'Da completare')}</strong></div>`).join('')}</div>`;
+}
+function aslMissingHtml(data){
+  const rows=aslMissingSummary(data);
+  if(!rows.length) return '<div class="notice asl-ok"><strong>✓ Nessuna mancanza rilevata dai dati registrati.</strong><br>Restano da mostrare i documenti esterni caricati e da verificare con il consulente HACCP che manuale, procedure e limiti siano aggiornati.</div>';
+  return `<div class="asl-missing-list">${rows.map(r=>`<article class="asl-missing ${/scaduto|non conformità|bloccato/.test(r.level)?'danger':''}"><span class="pill ${/scaduto|non conformità|bloccato/.test(r.level)?'red':'amber'}">${esc(r.level)}</span><div><strong>${esc(r.title)}</strong><p>${esc(r.detail)}</p></div></article>`).join('')}</div>`;
+}
+function aslCheckSummary(data){
+  const rows=aslCheckRows(data);
+  const count=kind=>rows.filter(r=>r.kind===kind);
+  const stat=list=>({total:list.length,done:list.filter(r=>r.done===true).length,notDone:list.filter(r=>r.done===false).length,open:list.filter(r=>r.done===null||r.done===undefined).length});
+  return {rows,total:stat(rows),temperature:stat(count('temperature')),cleaning:stat(count('pulizie')),other:stat(count('altri')),
+    days:(data.haccp_days||[]).length,closedDays:(data.haccp_days||[]).filter(d=>d.closed).length};
+}
+function aslChecksTable(data,kind=''){
+  const rows=aslCheckRows(data).filter(r=>!kind||r.kind===kind);
+  if(!rows.length) return '<div class="empty">Nessun controllo registrato in questa categoria nel periodo scelto.</div>';
+  return table(['Data','Attrezzatura / area','Controllo','Esito','Valore','Limite atteso','Note / azione correttiva','Registrato'],rows.map(r=>`<tr>
+    <td>${fmtDate(r.day)}${r.closed?'<br><span class="muted">giornata chiusa</span>':''}</td>
+    <td><strong>${esc(r.item.equipment||'Controllo')}</strong><br><span class="muted">${esc(r.item.responsible||'')}</span></td>
+    <td>${esc(r.item.check_type||'—')}</td>
+    <td>${r.done===true?'<span class="pill green">Fatto</span>':r.done===false?'<span class="pill red">Non fatto</span>':'<span class="pill amber">Da compilare</span>'}${r.kind==='temperature'?'<br><span class="muted">'+esc(aslTempStatus(r))+'</span>':''}</td>
+    <td>${esc(r.value||'—')}</td><td>${esc(r.item.expected_value||'—')}</td>
+    <td>${esc(r.corrective_action||r.notes||'—')}</td><td>${r.checked_at?fmtDate(r.checked_at)+' '+fmtTime(r.checked_at):'—'}</td></tr>`));
+}
+function aslNonconformitiesTable(data){
+  const rows=aslCheckRows(data).filter(r=>r.done===false||String(r.corrective_action||'').trim()||/fuori|sopra/.test(aslTempStatus(r)));
+  if(!rows.length) return '<div class="empty">Nessuna non conformità o azione correttiva registrata nel periodo.</div>';
+  return table(['Data','Controllo','Problema','Azione correttiva / note','Stato'],rows.map(r=>`<tr><td>${fmtDate(r.day)}</td><td><strong>${esc(r.item.equipment||'Controllo')}</strong><br>${esc(r.item.check_type||'')}</td>
+    <td>${r.done===false?'Controllo non fatto':esc(aslTempStatus(r))}${r.value?'<br>Valore: '+esc(r.value):''}</td>
+    <td>${esc(r.corrective_action||r.notes||'DA REGISTRARE')}</td><td>${String(r.corrective_action||r.notes||'').trim()?'<span class="pill amber">Da verificare chiusura</span>':'<span class="pill red">Azione mancante</span>'}</td></tr>`));
+}
+function aslTraceTable(data){
+  const rows=aslTraceRows(data);
+  if(!rows.length) return '<div class="empty">Nessun lotto basi nel periodo o in magazzino.</div>';
+  return table(['Lotto basi','Prodotto / produzione','Quantità e stato','Materie prime e lotti fornitori','Clienti e consegne'],rows.map(r=>`<tr>
+    <td><strong>${esc(r.lot.code)}</strong><br>Produzione ${fmtDate(r.lot.production_date)}<br>Scadenza ${fmtDate(r.lot.expiry_date)}</td>
+    <td>${esc(r.product?.name||'Prodotto')}<br>${esc(r.production?.status||'produzione non collegata')}${r.production?.responsible?'<br>Responsabile: '+esc(r.production.responsible):''}${r.production?.notes?'<br><span class="muted">'+esc(r.production.notes)+'</span>':''}</td>
+    <td>Iniziali ${Number(r.lot.quantity_initial||0)} · disponibili ${Number(r.lot.quantity_available||0)}<br>${statusPill(r.lot.status)}${['blocked','recall'].includes(r.lot.recall_status)?'<br><span class="pill red">'+esc(r.lot.recall_status==='recall'?'Richiamo':'Bloccato')+'</span>':''}</td>
+    <td>${r.usages.length?r.usages.map(u=>`<strong>${esc(u.name)}</strong> · lotto ${esc(u.code)} · ${esc(u.supplier)}<br><span class="muted">usati ${fmtQty(u.usage.quantity_used)} ${esc(u.unit)}${Number(u.usage.quantity_lost||0)?' · persi/buttati '+fmtQty(u.usage.quantity_lost)+' '+esc(u.unit)+(u.usage.loss_reason?' ('+esc(u.usage.loss_reason)+')':''):''} · scad. ${fmtDate(u.expiry)}</span>`).join('<hr>'):'<span class="text-danger">Nessun lotto ingrediente registrato</span>'}</td>
+    <td>${r.customers.length?r.customers.map(c=>`<strong>${esc(c.name)}</strong> (${esc(c.type||'cliente')}) · ${c.quantity} basi${c.deliveredQuantity?' · '+c.deliveredQuantity+' consegnate/ritirate':''}<br><span class="muted">${c.orders.map(o=>fmtDate(o.date)+' · '+o.quantity+' · '+esc(o.status)+(o.ddt?' · DDT '+esc(o.ddt):'')).join('<br>')}</span>`).join('<hr>'):'Nessun cliente assegnato'}</td></tr>`));
+}
+function aslIngredientLotsTable(data){
+  const rows=[...(data.ingredient_lots||[])].sort((a,b)=>String(a.expiry_date||'9999-12-31').localeCompare(String(b.expiry_date||'9999-12-31')));
+  if(!rows.length) return '<div class="empty">Nessun lotto materia prima disponibile o usato nel periodo.</div>';
+  const ingredients=new Map((data.ingredients||[]).map(i=>[i.id,i])), today=todayISO();
+  return table(['Materia prima','Fornitore','Lotto fornitore','Arrivo','Scadenza','Disponibile','Stato'],rows.map(l=>{
+    const ing=ingredients.get(l.ingredient_id)||{};
+    const expired=l.expiry_date&&l.expiry_date<today&&Number(l.quantity_available||0)>0;
+    return `<tr><td><strong>${esc(ing.name||'Ingrediente')}</strong>${ing.notes?'<br><span class="muted">'+esc(ing.notes)+'</span>':''}</td>
+      <td>${esc(aslSupplierForIngredient(data,ing))}</td><td>${esc(l.supplier_lot_code)}</td><td>${fmtDate(l.received_date)}</td>
+      <td>${fmtDate(l.expiry_date)}${expired?' <span class="pill red">scaduto</span>':''}</td>
+      <td>${fmtQty(l.quantity_available)} ${esc(ing.unit||'')}</td>
+      <td>${['blocked','recall'].includes(l.recall_status)?'<span class="pill red">'+esc(l.recall_status==='recall'?'Richiamo':'Bloccato')+'</span>':'<span class="pill green">Utilizzabile</span>'}${l.notes?'<br><span class="muted">'+esc(l.notes)+'</span>':''}</td></tr>`;
+  }));
+}
+function aslExpiriesTable(data){
+  const today=todayISO(), soon=addDaysISO(today,30), rows=[];
+  for(const l of data.lots||[]) if(Number(l.quantity_available||0)>0&&l.expiry_date<=soon) rows.push({date:l.expiry_date,type:'Lotto basi',name:l.code,detail:`${l.quantity_available} basi disponibili · ${(data.products||[]).find(p=>p.id===l.product_id)?.name||'Prodotto'}`});
+  const ingredients=new Map((data.ingredients||[]).map(i=>[i.id,i]));
+  for(const l of data.ingredient_lots||[]) if(Number(l.quantity_available||0)>0&&l.expiry_date&&l.expiry_date<=soon) rows.push({date:l.expiry_date,type:'Materia prima',name:`${ingredients.get(l.ingredient_id)?.name||'Ingrediente'} · ${l.supplier_lot_code}`,detail:`${fmtQty(l.quantity_available)} ${ingredients.get(l.ingredient_id)?.unit||''} disponibili`});
+  for(const d of data.documents||[]) if(d.expiry_date&&d.expiry_date<=soon) rows.push({date:d.expiry_date,type:'Documento',name:d.title,detail:aslCategoryLabel(d.category)});
+  rows.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  if(!rows.length) return '<div class="empty">Nessuna scadenza già passata o entro 30 giorni tra giacenze e documenti caricati.</div>';
+  return table(['Scadenza','Tipo','Elemento','Dettaglio','Stato'],rows.map(r=>`<tr><td>${fmtDate(r.date)}</td><td>${esc(r.type)}</td><td><strong>${esc(r.name)}</strong></td><td>${esc(r.detail)}</td><td>${r.date<today?'<span class="pill red">Scaduto</span>':'<span class="pill amber">Entro 30 giorni</span>'}</td></tr>`));
+}
+function aslLabelsTable(data){
+  const products=[...(data.products||[])].filter(p=>p.active!==false);
+  if(!products.length) return '<div class="empty">Nessun prodotto attivo.</div>';
+  return table(['Prodotto','Ingredienti','Allergeni','Peso netto / shelf-life','Conservazione e uso','Produttore','Nutrizione'],products.map(p=>`<tr>
+    <td><strong>${esc(p.name)}</strong><br>${esc(p.format||'')}</td><td>${esc(p.ingredients_label||'DA COMPLETARE')}</td>
+    <td><strong>${esc(p.allergens||'DA COMPLETARE')}</strong></td><td>${esc(p.label_net_weight_g||p.weight_g||'—')} g<br>${esc(p.shelf_life_days||'—')} giorni</td>
+    <td>${esc(p.storage_label||'DA COMPLETARE')}</td><td>${esc(p.producer_label||'DA COMPLETARE')}</td><td>${esc(p.nutrition_label||'DA COMPLETARE')}</td></tr>`));
+}
+function aslRecallTable(data){
+  const rows=[...(data.recall_events||[])].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));
+  if(!rows.length) return '<div class="empty">Nessun blocco, richiamo o evento collegato registrato nel periodo.</div>';
+  return table(['Data','Tipo lotto','Lotto','Azione','Motivo','Clienti coinvolti registrati'],rows.map(e=>`<tr><td>${fmtDate(e.created_at)} ${fmtTime(e.created_at)}</td>
+    <td>${e.lot_type==='base'?'Basi':'Materia prima'}</td><td><strong>${esc(e.lot_code_snapshot||e.lot_id||'—')}</strong></td>
+    <td>${esc({blocked:'Blocco',recall:'Richiamo',unblocked:'Sblocco',closed:'Chiusura',note:'Nota'}[e.action]||e.action)}</td><td>${esc(e.reason||'—')}</td>
+    <td>${Array.isArray(e.affected_customers)&&e.affected_customers.length?e.affected_customers.map(c=>esc(c.customer_name||c.name||'Cliente')+' · '+Number(c.quantity||0)+' basi').join('<br>'):'Nessuno registrato'}</td></tr>`));
+}
+function aslDocumentsTable(data,{adminActions=false}={}){
+  let rows=data.documents||[];
+  if(adminActions){
+    const q=aslDocSearch.trim().toLowerCase();
+    rows=rows.filter(d=>(aslDocCategory==='tutte'||d.category===aslDocCategory)&&(!q||JSON.stringify([d.title,d.description,d.issuer,d.file_name,aslCategoryLabel(d.category)]).toLowerCase().includes(q)));
+  }
+  const today=todayISO(), soon=addDaysISO(today,30);
+  if(!rows.length) return `<div class="empty">${adminActions?'Nessun documento trovato con questi filtri.':'Nessun documento esterno caricato.'}</div>`;
+  return table(['Categoria','Documento','Emittente / date','Scadenza','File','Note',...(adminActions?['Azioni']:[])],rows.map(d=>`<tr>
+    <td>${esc(aslCategoryLabel(d.category))}</td><td><strong>${esc(d.title)}</strong>${d.description?'<br><span class="muted">'+esc(d.description)+'</span>':''}</td>
+    <td>${esc(d.issuer||'—')}<br><span class="muted">Documento: ${fmtDate(d.document_date)}</span></td>
+    <td>${fmtDate(d.expiry_date)}${d.expiry_date&&d.expiry_date<today?' <span class="pill red">scaduto</span>':d.expiry_date&&d.expiry_date<=soon?' <span class="pill amber">in scadenza</span>':''}</td>
+    <td>${d.file_path?esc(d.file_name||'File caricato')+(d.file_size?'<br><span class="muted">'+aslFileSize(d.file_size)+'</span>':''):d.external_url?'Collegamento esterno':'<span class="text-danger">File mancante</span>'}</td>
+    <td>${esc(d.notes||'—')}</td>
+    ${adminActions?`<td><div class="row asl-doc-actions">${d.file_path||d.external_url?`<button class="small primary" onclick="aslOpenDocument('${d.id}')">Apri</button>`:''}<button class="small" onclick="aslDocumentForm('${d.id}')">Modifica</button><button class="small danger" onclick="aslDeleteDocument('${d.id}')">Elimina</button></div></td>`:''}</tr>`));
+}
+function aslFileSize(bytes){
+  const n=Number(bytes||0); if(!n) return '';
+  return n<1024?n+' B':n<1048576?fmtQty(Math.round(n/102.4)/10)+' KB':fmtQty(Math.round(n/104857.6)/10)+' MB';
+}
+function aslDocumentChecklistHtml(data){
+  const docs=data.documents||[], today=todayISO();
+  return `<div class="asl-doc-checklist">${ASL_DOCUMENT_CATEGORIES.map(([category,label,required])=>{
+    const rows=docs.filter(d=>d.category===category);
+    const expired=rows.filter(d=>d.expiry_date&&d.expiry_date<today).length;
+    const status=!rows.length?(required?'<span class="pill red">Da caricare</span>':'<span class="pill">Se applicabile</span>'):expired?'<span class="pill red">Scaduto</span>':'<span class="pill green">'+rows.length+' caricati</span>';
+    return `<div><span>${esc(label)}${required?' *':''}</span>${status}</div>`;
+  }).join('')}</div><p class="muted">* Categoria normalmente da tenere nel fascicolo. L’elenco è un aiuto organizzativo: applicabilità e contenuti vanno confermati con consulente HACCP/ASL in base all’attività reale.</p>`;
+}
+function aslCompanyForm(){
+  if(!isAdmin()) return;
+  if(haccpAslMigrationMissing&&HAS_SUPABASE) return toast('Esegui prima la migrazione HACCP Controllo ASL su Supabase.');
+  const c=aslCompany();
+  genericForm('Dati azienda per controllo ASL',[
+    {name:'legal_name',label:'Ragione sociale',full:true},{name:'trade_name',label:'Insegna / attività',full:true},
+    {name:'address',label:'Indirizzo sede',full:true},{name:'city',label:'Città'},{name:'postal_code',label:'CAP'},{name:'province',label:'Provincia'},
+    {name:'vat_number',label:'P. IVA'},{name:'fiscal_code',label:'Codice fiscale'},{name:'phone',label:'Telefono'},
+    {name:'email',label:'Email',type:'email'},{name:'pec',label:'PEC',type:'email'},
+    {name:'responsible_name',label:'Responsabile autocontrollo'},{name:'responsible_role',label:'Ruolo responsabile'},
+    {name:'activity_description',label:'Descrizione attività',type:'textarea'},
+    {name:'registration_type',label:'Tipo registrazione / SCIA'},{name:'registration_number',label:'Numero registrazione / SCIA'},
+    {name:'registration_date',label:'Data registrazione / SCIA',type:'date'},
+    {name:'notes',label:'Note per fascicolo ASL',type:'textarea'}
+  ],c,async v=>{
+    const row={id:1,...Object.fromEntries(Object.entries(v).map(([k,val])=>[k,typeof val==='string'?(val.trim()||null):val]))};
+    if(HAS_SUPABASE){
+      const {data,error}=await sb.from('haccp_company_profile').upsert(row).select().single();
+      if(error) throw error;
+      state.haccp_company_profile=[data];
+    }else{
+      const existing=state.haccp_company_profile.find(x=>Number(x.id)===1);
+      if(existing) Object.assign(existing,row); else state.haccp_company_profile.push(row);
+      saveDemo();
+    }
+    aslDataset=null; toast('Dati azienda salvati nel fascicolo ASL.');
+  });
+}
+function aslDocumentForm(id=''){
+  if(!isAdmin()) return;
+  if(haccpAslMigrationMissing&&HAS_SUPABASE) return toast('Esegui prima la migrazione HACCP Controllo ASL su Supabase.');
+  const d=(state.haccp_documents||[]).find(x=>x.id===id)||{category:'manuale_autocontrollo',active:true};
+  openModal(id?'Modifica documento ASL':'Carica documento esterno ASL',`<form id="aslDocumentForm" class="form-grid">
+    <p class="full notice"><strong>Documento esterno:</strong> carica qui il file già predisposto o firmato da te, consulente, laboratorio, fornitore o ente. Il gestionale lo conserva in archivio privato e segnala la scadenza, ma non lo crea né lo valida.</p>
+    <label>Categoria<select name="category">${ASL_DOCUMENT_CATEGORIES.map(([v,label])=>`<option value="${v}" ${v===d.category?'selected':''}>${esc(label)}</option>`).join('')}</select></label>
+    <label class="full">Titolo documento<input name="title" required maxlength="180" value="${esc(d.title||'')}" placeholder="Es. Manuale autocontrollo firmato 2027"></label>
+    <label>Emittente / autore<input name="issuer" value="${esc(d.issuer||'')}" placeholder="Consulente, laboratorio, fornitore, Comune/ASL…"></label>
+    <label>Data documento<input name="document_date" type="date" value="${esc(d.document_date||'')}"></label>
+    <label>Scadenza / revisione<input name="expiry_date" type="date" value="${esc(d.expiry_date||'')}"></label>
+    <label class="full">Descrizione<textarea name="description" rows="3" placeholder="A cosa serve, versione, prodotto o attrezzatura collegata">${esc(d.description||'')}</textarea></label>
+    <label class="full">File PDF o immagine<input name="file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp"><small class="muted">PDF, JPG, PNG o WebP, massimo 20 MB. Archivio privato solo amministratore.${d.file_name?' File attuale: '+esc(d.file_name):''}</small></label>
+    <label class="full">Oppure collegamento esterno HTTPS<input name="external_url" type="url" value="${esc(d.external_url||'')}" placeholder="https://…"></label>
+    ${id&&(d.file_path||d.external_url)?'<label class="full checkbox-row"><input name="remove_file" type="checkbox" value="1"> Rimuovi file/collegamento attuale</label>':''}
+    <label class="full">Note<textarea name="notes" rows="3" placeholder="Dove si trova l’originale, prescrizioni, prossima revisione…">${esc(d.notes||'')}</textarea></label>
+    <div class="full row"><button class="primary">Salva documento</button><button type="button" onclick="closeModal()">Annulla</button></div>
+  </form>`,{modalClass:'wide-modal'});
+  const form=$('#aslDocumentForm');
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const submit=form.querySelector('button.primary'); if(submit.disabled) return;
+    submit.disabled=true; submit.textContent='Salvataggio…';
+    const f=new FormData(form), file=form.elements.file.files?.[0];
+    let uploadedPath='', oldPath=d.file_path||'';
+    try{
+      const row={category:f.get('category'),title:String(f.get('title')||'').trim(),
+        description:String(f.get('description')||'').trim()||null,issuer:String(f.get('issuer')||'').trim()||null,
+        document_date:f.get('document_date')||null,expiry_date:f.get('expiry_date')||null,
+        external_url:String(f.get('external_url')||'').trim()||null,notes:String(f.get('notes')||'').trim()||null,
+        active:true,file_path:oldPath||null,file_name:d.file_name||null,mime_type:d.mime_type||null,file_size:d.file_size||null};
+      if(!row.title) throw new Error('Inserisci il titolo del documento.');
+      if(row.document_date&&row.expiry_date&&row.expiry_date<row.document_date) throw new Error('La scadenza non può essere prima della data del documento.');
+      if(row.external_url&&!/^https?:\/\//i.test(row.external_url)) throw new Error('Il collegamento deve iniziare con https://');
+      if(file){
+        if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('File non valido: usa PDF, JPG, PNG o WebP.');
+        if(file.size>20*1024*1024) throw new Error('File troppo grande: massimo 20 MB.');
+        row.file_name=file.name; row.mime_type=file.type; row.file_size=file.size; row.external_url=null;
+        if(HAS_SUPABASE){
+          const ext=file.type==='application/pdf'?'pdf':file.type==='image/png'?'png':file.type==='image/webp'?'webp':'jpg';
+          uploadedPath=`${id||uid()}/${Date.now()}.${ext}`;
+          const {error}=await sb.storage.from('haccp-documents').upload(uploadedPath,file,{contentType:file.type,upsert:false});
+          if(error) throw error;
+          row.file_path=uploadedPath;
+        }else{
+          if(file.size>2*1024*1024) throw new Error('In demo locale il file può essere al massimo 2 MB.');
+          row.external_url=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});
+          row.file_path=null;
+        }
+      }else if(f.get('remove_file')){
+        row.file_path=null; row.file_name=null; row.mime_type=null; row.file_size=null; row.external_url=null;
+      }else if(row.external_url){
+        row.file_path=null; row.file_name=null; row.mime_type=null; row.file_size=null;
+      }
+      if(id) await dbUpdate('haccp_documents',id,row); else await dbInsert('haccp_documents',row);
+      if(HAS_SUPABASE&&oldPath&&oldPath!==row.file_path) await sb.storage.from('haccp-documents').remove([oldPath]);
+      aslDataset=null; closeModal(); toast('Documento salvato nell’archivio Controllo ASL.'); render();
+    }catch(err){
+      if(HAS_SUPABASE&&uploadedPath) await sb.storage.from('haccp-documents').remove([uploadedPath]);
+      toast(friendlyError(err)); submit.disabled=false; submit.textContent='Salva documento';
+    }
+  };
+}
+async function aslOpenDocument(id){
+  if(!isAdmin()) return;
+  const d=(state.haccp_documents||[]).find(x=>x.id===id); if(!d) return toast('Documento non trovato.');
+  try{
+    if(d.file_path&&HAS_SUPABASE){
+      const {data,error}=await sb.storage.from('haccp-documents').createSignedUrl(d.file_path,600);
+      if(error||!data?.signedUrl) throw error||new Error('Collegamento temporaneo non creato.');
+      window.open(data.signedUrl,'_blank','noopener');
+    }else if(d.external_url) window.open(d.external_url,'_blank','noopener');
+    else toast('Questo documento non ha ancora un file o collegamento.');
+  }catch(e){ toast('Apertura documento non riuscita: '+friendlyError(e)); }
+}
+async function aslDeleteDocument(id){
+  if(!isAdmin()) return;
+  const d=(state.haccp_documents||[]).find(x=>x.id===id);
+  if(!d||!confirm(`Eliminare “${d.title}” dall’archivio Controllo ASL? Il file caricato verrà rimosso.`)) return;
+  try{
+    await dbDelete('haccp_documents',id);
+    if(HAS_SUPABASE&&d.file_path) await sb.storage.from('haccp-documents').remove([d.file_path]);
+    aslDataset=null; toast('Documento eliminato dall’archivio ASL.'); render();
+  }catch(e){ toast(friendlyError(e)); }
+}
+function aslPrintTable(headers,rows){
+  if(!rows.length) return '<p class="empty-print">Nessun dato registrato.</p>';
+  return `<table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
+}
+function aslPrintSections(data,mode='completo'){
+  const summary=aslCheckSummary(data), missing=aslMissingSummary(data);
+  const sections=[];
+  const add=(title,html)=>sections.push(`<section class="print-section"><h2>${esc(title)}</h2>${html}</section>`);
+  if(mode==='completo'){
+    add('1. Dati azienda e attività',aslCompanyHtml(data,true));
+    add('2. Riepilogo e mancanze rilevate',missing.length?aslPrintTable(['Livello','Elemento','Dettaglio'],missing.map(r=>`<tr><td>${esc(r.level)}</td><td><strong>${esc(r.title)}</strong></td><td>${esc(r.detail)}</td></tr>`)):'<p>Nessuna mancanza rilevata dai dati registrati. Verificare comunque documenti esterni e manuale con il consulente HACCP.</p>');
+  }
+  if(['completo','checklist'].includes(mode)){
+    add('Checklist giornaliere — riepilogo',`<p>Giornate registrate: <strong>${summary.days}</strong> · chiuse: <strong>${summary.closedDays}</strong> · controlli: <strong>${summary.total.total}</strong> · fatti: <strong>${summary.total.done}</strong> · non fatti: <strong>${summary.total.notDone}</strong> · da compilare: <strong>${summary.total.open}</strong>.</p>
+      <p>Temperature: ${summary.temperature.done}/${summary.temperature.total} fatte · Pulizie: ${summary.cleaning.done}/${summary.cleaning.total} fatte · Altri controlli: ${summary.other.done}/${summary.other.total} fatti.</p>`);
+    add('Temperature registrate',aslChecksTable(data,'temperature'));
+    add('Pulizie e igiene registrate',aslChecksTable(data,'pulizie'));
+    add('Altri controlli HACCP',aslChecksTable(data,'altri'));
+    add('Non conformità e azioni correttive',aslNonconformitiesTable(data));
+  }
+  if(['completo','tracciabilita'].includes(mode)){
+    add('Tracciabilità lotti basi, materie prime, fornitori e clienti',aslTraceTable(data));
+    add('Lotti materie prime disponibili o usati nel periodo',aslIngredientLotsTable(data));
+    add('Scadenze passate o entro 30 giorni',aslExpiriesTable(data));
+    add('Blocchi, richiami e ritiri',aslRecallTable(data));
+  }
+  if(mode==='completo'){
+    add('Prodotti, ingredienti, allergeni ed etichette',aslLabelsTable(data)+'<p><strong>Da validare</strong> con consulente HACCP/etichettatura prima della vendita: ingredienti in ordine decrescente, allergeni e possibili contaminazioni, peso netto reale, shelf-life, conservazione, valori nutrizionali, produttore e diciture.</p>');
+  }
+  if(['completo','documenti'].includes(mode)){
+    add('Indice documenti esterni caricati',aslDocumentsTable(data)+'<p>I file allegati non sono incorporati in questa stampa: aprili dall’archivio Controllo ASL o stampali separatamente. '+esc(ASL_EXTERNAL_DOCS_TEXT)+'</p>');
+  }
+  return sections.join('');
+}
+function printAslFascicolo(mode='completo'){
+  if(!isAdmin()) return toast('Fascicolo ASL riservato all’amministratore.');
+  if(aslLoading) return toast('Attendi il caricamento completo dei dati ASL, poi stampa.');
+  const data=aslData(), titles={completo:'Fascicolo completo controllo ASL',checklist:'Checklist HACCP, temperature e pulizie',tracciabilita:'Tracciabilità lotti e scadenze',documenti:'Indice documenti esterni ASL'};
+  const w=window.open('','_blank'); if(!w) return toast('Consenti le finestre pop-up per stampare o salvare il PDF.');
+  const company=data.company||{};
+  w.document.write(`<!doctype html><html lang="it"><head><meta charset="utf-8"><title>${esc(titles[mode]||titles.completo)}</title>
+  <style>
+    @page{size:A4 portrait;margin:13mm 11mm 15mm}
+    *{box-sizing:border-box} body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:0;font-size:10.5pt;line-height:1.35}
+    header{display:flex;gap:16px;align-items:center;border-bottom:3px solid #b9822e;padding-bottom:12px;margin-bottom:16px}
+    header img{width:128px;height:76px;object-fit:contain;background:#000} h1{font-size:20pt;margin:0 0 4px} h2{font-size:14pt;margin:0 0 9px;color:#5b430f}
+    .meta{color:#444}.print-section{break-inside:auto;margin:0 0 20px}.print-section>h2{break-after:avoid;border-bottom:1px solid #c9a24b;padding-bottom:5px}
+    table{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:8.6pt} th,td{border:1px solid #aaa;padding:5px 6px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+    th{background:#f3ead2} thead{display:table-header-group} tr{break-inside:avoid} hr{border:0;border-top:1px solid #ddd;margin:5px 0}
+    .pill{display:inline-block;border:1px solid #777;border-radius:99px;padding:1px 6px;font-size:8pt;font-weight:700}.pill.green{background:#e4f4e8}.pill.red{background:#fbe3e3}.pill.amber{background:#fff0c9}
+    .muted{color:#555}.text-danger{color:#9b1111;font-weight:700}.empty,.empty-print{border:1px dashed #999;padding:10px;color:#444}
+    .signatures{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:34px}.signatures div{border-top:1px solid #111;padding-top:7px}
+    .toolbar{position:sticky;top:0;background:#fff;padding:10px 0;border-bottom:1px solid #ddd;margin-bottom:14px}.toolbar button{font-size:12pt;padding:9px 16px}
+    @media print{.toolbar{display:none} body{margin:0} a{color:#111;text-decoration:none}}
+  </style></head><body>
+  <div class="toolbar"><button onclick="print()">Stampa / salva PDF A4</button></div>
+  <header><img src="${location.origin}${location.pathname.replace(/[^/]*$/,'')}assets/logo-originale.jpg" alt="">
+    <div><h1>${esc(titles[mode]||titles.completo)}</h1><div><strong>${esc(company.trade_name||'Menja i Mut — Pizza Lab')}</strong>${company.legal_name?' · '+esc(company.legal_name):''}</div>
+    <div class="meta">Periodo: ${fmtDate(aslFrom)} – ${fmtDate(aslTo)} · Generato il ${fmtDate(todayISO())} alle ${fmtTime(new Date().toISOString())}<br>Fonte: ${esc(data.source||'Gestionale Menja i Mut')}${data.complete?' · caricamento completo del periodo':' · dati già caricati, verificare completezza'}</div></div></header>
+  ${aslPrintSections(data,mode)}
+  <section class="print-section"><h2>Dichiarazione e firme</h2>
+    <p>Il presente fascicolo raccoglie i dati registrati nel gestionale e l’indice dei documenti esterni caricati. Non sostituisce manuale di autocontrollo, SCIA/registrazione, schede tecniche, analisi, attestati o altri documenti originali, che devono essere esibiti separatamente quando richiesti.</p>
+    <div class="signatures"><div>Responsabile autocontrollo<br><br>${esc(company.responsible_name||'Nome e firma')}</div><div>Data e luogo<br><br>${fmtDate(todayISO())}${company.city?' · '+esc(company.city):''}</div></div>
+  </section>
+  </body></html>`);
+  w.document.close();
+}
+function viewHaccpAsl(){
+  const data=aslData(), summary=aslCheckSummary(data), missing=aslMissingSummary(data);
+  const docs=data.documents||[], expiredDocs=docs.filter(d=>d.expiry_date&&d.expiry_date<todayISO()).length;
+  const trace=aslTraceRows(data);
+  return `<section class="asl-page">
+    <div class="card asl-hero"><div><span class="eyebrow">Solo amministratore · pronto da mostrare</span><h2>Controllo ASL</h2>
+      <p>Fascicolo unico con dati azienda, checklist, temperature, pulizie, non conformità, tracciabilità lotti/fornitori/clienti, scadenze, allergeni/etichette, richiami e indice dei documenti esterni.</p>
+      <p class="notice"><strong>Documenti esterni:</strong> ${esc(ASL_EXTERNAL_DOCS_TEXT)}</p></div>
+      <div class="asl-print-actions"><button class="primary big-btn" onclick="printAslFascicolo('completo')">🖨 Stampa fascicolo completo / PDF</button>
+      <button onclick="printAslFascicolo('checklist')">Checklist, temperature e pulizie</button>
+      <button onclick="printAslFascicolo('tracciabilita')">Tracciabilità e scadenze</button>
+      <button onclick="printAslFascicolo('documenti')">Indice documenti</button></div></div>
+    ${haccpAslMigrationMissing?'<div class="notice error"><strong>Da attivare su Supabase:</strong> esegui una volta <code>supabase/migrations/20270101_haccp_controllo_asl.sql</code>. Fino ad allora puoi consultare/stampare i dati operativi già presenti, ma non salvare profilo azienda o documenti esterni.</div>':''}
+    ${aslLoadError?'<div class="notice error"><strong>Caricamento completo del periodo non riuscito:</strong> '+esc(aslLoadError)+' Il fascicolo mostra i dati già caricati nel gestionale.</div>':''}
+    <div class="card asl-filters"><div><h3>Periodo del fascicolo</h3><p class="muted">${aslLoading?'Caricamento completo da Supabase…':esc(data.source||'Dati gestionale')+' · aggiornato '+(data.loadedAt?fmtDate(data.loadedAt)+' '+fmtTime(data.loadedAt):'ora')}</p></div>
+      <div class="row"><button onclick="aslSetPeriod(30)">Ultimi 30 giorni</button><button onclick="aslSetPeriod(90)">Ultimi 90 giorni</button><button onclick="aslSetPeriod(365)">Ultimo anno</button>
+      <label>Dal<input type="date" value="${aslFrom}" onchange="aslSetDate('from',this.value)"></label>
+      <label>Al<input type="date" value="${aslTo}" onchange="aslSetDate('to',this.value)"></label>
+      <button class="primary" ${aslLoading?'disabled':''} onclick="aslLoadDataset(true)">${aslLoading?'Caricamento…':'↻ Aggiorna dati'}</button></div></div>
+    <div class="grid asl-kpis">
+      <div class="card"><span class="muted">Mancanze rilevate</span><div class="kpi">${missing.length}</div><p>${missing.length?'Da controllare prima del controllo':'Nessuna dai dati registrati'}</p></div>
+      <div class="card"><span class="muted">Checklist periodo</span><div class="kpi">${summary.total.done}/${summary.total.total}</div><p>${summary.days} giornate · ${summary.total.notDone} non fatti · ${summary.total.open} da compilare</p></div>
+      <div class="card"><span class="muted">Lotti basi</span><div class="kpi">${trace.length}</div><p>Periodo + giacenze disponibili</p></div>
+      <div class="card"><span class="muted">Documenti esterni</span><div class="kpi">${docs.length}</div><p>${expiredDocs?expiredDocs+' scaduti':'Nessun documento scaduto caricato'}</p></div>
+    </div>
+    <section class="section card"><div class="section-head"><div><h2>Riepilogo mancanze</h2><p class="muted">Controllo automatico sui dati registrati: non è una certificazione di conformità.</p></div></div>${aslMissingHtml(data)}</section>
+    <section class="section card"><div class="section-head"><div><h2>Dati azienda e attività</h2><p class="muted">Da completare con i dati reali della sede e della registrazione sanitaria/SCIA.</p></div><button class="primary" onclick="aslCompanyForm()">Modifica dati azienda</button></div>${aslCompanyHtml(data)}</section>
+    <section class="section card"><div class="section-head"><div><h2>Archivio documenti esterni</h2><p class="muted">File privati solo admin. Aprili durante il controllo o stampali separatamente; nel fascicolo completo viene stampato l’indice.</p></div><button class="primary" onclick="aslDocumentForm()">+ Carica documento</button></div>
+      ${aslDocumentChecklistHtml(data)}
+      <div class="asl-doc-filters"><input type="search" placeholder="Cerca documento, emittente o categoria…" value="${esc(aslDocSearch)}" oninput="aslDocSearch=this.value;render();restoreFocus(this)">
+      <select aria-label="Categoria documento ASL" onchange="aslDocCategory=this.value;render()"><option value="tutte" ${aslDocCategory==='tutte'?'selected':''}>Tutte le categorie</option>${ASL_DOCUMENT_CATEGORIES.map(([v,label])=>`<option value="${v}" ${aslDocCategory===v?'selected':''}>${esc(label)}</option>`).join('')}</select></div>
+      ${aslDocumentsTable(data,{adminActions:true})}</section>
+    <section class="section card"><div class="section-head"><div><h2>Temperature</h2><p class="muted">Valori registrati nelle checklist del periodo e confronto con il limite scritto nel controllo.</p></div><button onclick="printAslFascicolo('checklist')">Stampa checklist</button></div>${aslChecksTable(data,'temperature')}</section>
+    <section class="section card"><h2>Pulizie e igiene</h2>${aslChecksTable(data,'pulizie')}</section>
+    <section class="section card"><h2>Altri controlli HACCP</h2>${aslChecksTable(data,'altri')}</section>
+    <section class="section card"><h2>Non conformità e azioni correttive</h2>${aslNonconformitiesTable(data)}</section>
+    <section class="section card"><div class="section-head"><div><h2>Tracciabilità completa</h2><p class="muted">Lotto basi → produzione → lotti materie prime/fornitori → clienti e consegne.</p></div><button onclick="printAslFascicolo('tracciabilita')">Stampa tracciabilità</button></div>${aslTraceTable(data)}</section>
+    <section class="section card"><h2>Lotti materie prime e fornitori</h2>${aslIngredientLotsTable(data)}</section>
+    <section class="section card"><h2>Scadenze</h2><p class="muted">Giacenze e documenti già scaduti o in scadenza entro 30 giorni.</p>${aslExpiriesTable(data)}</section>
+    <section class="section card"><h2>Allergeni ed etichette</h2><p class="muted">Testi salvati per prodotto. Ingredienti, allergeni, peso netto, shelf-life e nutrizione restano da validare con consulente prima della vendita.</p>${aslLabelsTable(data)}</section>
+    <section class="section card"><h2>Blocchi, richiami e ritiri</h2>${aslRecallTable(data)}</section>
+  </section>`;
+}
+
 function viewHaccp(){
+  if(!isAdmin()) return '<div class="card">Sezione HACCP riservata all’amministratore.</div>';
+  const tabs=`<div class="asl-tabs" role="tablist" aria-label="Sezioni HACCP">
+    <button type="button" role="tab" aria-selected="${haccpTab==='checklist'}" class="${haccpTab==='checklist'?'primary':''}" onclick="haccpTab='checklist';render()">Checklist giornaliera</button>
+    <button type="button" role="tab" aria-selected="${haccpTab==='asl'}" class="${haccpTab==='asl'?'primary':''}" onclick="haccpTab='asl';render();void aslLoadDataset()">Controllo ASL · fascicolo e stampa</button>
+  </div>`;
+  if(haccpTab==='asl') return tabs+viewHaccpAsl();
   const day=state.haccp_days.find(d=>d.day===haccpDate);
   const checks=day?state.haccp_checks.filter(c=>c.day_id===day.id):[];
   const done=checks.filter(c=>c.done===true).length;
   const pct=checks.length?Math.round(done/checks.length*100):0;
   return `<div class="card"><div class="row between"><div><h3>Checklist HACCP giornaliera</h3><p class="muted">Attrezzature già inserite: spunti fatto/non fatto e si salva automaticamente.</p></div>
   <div class="row"><input id="haccpDate" type="date" value="${haccpDate}" style="width:auto"><button onclick="haccpEquipmentForm()">+ Attrezzatura</button><button class="primary" onclick="ensureHaccpDay()">Apri giornata</button></div></div>
-  <p><strong>${pct}% completato</strong> · ${done}/${checks.length} controlli fatti ${day?.closed?'· giornata chiusa':''}</p>${day?`<div class="row"><button onclick="toggleHaccpClose('${day.id}')">${day.closed?'Riapri giornata':'Chiudi giornata'}</button><button onclick="printHaccpDay()">Stampa scheda</button></div>`:''}</div>
+  <p><strong>${pct}% completato</strong> · ${done}/${checks.length} controlli fatti ${day?.closed?'· giornata chiusa':''}</p>${day?`<div class="row"><button onclick="toggleHaccpClose('${day.id}')">${day.closed?'Riapri giornata':'Chiudi giornata'}</button><button onclick="printHaccpDay()">Stampa scheda</button><button class="primary" onclick="haccpTab='asl';render();void aslLoadDataset()">Controllo ASL</button></div>`:''}</div>
   <section class="section check-list">${checks.length?checks.map(c=>{
     const item=state.haccp_items.find(i=>i.id===c.item_id);
     return `<div class="check ${c.done===true?'done':c.done===false?'notdone':''}"><div><strong>${esc(item?.equipment||'Controllo')}</strong><br><span class="muted">${esc(item?.check_type||'')} · atteso: ${esc(item?.expected_value||'—')}</span>
@@ -3999,12 +4603,12 @@ async function setHaccp(id,done){ const check=state.haccp_checks.find(c=>c.id===
   await dbUpdate('haccp_checks',id,{done,value,notes,corrective_action:done?'':notes,checked_at:new Date().toISOString()});
   toast('Salvato automaticamente.'); render();
 }
-function bindHaccp(){ const d=$('#haccpDate'); if(d)d.onchange=()=>{haccpDate=d.value;render();void ensureHaccpDateData(haccpDate);}; void ensureHaccpDateData(haccpDate); }
+function bindHaccp(){ if(haccpTab==='asl'){ void aslLoadDataset(); return; } const d=$('#haccpDate'); if(d)d.onchange=()=>{haccpDate=d.value;render();void ensureHaccpDateData(haccpDate);}; void ensureHaccpDateData(haccpDate); }
 function exportHaccp(){
-  const rows=[['giorno','attrezzatura','controllo','fatto','valore','note']];
+  const rows=[['giorno','attrezzatura','controllo','fatto','valore','limite_atteso','note','azione_correttiva','registrato_il']];
   for(const d of state.haccp_days) for(const c of state.haccp_checks.filter(x=>x.day_id===d.id)){
     const i=state.haccp_items.find(x=>x.id===c.item_id);
-    rows.push([d.day,i?.equipment||'',i?.check_type||'',c.done===true?'fatto':c.done===false?'non fatto':'',c.value||'',c.notes||'']);
+    rows.push([d.day,i?.equipment||'',i?.check_type||'',c.done===true?'fatto':c.done===false?'non fatto':'',c.value||'',i?.expected_value||'',c.notes||'',c.corrective_action||'',c.checked_at||'']);
   }
   download('haccp-menja-i-mut.csv',rows.map(r=>r.map(csvCell).join(';')).join('\n'),'text/csv');
 }
@@ -4861,7 +5465,7 @@ function viewStats(){
 }
 function viewBackup(){
   return `${databaseStorageSection(true)}<div class="card"><h3>Backup dati</h3><p class="muted">Esporta un file JSON con i dati visibili al tuo account. Con Supabase, il database resta la fonte principale; scarica backup periodici e conservali fuori dall’app.</p>
-  ${paginationMigrationMissing?'<div class="notice error">Migrazione paginazione non ancora eseguita: aggregati server non disponibili, uso i dati caricati a pagine.</div>':''}${HAS_SUPABASE&&!warehouseMovementsUnlocked?'<div class="notice error">Attenzione: i movimenti di magazzino sono bloccati e NON saranno inclusi nel backup JSON. Sbloccali in Magazzino prima di scaricare un backup completo.</div>':''}<div class="notice">Il file JSON contiene dati personali e aziendali in chiaro: conservalo in un luogo sicuro, fuori dal telefono. Non include password/account di accesso e non si ripristina automaticamente su Supabase.</div><div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
+  ${paginationMigrationMissing?'<div class="notice error">Migrazione paginazione non ancora eseguita: aggregati server non disponibili, uso i dati caricati a pagine.</div>':''}${HAS_SUPABASE&&!warehouseMovementsUnlocked?'<div class="notice error">Attenzione: i movimenti di magazzino sono bloccati e NON saranno inclusi nel backup JSON. Sbloccali in Magazzino prima di scaricare un backup completo.</div>':''}<div class="notice">Il file JSON contiene dati personali e aziendali in chiaro: conservalo in un luogo sicuro, fuori dal telefono. Non include password/account di accesso, file caricati nell’archivio Controllo ASL o foto Menja Club (solo metadati e percorsi) e non si ripristina automaticamente su Supabase.</div><div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
   <section class="section card"><h3>Verifica e ripristino guidato</h3>${opsBackupVerifyHtml()}<div class="row"><label class="file-button">Verifica file backup<input type="file" accept="application/json,.json" onchange="opsVerifyBackupFile(event)" hidden></label></div><p class="muted">La verifica non modifica dati. Su Supabase il ripristino è guidato e non distruttivo: prima prova su progetto separato, mai sovrascrittura diretta.</p></section>
   <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity e il Menja Club sono visibili solo ai clienti privati e solo per i propri punti, richieste e buoni; il menu di ispirazione ai condimenti attivo (non acquistabile né ordinabile) è leggibile via RLS solo da admin e privati con Menja Club attivo, mentre foto caricate stanno in bucket Storage privato con URL firmati; le aziende sono bloccate in interfaccia, RLS e funzioni database; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
@@ -4883,7 +5487,7 @@ async function exportBackup(){
     const sha256=await opsBackupChecksum(exported);
     const fileName='backup-gestionale-menja-i-mut-'+todayISO()+'.json';
     download(fileName,JSON.stringify({
-      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20261231-migliorie-operative1',
+      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20270101-haccp-asl1',
       pagination:'server-range-1000',counts,truncated_tables:[],omitted_tables:omitted,
       complete:!omitted.length,sha256,state:exported
     },null,2));
