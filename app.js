@@ -571,6 +571,23 @@ function menjaClubCurrent(customerId){
   const rows=menjaClubMemberships(customerId);
   return rows.find(m=>['requested','active'].includes(menjaClubEffectiveStatus(m)))||rows[0]||null;
 }
+function customerMenjaClubBadge(customer,place='name'){
+  if(customer?.type!=='privato') return '';
+  const membership=menjaClubCurrent(customer.id);
+  const status=menjaClubEffectiveStatus(membership);
+  if(place==='name'&&status==='active'){
+    const expiry=membership?.expires_at?' · scadenza '+fmtDate(membership.expires_at):'';
+    return `<span class="customer-club-badge" title="Socio Menja Club attivo${esc(expiry)}" aria-label="Socio Menja Club attivo${esc(expiry)}"><img src="assets/menja-club-logo.webp" alt="" loading="lazy" decoding="async"><span>CLUB</span></span>`;
+  }
+  if(place==='meta'&&status==='requested') return '<span class="customer-club-state is-requested" title="Richiesta Menja Club in attesa di attivazione">Club richiesto</span>';
+  if(place==='meta'&&status==='expired') return '<span class="customer-club-state is-expired" title="Iscrizione Menja Club scaduta">Club scaduto</span>';
+  return '';
+}
+function customerMenjaClubSearchText(customer){
+  if(customer?.type!=='privato') return '';
+  const status=menjaClubEffectiveStatus(menjaClubCurrent(customer.id));
+  return status==='active'?' menja club socio attivo':status==='requested'?' menja club richiesto':status==='expired'?' menja club scaduto':'';
+}
 function menjaClubVouchers(customerId=null){ return [...(state.menja_club_vouchers||[])].filter(v=>!customerId||v.customer_id===customerId).sort((a,b)=>String(a.valid_from||'').localeCompare(String(b.valid_from||''))||new Date(a.created_at)-new Date(b.created_at)); }
 function menjaClubVoucherStatus(v){
   if(!v) return 'none';
@@ -2641,7 +2658,7 @@ function viewCustomers(){
   const rows=state.customers.filter(c=>
     (filters.customerType==='tutti'||c.type===filters.customerType)&&
     (filters.customerStatus==='tutti'||(filters.customerStatus==='attivo'?c.active!==false:c.active===false))&&
-    (!q||JSON.stringify(c).toLowerCase().includes(q)));
+    (!q||(JSON.stringify(c)+customerMenjaClubSearchText(c)).toLowerCase().includes(q)));
   const product=mainProduct();
   const rowHtml=rows.map(c=>{
     const orders=customerOrderRows(c.id);
@@ -2658,11 +2675,13 @@ function viewCustomers(){
     const nameLen=nameText.length;
     const longestWord=nameText.split(/\s+/).reduce((max,word)=>Math.max(max,word.length),0);
     const nameCls=nameLen>68||longestWord>30?' name-xxxlong':nameLen>52||longestWord>24?' name-xxlong':nameLen>38||longestWord>19?' name-xlong':nameLen>26||longestWord>15?' name-long':'';
-    return `<article class="customer-compact-row ${active?'':'is-inactive'}" aria-label="${esc(c.name)}, ${esc(c.type)}, ${active?'attivo':'non attivo'}">
+    const clubStatus=c.type==='privato'?menjaClubEffectiveStatus(menjaClubCurrent(c.id)):'none';
+    const clubLabel=clubStatus==='active'?', socio Menja Club attivo':clubStatus==='requested'?', richiesta Menja Club in attesa':clubStatus==='expired'?', Menja Club scaduto':'';
+    return `<article class="customer-compact-row ${active?'':'is-inactive'}" aria-label="${esc(c.name)}, ${esc(c.type)}, ${active?'attivo':'non attivo'}${clubLabel}">
       <div class="customer-compact-main">
-        <button type="button" class="customer-compact-name${nameCls}" onclick="openCustomer('${c.id}')" title="${esc(c.name)}${secondary?' · '+esc(secondary):''}" aria-label="Apri scheda e storico ordini di ${esc(c.name)}">
-          <span class="customer-name-line"><span class="customer-status-dot" aria-hidden="true"></span><strong>${esc(c.name)}</strong></span>
-          <span class="customer-name-meta"><span class="customer-type-pill">${esc(c.type)}</span><span class="customer-state-text">${active?'Attivo':'Non attivo'}</span>${missingDataBadge(linkedProfileForCustomer(c.id),c)}</span>
+        <button type="button" class="customer-compact-name${nameCls}" onclick="openCustomer('${c.id}')" title="${esc(c.name)}${clubLabel}${secondary?' · '+esc(secondary):''}" aria-label="Apri scheda e storico ordini di ${esc(c.name)}${clubLabel}">
+          <span class="customer-name-line"><span class="customer-status-dot" aria-hidden="true"></span><strong>${esc(c.name)}</strong>${customerMenjaClubBadge(c,'name')}</span>
+          <span class="customer-name-meta"><span class="customer-type-pill">${esc(c.type)}</span><span class="customer-state-text">${active?'Attivo':'Non attivo'}</span>${customerMenjaClubBadge(c,'meta')}${missingDataBadge(linkedProfileForCustomer(c.id),c)}</span>
         </button>
         <span class="customer-compact-cell customer-phone" title="${esc(c.phone||'Telefono non indicato')}">${esc(c.phone||'—')}</span>
         <span class="customer-compact-cell customer-email" title="${esc(c.email||'Email non indicata')}">${esc(c.email||'—')}</span>
@@ -2680,7 +2699,7 @@ function viewCustomers(){
       </div>
     </article>`;
   }).join('');
-  return `<div class="section-head customers-head"><div><h2>Clienti</h2><p class="muted">${rows.length} di ${state.customers.length} clienti · griglia regolare, una riga per cliente</p></div><button class="primary" onclick="customerForm()">+ Cliente</button></div>
+  return `<div class="section-head customers-head"><div><h2>Clienti</h2><p class="muted customers-subtitle">${rows.length} di ${state.customers.length} clienti · griglia regolare, una riga per cliente · <span class="customer-club-legend"><img src="assets/menja-club-logo.webp" alt="" loading="lazy" decoding="async"> = socio Menja Club attivo</span></p></div><button class="primary" onclick="customerForm()">+ Cliente</button></div>
   <div class="toolbar customers-toolbar">
     <input aria-label="Cerca clienti" placeholder="Cerca nome, telefono, email, città…" value="${esc(filters.customers)}" oninput="filters.customers=this.value;render();restoreFocus(this)">
     <select aria-label="Filtro tipo cliente" onchange="filters.customerType=this.value;render()"><option value="tutti" ${filters.customerType==='tutti'?'selected':''}>Privati e aziende</option><option value="privato" ${filters.customerType==='privato'?'selected':''}>Solo privati</option><option value="azienda" ${filters.customerType==='azienda'?'selected':''}>Solo aziende</option></select>
