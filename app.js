@@ -556,9 +556,9 @@ function pricePreviewHtml(type,product,customRaw,discountRaw){
     return sel.discount_percent>=0?`<strong>${euro(sel.unit)}${suffix}</strong> a base · listino ${euro(list)}${suffix} · sconto ${String(sel.discount_percent).replace('.',',')}% · risparmio ${euro(list-sel.unit)} a base`:`<strong>${euro(sel.unit)}${suffix}</strong> a base · prezzo personalizzato superiore al listino ${euro(list)}${suffix}`;
   }catch(e){ return esc(e.message); }
 }
-const MENJA_CLUB_DEFAULTS = {menja_club_enabled:true,menja_club_price:5,menja_club_double_points_days:30,menja_club_points_multiplier:2,menja_club_membership_days:365,menja_club_welcome_voucher_days:90,menja_club_birthday_voucher_days:30};
+const MENJA_CLUB_DEFAULTS = {menja_club_enabled:true,menja_club_price:10,menja_club_double_points_days:30,menja_club_points_multiplier:2,menja_club_membership_days:365,menja_club_welcome_voucher_days:90,menja_club_birthday_voucher_days:30};
 function fidelitySettings(){ return {...MENJA_CLUB_DEFAULTS,id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato',...(state.fidelity_settings?.[0]||{})}; }
-function menjaClubSettings(){ const s=fidelitySettings(); return {enabled:s.enabled!==false&&s.menja_club_enabled!==false,price:Number(s.menja_club_price??5),doubleDays:Math.max(1,Number(s.menja_club_double_points_days||30)),multiplier:Math.max(1,Number(s.menja_club_points_multiplier||2)),membershipDays:Math.max(1,Number(s.menja_club_membership_days||365)),welcomeDays:Math.max(1,Number(s.menja_club_welcome_voucher_days||90)),birthdayDays:Math.max(1,Number(s.menja_club_birthday_voucher_days||30))}; }
+function menjaClubSettings(){ const s=fidelitySettings(); return {enabled:s.enabled!==false&&s.menja_club_enabled!==false,price:Number(s.menja_club_price??10),doubleDays:Math.max(1,Number(s.menja_club_double_points_days||30)),multiplier:Math.max(1,Number(s.menja_club_points_multiplier||2)),membershipDays:Math.max(1,Number(s.menja_club_membership_days||365)),welcomeDays:Math.max(1,Number(s.menja_club_welcome_voucher_days||90)),birthdayDays:Math.max(1,Number(s.menja_club_birthday_voucher_days||30))}; }
 function menjaClubMemberships(customerId=null){ return [...(state.menja_club_memberships||[])].filter(m=>!customerId||m.customer_id===customerId).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)); }
 function menjaClubEffectiveStatus(m){
   if(!m) return 'none';
@@ -2215,7 +2215,7 @@ function dashboardAlertItems(){
       sub:unpaidSummary.residual>0.005?unpaidSummary.openCount+' ordini non saldati · segna Pagato quando incassi':'nessun ordine da saldare',
       actionText:'Apri ordini da pagare',action:"goOrdersPaymentFiltered('da_pagare')"},
     {icon:'fidelity',logo:'menja-club',title:'Richieste Menja Club',value:clubRows.length,active:clubRows.length>0,severity:'attention',
-      sub:clubRows.length?dashboardNames(clubRows,m=>customerName(m.customer_id))+' · attiva dopo il pagamento di 5,00 €':'nessuna richiesta Menja Club in attesa',
+      sub:clubRows.length?dashboardNames(clubRows,m=>customerName(m.customer_id))+' · attiva dopo il pagamento'+(()=>{const amounts=[...new Set(clubRows.map(m=>Number(m.price_snapshot??menjaClubSettings().price)))];return amounts.length===1?' di '+euro(amounts[0]):'';})():'nessuna richiesta Menja Club in attesa',
       actionText:'Apri richieste Menja Club',action:"go('fidelity')"},
     {icon:'warehouse',title:'Memoria gestionale',value:databaseStorageError?'Da verificare':storagePercent>=70?formatStoragePercent(storagePercent):'OK',
       active:storageActive,severity:storagePercent>=85?'urgent':'attention',
@@ -4192,9 +4192,10 @@ function menjaClubCustomerSection(customerId){
   const settings=menjaClubSettings();
   const membership=menjaClubCurrent(customerId);
   const status=menjaClubEffectiveStatus(membership);
-  const price=Number(membership?.price_snapshot??settings.price);
-  const doubleDays=Number(membership?.double_points_days_snapshot||settings.doubleDays);
-  const multiplier=Number(membership?.points_multiplier_snapshot||settings.multiplier);
+  const keepSnapshot=['active','requested'].includes(status);
+  const price=Number(keepSnapshot?(membership?.price_snapshot??settings.price):settings.price);
+  const doubleDays=Number(keepSnapshot?(membership?.double_points_days_snapshot||settings.doubleDays):settings.doubleDays);
+  const multiplier=Number(keepSnapshot?(membership?.points_multiplier_snapshot||settings.multiplier):settings.multiplier);
   let action='';
   let intro='';
   if(menjaClubMigrationMissing){

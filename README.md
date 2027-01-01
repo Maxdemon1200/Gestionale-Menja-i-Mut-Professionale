@@ -288,7 +288,7 @@ La Fidelity normale resta **gratis per tutti i clienti privati**. In più, solo 
 
 Impostazioni predefinite, modificabili dall’admin in **Fidelity privati → Modifica regole / Impostazioni Club**:
 
-- prezzo **5,00 €**, pagato al ritiro senza pagamenti online;
+- prezzo **10,00 €**, pagato al ritiro senza pagamenti online;
 - **1 base gratis subito** con buono benvenuto;
 - **punti doppi per 30 giorni**, accreditati automaticamente dal database al ritiro e una sola volta per ordine;
 - **1 base gratis al compleanno**, con data di nascita facoltativa: l’attivazione non viene bloccata se manca e il buono viene preparato quando la data viene inserita;
@@ -576,7 +576,7 @@ Migrazione da eseguire una volta in Supabase SQL Editor: `supabase/migrations/20
 
 ### Menja Club (versione 20261227-menja-club1)
 
-Menja Club facoltativo a 5,00 € solo per clienti privati, mai aziende: richiesta dalla Fidelity con chat/notifica admin, attivazione admin dopo incasso al ritiro, buono benvenuto, punti doppi automatici per 30 giorni, buono compleanno, anteprime offerte/assaggi, buoni anti-doppio-uso e impostazioni modificabili. Migrazione: `supabase/migrations/20261227_menja_club.sql`.
+Menja Club facoltativo a 10,00 € solo per clienti privati, mai aziende: richiesta dalla Fidelity con chat/notifica admin, attivazione admin dopo incasso al ritiro, buono benvenuto, punti doppi automatici per 30 giorni, buono compleanno, anteprime offerte/assaggi, buoni anti-doppio-uso e impostazioni modificabili. Migrazione: `supabase/migrations/20261227_menja_club.sql`.
 
 ### Ordini senza fascia oraria cliente e simulazione (versione 20261227-ordini-simulazione1)
 
@@ -880,3 +880,5 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 
 - **Menu solo ispirazione, non acquistabile (versione 20270101-club-condimenti4):** tutti i testi cliente, admin e regole chiariscono che il menu condimenti Menja Club è un **menu di ispirazione**: i condimenti non si comprano, non si ordinano, non hanno prezzo/carrello e le ricette servono solo a ispirarsi o copiarle a casa. Card e dettaglio socio mostrano l’avviso “Solo ispirazione”; il pulsante nel dettaglio ordina solo le basi precotte. Admin aggiunge/modifica “ricette di ispirazione”. Nessuna migrazione e nessun dato reale modificato.
 - **Logo Menja Club nella lista Clienti (versione 20270101-clienti-club1):** i clienti privati con membership Menja Club attiva mostrano subito, accanto al nome e senza aprire la scheda, un piccolo badge con logo Menja Club e scritta CLUB; tooltip e legenda spiegano il significato e la ricerca “Menja Club” li trova. Richiesta in attesa e iscrizione scaduta sono indicate in modo discreto sotto il nome. Le aziende non mostrano mai badge Club. Griglia regolare, nomi interi e una riga per cliente restano invariati su PC e telefono. Nessuna migrazione e nessun dato reale modificato.
+
+- **Prezzo Menja Club 10,00 € (versione 20270101-club-prezzo10-1):** su correzione di Massimo il costo del Menja Club passa da 5,00 € a **10,00 €** per regole, benefici, richiesta, admin, notifiche e impostazioni/default. Le nuove richieste registrano 10,00 €; membership, richieste già esistenti, snapshot prezzo e pagamenti/incassi già registrati **non vengono modificati**. Migration da eseguire una volta su Supabase: `supabase/migrations/20270101_menja_club_prezzo_10.sql` (aggiorna solo `fidelity_settings.menja_club_price` e i default futuri, senza toccare `menja_club_memberships` o pagamenti). Stessa logica aggiunta a `supabase/schema.sql`.
