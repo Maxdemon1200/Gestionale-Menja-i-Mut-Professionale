@@ -3576,7 +3576,7 @@ begin
     'cliente',customer.id,'Menja Club attivo',
     'Benvenuto nel Menja Club: hai 1 base gratis, punti doppi per ' ||
       membership.double_points_days_snapshot ||
-      ' giorni e accesso anticipato a offerte e assaggi.',
+      ' giorni e offerte in anteprima.',
     'fidelity'
   );
   return membership;
