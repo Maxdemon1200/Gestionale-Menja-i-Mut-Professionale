@@ -1476,13 +1476,13 @@ button:disabled{cursor:wait;opacity:.62}
 
 /* Menu condimenti Menja Club */
 .club-toppings-section,.club-toppings-locked,.club-toppings-admin{min-width:0;overflow-x:clip}
-.club-toppings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;min-width:0}
-.club-topping-card{min-width:0;overflow:hidden;border:1px solid rgba(232,200,119,.34);border-radius:24px;background:linear-gradient(155deg,rgba(43,33,16,.92),rgba(17,16,12,.98) 66%)}
+.club-toppings-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),270px));justify-content:start;gap:14px;min-width:0}
+.club-topping-card{width:100%;max-width:270px;min-width:0;overflow:hidden;border:1px solid rgba(232,200,119,.34);border-radius:20px;background:linear-gradient(155deg,rgba(43,33,16,.92),rgba(17,16,12,.98) 66%)}
 .club-topping-card.inactive{opacity:.72}
-.club-topping-image{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;background:#21180c}
-.club-topping-placeholder{display:grid;place-items:center;font-size:4rem;background:radial-gradient(circle at 50% 42%,rgba(232,200,119,.34),transparent 58%),#21180c}
-.club-topping-body{padding:18px;min-width:0}
-.club-topping-body h3{margin:7px 0;font-size:1.35rem;line-height:1.2;overflow-wrap:normal;word-break:normal}
+.club-topping-image{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;object-position:center;background:#21180c}
+.club-topping-placeholder{display:grid;place-items:center;font-size:3rem;background:radial-gradient(circle at 50% 42%,rgba(232,200,119,.34),transparent 58%),#21180c}
+.club-topping-body{padding:14px;min-width:0}
+.club-topping-body h3{margin:6px 0;font-size:1.2rem;line-height:1.2;overflow-wrap:normal;word-break:normal}
 .club-topping-body p{line-height:1.5;overflow-wrap:normal;word-break:normal}
 .club-topping-actions{align-items:stretch}
 .club-topping-actions button{min-height:48px;white-space:normal}
@@ -1492,14 +1492,16 @@ button:disabled{cursor:wait;opacity:.62}
 .club-topping-blur article{border:1px solid rgba(232,200,119,.3);border-radius:20px;padding:18px;background:#21180c}
 .club-topping-blur div{font-size:3rem;text-align:center}
 .club-topping-blur span{display:block;height:14px;border-radius:99px;background:rgba(255,255,255,.24);margin-top:14px}
-.club-topping-detail-image{display:block;width:100%;max-height:420px;aspect-ratio:16/10;object-fit:cover;border-radius:20px;background:#21180c}
+.club-topping-detail-image{display:block;width:min(100%,460px);height:auto;aspect-ratio:4/3;object-fit:cover;object-position:center;margin-inline:auto;border-radius:18px;background:#21180c}
 .club-topping-detail li{line-height:1.55;margin:7px 0}
 .club-topping-preview{border:1px dashed rgba(232,200,119,.45);border-radius:20px;padding:14px}
-.club-topping-preview .club-topping-card{max-width:420px;margin-top:10px}
+.club-topping-preview .club-topping-card{max-width:270px;margin:10px auto 0}
 .checkbox-row{display:flex!important;align-items:center;gap:10px}
 .checkbox-row input{width:auto!important;min-height:auto!important}
 @media(max-width:640px){
-  .club-toppings-grid{grid-template-columns:minmax(0,1fr)}
+  .club-toppings-grid{grid-template-columns:minmax(0,1fr);justify-items:center}
+  .club-topping-card{max-width:min(100%,300px)}
+  .club-topping-preview .club-topping-card{max-width:min(100%,270px)}
   .club-topping-actions{display:grid;grid-template-columns:minmax(0,1fr)}
   .club-topping-actions button{width:100%}
   .club-topping-blur{grid-template-columns:minmax(0,1fr)}
