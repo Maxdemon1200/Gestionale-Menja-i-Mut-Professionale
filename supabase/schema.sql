@@ -3113,7 +3113,7 @@ end $$;
 
 alter table public.fidelity_settings
   add column if not exists menja_club_enabled boolean not null default true,
-  add column if not exists menja_club_price numeric(10,2) not null default 5.00,
+  add column if not exists menja_club_price numeric(10,2) not null default 10.00,
   add column if not exists menja_club_double_points_days int not null default 30,
   add column if not exists menja_club_points_multiplier numeric(6,2) not null default 2.00,
   add column if not exists menja_club_membership_days int not null default 365,
@@ -3122,7 +3122,7 @@ alter table public.fidelity_settings
 
 update public.fidelity_settings set
   menja_club_enabled = coalesce(menja_club_enabled,true),
-  menja_club_price = coalesce(menja_club_price,5.00),
+  menja_club_price = coalesce(menja_club_price,10.00),
   menja_club_double_points_days = coalesce(menja_club_double_points_days,30),
   menja_club_points_multiplier = coalesce(menja_club_points_multiplier,2.00),
   menja_club_membership_days = coalesce(menja_club_membership_days,365),
@@ -3152,7 +3152,7 @@ create table if not exists public.menja_club_memberships (
   activated_at timestamptz,
   expires_at timestamptz,
   double_points_until timestamptz,
-  price_snapshot numeric(10,2) not null default 5.00 check (price_snapshot >= 0),
+  price_snapshot numeric(10,2) not null default 10.00 check (price_snapshot >= 0),
   price_paid numeric(10,2) check (price_paid is null or price_paid >= 0),
   payment_method text,
   invoice_id uuid references public.invoices(id) on delete set null,
@@ -7918,3 +7918,15 @@ do $$ begin
   begin alter publication supabase_realtime add table public.menja_club_toppings;
   exception when duplicate_object then null; end;
 end $$;
+
+
+-- 20270101_menja_club_prezzo_10: prezzo Menja Club 10,00 euro.
+-- Aggiorna solo impostazione corrente e default futuri.
+-- Non modifica membership esistenti, snapshot prezzo o pagamenti/incassi gia registrati.
+alter table public.fidelity_settings
+  alter column menja_club_price set default 10.00;
+alter table public.menja_club_memberships
+  alter column price_snapshot set default 10.00;
+update public.fidelity_settings
+set menja_club_price = 10.00
+where id = 1 and menja_club_price is distinct from 10.00;
