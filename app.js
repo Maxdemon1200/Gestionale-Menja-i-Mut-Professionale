@@ -640,13 +640,13 @@ function clubToppingsCustomerSection(customerId){
   if(!active){
     return `<section class="section club-toppings-locked"><div class="section-head"><div><span class="eyebrow">Solo Menja Club</span><h2>🍕 Menu condimenti</h2><p class="muted">Idee, ingredienti, dosi e preparazione per condire le tue basi come un professionista.</p></div><span class="pill">🔒 Riservato ai soci</span></div>
       <div class="club-topping-blur" aria-hidden="true">${[1,2,3].map(()=>'<article><div>🍕</div><span></span><span></span></article>').join('')}</div>
-      <p><strong>Attiva il Menja Club</strong> per vedere tutto il menu condimenti, oltre a base gratis, punti doppi e buono compleanno.</p></section>`;
+      <p><strong>Nelle regole del Menja Club è incluso anche il diritto al nostro menu condimenti:</strong> aderendo e con iscrizione attiva potrai vedere tutte le idee, oltre a base gratis, punti doppi e buono compleanno. La Fidelity gratuita da sola non include il menu; richieste in attesa o iscrizioni scadute non danno accesso.</p></section>`;
   }
   const rows=clubToppings().filter(t=>t.active!==false);
   const categories=['Tutte',...new Set(rows.map(t=>t.category||'Altre'))];
   if(!categories.includes(clubToppingCategory)) clubToppingCategory='Tutte';
   const visible=clubToppingCategory==='Tutte'?rows:rows.filter(t=>(t.category||'Altre')===clubToppingCategory);
-  return `<section class="section club-toppings-section"><div class="section-head"><div><span class="eyebrow">Menja Club attivo</span><h2>🍕 Menu condimenti</h2><p class="muted">Scegli un’idea, segui ingredienti e dosi e prepara la tua pizza a casa.</p></div><span class="pill green">${rows.length} idee</span></div>
+  return `<section class="section club-toppings-section"><div class="section-head"><div><span class="eyebrow">Menja Club attivo</span><h2>🍕 Menu condimenti</h2><p class="muted">È un diritto incluso nel tuo Menja Club attivo: scegli un’idea, segui ingredienti e dosi e prepara la tua pizza a casa.</p></div><span class="pill green">${rows.length} idee</span></div>
     ${clubToppingsMigrationMissing?'<div class="notice error">Menu condimenti in attivazione tecnica.</div>':rows.length?`<div class="club-topping-filters">${categories.map(c=>`<button type="button" class="${c===clubToppingCategory?'primary':''}" onclick="clubToppingCategory='${esc(c)}';render()">${esc(c)}</button>`).join('')}</div><div class="club-toppings-grid">${visible.map(t=>clubToppingCardHtml(t)).join('')}</div>`:emptyState('Menu in preparazione','Massimo sta preparando le prime idee di condimento per i soci Menja Club.','','')}
   </section>`;
 }
@@ -1343,7 +1343,7 @@ function renderCompleteCustomerData(){
     <div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut"><span class="eyebrow">Un ultimo passaggio</span><h1>Completa i tuoi dati</h1>
     <p>Per usare la tua area e ordinare servono alcuni dati obbligatori${missing.length?`: <strong>${esc(missing.join(', '))}</strong>`:''}.</p></div>
     ${completeDataError?`<div class="notice error" role="alert">${esc(completeDataError)}</div>`:''}
-    <div class="notice"><strong>${type==='privato'?'Cliente privato':'Cliente azienda'}.</strong> Email e telefono sono obbligatori per tutti${type==='privato'?' e per i privati serve anche la data di nascita, per Fidelity, Menja Club e buono compleanno':'; per le aziende la data di nascita non serve'}. I dati già presenti sono precompilati: controllali e salva.</div>
+    <div class="notice"><strong>${type==='privato'?'Cliente privato':'Cliente azienda'}.</strong> Email e telefono sono obbligatori per tutti${type==='privato'?' e per i privati serve anche la data di nascita, per Fidelity, Menja Club e buono compleanno':'; per le aziende la data di nascita non serve'}. I dati già presenti sono precompilati: controllali e salva.${type==='privato'?' <strong>Regola Menja Club:</strong> aderendo al Club, con iscrizione attiva, hai diritto anche al nostro menu condimenti riservato.':''}</div>
     <form id="completeDataForm" class="form" novalidate>
       <label>Email obbligatoria<input name="email" type="email" required autocomplete="email" inputmode="email" maxlength="180" placeholder="nome@email.it" value="${esc(values.email||'')}"><small class="muted">Email di accesso attuale: ${esc(accountEmail||'—')}. Se inserisci un'email diversa la useremo come email di contatto: <strong>il login non cambia</strong> e Menja i Mut verrà avvisata.</small></label>
       <div class="notice warning" id="completeEmailDiffers" ${differs?'':'hidden'}><strong>Email diversa da quella di accesso.</strong> Continuerai ad accedere con ${esc(accountEmail)}; la nuova email sarà salvata come contatto.</div>
@@ -1465,13 +1465,13 @@ function renderPasswordRecovery(error=''){
   };
 }
 function renderAuth(mode='login',error=''){ sidebarWasOpen=false;
-  app.innerHTML = `<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><span class="eyebrow">Pizza Lab · Alghero</span><h1>Benvenuto in Menja i Mut</h1><p>Ordina le tue basi precotte, segui ogni ordine e parla direttamente con noi.</p><div class="auth-perks"><span>Base Ø 30 cm</span><span>Pronta da condire</span><span>Area personale sicura</span></div></div>
+  app.innerHTML = `<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"><span class="eyebrow">Pizza Lab · Alghero</span><h1>Benvenuto in Menja i Mut</h1><p>Ordina le tue basi precotte, segui ogni ordine e parla direttamente con noi.</p><div class="auth-perks"><span>Base Ø 30 cm</span><span>Pronta da condire</span><span>Privati: menu condimenti con Menja Club attivo</span></div></div>
     ${!HAS_SUPABASE?'<div class="notice"><strong>Modalità demo locale:</strong> Supabase non è ancora configurato in config.js. I dati restano solo in questo browser.</div>':''}
     ${error?`<div class="notice error">${esc(error)}</div>`:''}
     <form id="authForm" class="form">
       ${mode==='register'?`<label>Nome / ragione sociale<input name="full_name" required autocomplete="name" maxlength="120" value="${esc(authDraft.full_name||'')}"></label><label>Telefono obbligatorio<input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="30" required placeholder="Es. 333 1234567 oppure +39 333 1234567" title="Inserisci un numero valido, anche con prefisso internazionale" value="${esc(authDraft.phone||'')}"></label><label>Indirizzo di consegna<input name="delivery_address" autocomplete="street-address" maxlength="180" placeholder="Via, numero civico, città" value="${esc(authDraft.delivery_address||'')}"></label><label>P. IVA / Codice fiscale<input name="vat_number" autocomplete="off" maxlength="32" placeholder="Facoltativo, utile per fattura" value="${esc(authDraft.vat_number||'')}"></label>
       <label>Tipo cliente<select name="customer_type" id="customerType"><option value="azienda" ${authDraft.customer_type==='azienda'?'selected':''}>Azienda</option><option value="privato" ${authDraft.customer_type!=='azienda'?'selected':''}>Privato</option></select></label>
-      <div id="birthDateField"><label>Data di nascita obbligatoria per privati<span class="date-picker-row"><input name="birth_date" type="date" lang="it-IT" autocomplete="bday" min="${birthDateLimits().min}" max="${birthDateLimits().max}" value="${esc(authDraft.birth_date||'')}"><button type="button" class="calendar-btn" id="birthCalendarBtn">📅 Calendario</button></span><small class="muted">Serve per Fidelity, Menja Club e buono compleanno. La vedono solo Menja i Mut e tu.</small></label></div>`:''}
+      <div id="birthDateField"><label>Data di nascita obbligatoria per privati<span class="date-picker-row"><input name="birth_date" type="date" lang="it-IT" autocomplete="bday" min="${birthDateLimits().min}" max="${birthDateLimits().max}" value="${esc(authDraft.birth_date||'')}"><button type="button" class="calendar-btn" id="birthCalendarBtn">📅 Calendario</button></span><small class="muted">Serve per Fidelity, Menja Club e buono compleanno. La vedono solo Menja i Mut e tu. <strong>Se aderisci al Menja Club e l’iscrizione è attiva, hai diritto anche al nostro menu condimenti riservato.</strong></small></label></div>`:''}
       <label>Email obbligatoria<input name="email" type="email" required placeholder="nome@email.it" title="Inserisci un indirizzo email valido" autocomplete="email" inputmode="email" value="${esc(authDraft.email||'')}"></label>
       <label>Password<input name="password" type="password" required minlength="${mode==='register'?8:6}" autocomplete="${mode==='register'?'new-password':'current-password'}"></label>
       <button class="primary">${mode==='register'?'Registrati':'Accedi'}</button>
@@ -1967,7 +1967,7 @@ function viewDashboard(){
       ${fidelity?`<button onclick="go('fidelity')">${menjaClubLogo('club-logo club-logo-quick','')}<span><strong>Fidelity</strong><small>${fidelity.balance} punti · premio a ${fidelity.threshold}</small></span></button>`:''}
       <button onclick="go('chat')">${navIcon('chat')}<span><strong>Scrivici</strong><small>Risposta diretta</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button>
     </div>
-    ${fidelity?`<button type="button" class="fidelity-strip clickable-strip" onclick="go('fidelity')" aria-label="Apri la tua Fidelity e Menja Club">${menjaClubLogo('club-logo club-logo-strip')}<div class="fidelity-strip-copy"><span class="eyebrow">Fidelity privati${menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='active'?' · Menja Club attivo':menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='requested'?' · Menja Club richiesto':''}</span><h3>${fidelity.rewardAvailable?'Hai un premio disponibile':fidelity.missing+' punti al premio'}</h3><p>${esc(fidelity.settings.reward_description)}${menjaClubDoubleActive(menjaClubCurrent(profile.customer_id))?' · punti doppi fino al '+fmtDate(menjaClubCurrent(profile.customer_id).double_points_until):''}</p><div class="progress"><span style="width:${fidelity.pct}%"></span></div><span class="tap-hint">Apri Fidelity <span aria-hidden="true">›</span></span></div><div class="points-orb"><strong>${fidelity.balance}</strong><span>punti</span></div></button>`:''}
+    ${fidelity?`<button type="button" class="fidelity-strip clickable-strip" onclick="go('fidelity')" aria-label="Apri la tua Fidelity e Menja Club">${menjaClubLogo('club-logo club-logo-strip')}<div class="fidelity-strip-copy"><span class="eyebrow">Fidelity privati${menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='active'?' · Menja Club attivo':menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='requested'?' · Menja Club richiesto':''}</span><h3>${fidelity.rewardAvailable?'Hai un premio disponibile':fidelity.missing+' punti al premio'}</h3><p>${esc(fidelity.settings.reward_description)}${menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='active'?' · menu condimenti incluso':menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='requested'?' · menu condimenti dopo l’attivazione Club':' · con Menja Club attivo anche menu condimenti'}${menjaClubDoubleActive(menjaClubCurrent(profile.customer_id))?' · punti doppi fino al '+fmtDate(menjaClubCurrent(profile.customer_id).double_points_until):''}</p><div class="progress"><span style="width:${fidelity.pct}%"></span></div><span class="tap-hint">Apri Fidelity <span aria-hidden="true">›</span></span></div><div class="points-orb"><strong>${fidelity.balance}</strong><span>punti</span></div></button>`:''}
     ${customerAlerts()}
     <section class="section"><div class="section-head"><div><span class="eyebrow">Sempre sotto controllo</span><h2>${latest?'Il tuo ultimo ordine':'Inizia da qui'}</h2></div><button class="primary" onclick="go('${latest?'orders':'new-order'}')">${latest?'Tutti gli ordini':'Nuovo ordine'}</button></div>
     ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>`;
@@ -4141,13 +4141,13 @@ function menjaClubMigrationNotice(){
 }
 function menjaClubBenefitsHtml(price,doubleDays,multiplier){
   const pointsText=Number(multiplier)===2?'punti doppi':`punti x${String(multiplier).replace('.',',')}`;
-  return `<ul class="club-benefits">
+  return `<h3 class="club-rules-title">Regole e vantaggi Menja Club</h3><ul class="club-benefits">
     <li><strong>1 base gratis subito</strong><span>buono benvenuto appena attivo</span></li>
     <li><strong>${pointsText} per ${doubleDays} giorni</strong><span>accredito automatico a ogni ritiro</span></li>
     <li><strong>1 base gratis al compleanno</strong><span>buono dedicato nel tuo profilo</span></li>
-    <li><strong>Menu condimenti riservato</strong><span>idee, ingredienti, dosi e preparazione</span></li>
+    <li><strong>Diritto al menu condimenti</strong><span>incluso con Menja Club attivo: idee, ingredienti, dosi e preparazione</span></li>
     <li><strong>Offerte e assaggi in anteprima</strong><span>novità riservate ai soci privati</span></li>
-  </ul><p class="club-price"><strong>${euro(price)}</strong><span>una tantum · paghi al ritiro</span></p>`;
+  </ul><p class="notice club-rules-note"><strong>Regola di accesso al menu:</strong> il menu condimenti è incluso per i soli clienti privati con Menja Club attivo. Non è compreso nella Fidelity gratuita e non è accessibile con richiesta in attesa, iscrizione scaduta o account azienda.</p><p class="club-price"><strong>${euro(price)}</strong><span>una tantum · paghi al ritiro</span></p>`;
 }
 function menjaClubVoucherCards(customerId,admin=false){
   const vouchers=menjaClubVouchers(customerId);
@@ -4179,7 +4179,7 @@ function menjaClubCustomerSection(customerId){
     intro='<p>Il Menja Club è quasi pronto: l’amministratore deve completare l’attivazione tecnica.</p>';
     action='<button class="primary big-btn" disabled>Attivazione in corso</button>';
   } else if(status==='active'){
-    intro=`<p><strong>Sei socio Menja Club.</strong> ${menjaClubDoubleActive(membership)?`Punti doppi attivi fino al <strong>${fmtDate(membership.double_points_until)}</strong>.`:'Il periodo punti doppi è terminato, ma restano buoni e anteprime.'}</p>
+    intro=`<p><strong>Sei socio Menja Club.</strong> ${menjaClubDoubleActive(membership)?`Punti doppi attivi fino al <strong>${fmtDate(membership.double_points_until)}</strong>.`:'Il periodo punti doppi è terminato, ma restano buoni e anteprime.'} Finché l’iscrizione è attiva hai diritto anche al <strong>menu condimenti riservato</strong>.</p>
       <div class="club-status-grid">
         <span><small>Stato</small><strong>Attivo</strong></span>
         <span><small>Scadenza Club</small><strong>${fmtDate(membership.expires_at)}</strong></span>
@@ -4188,13 +4188,13 @@ function menjaClubCustomerSection(customerId){
       </div>`;
     action=customer.birth_date?'':'<button class="primary big-btn" onclick="menjaClubBirthDateForm()">Aggiungi data di nascita</button>';
   } else if(status==='requested'){
-    intro=`<p><strong>Richiesta inviata.</strong> Pagherai ${euro(price)} al ritiro: appena Massimo conferma il pagamento, il Club si attiva con base gratis e punti doppi.</p>`;
+    intro=`<p><strong>Richiesta inviata.</strong> Pagherai ${euro(price)} al ritiro: appena Massimo conferma il pagamento e attiva il Club, avrai base gratis, punti doppi e <strong>diritto al menu condimenti riservato</strong>. Fino all’attivazione il menu resta bloccato.</p>`;
     action=`<div class="row"><button class="primary big-btn" onclick="go('chat')">Scrivi in chat</button>${customer.birth_date?'':'<button class="glass-btn big-btn" onclick="menjaClubBirthDateForm()">Aggiungi compleanno</button>'}<button class="glass-btn big-btn" onclick="cancelMenjaClubRequest('${membership.id}')">Annulla richiesta</button></div>`;
   } else if(!settings.enabled){
     intro='<p>Il Menja Club è temporaneamente sospeso. La tua Fidelity gratuita resta attiva.</p>';
     action='<button class="primary big-btn" disabled>Menja Club sospeso</button>';
   } else {
-    intro=`<p>La Fidelity resta <strong>gratis per tutti i privati</strong>. Il Menja Club è il vantaggio in più, solo per privati e mai per aziende.</p>`;
+    intro=status==='expired'?`<p><strong>Menja Club scaduto.</strong> Rinnovando l’iscrizione tornerai ad avere anche il <strong>diritto al menu condimenti riservato</strong>, oltre agli altri vantaggi. La Fidelity gratuita resta attiva, ma da sola non include il menu.</p>`:`<p>La Fidelity resta <strong>gratis per tutti i privati</strong>, ma non include il menu condimenti. Aderendo al <strong>Menja Club</strong>, con iscrizione attiva, hai diritto anche al nostro <strong>menu condimenti riservato</strong>, oltre agli altri vantaggi. Solo per privati, mai per aziende.</p>`;
     action=`<button class="primary big-btn" onclick="requestMenjaClubForm()">Voglio il Menja Club</button>`;
   }
   const birthdayNote=status==='active'&&!customer.birth_date
@@ -4268,7 +4268,7 @@ function viewFidelity(){
     <div class="points-ring" style="--pct:${p.pct}" role="img" aria-label="${p.balance} punti, ${p.pct}% verso il premio"><div><strong>${p.balance}</strong><span>punti</span><small>${p.pct}% del premio</small></div></div>
   </section>
   <div class="grid fidelity-grid">
-    <div class="card feature-card"><span class="eyebrow">Come funziona</span><h3>${esc(p.settings.points_per_base)} punto per base ritirata</h3><p class="muted">Accredito automatico, una sola volta per ordine, quando risulta ritirato.${menjaClubDoubleActive(menjaClubCurrent(customerId))?' Con Menja Club ora i punti sono doppi fino al '+fmtDate(menjaClubCurrent(customerId).double_points_until)+'.':''}${Number(p.settings.points_per_euro)>0?` In più: ${esc(p.settings.points_per_euro)} punti per euro speso.`:''}</p></div>
+    <div class="card feature-card"><span class="eyebrow">Come funziona</span><h3>${esc(p.settings.points_per_base)} punto per base ritirata</h3><p class="muted"><strong>Regola:</strong> la Fidelity gratuita accumula punti, ma il menu condimenti è un diritto riservato ai privati con Menja Club attivo. Accredito automatico, una sola volta per ordine, quando risulta ritirato.${menjaClubDoubleActive(menjaClubCurrent(customerId))?' Con Menja Club ora i punti sono doppi fino al '+fmtDate(menjaClubCurrent(customerId).double_points_until)+'.':''}${Number(p.settings.points_per_euro)>0?` In più: ${esc(p.settings.points_per_euro)} punti per euro speso.`:''}</p></div>
     <div class="card feature-card"><span class="eyebrow">Il tuo percorso</span><h3>${account.lifetime_earned||0} punti guadagnati</h3><p class="muted">${account.lifetime_redeemed||0} punti riscattati · programma ${p.settings.enabled?'attivo':'temporaneamente sospeso'}</p></div>
     <div class="card feature-card"><span class="eyebrow">Scadenza</span><h3>${nextExpiry?fmtDate(nextExpiry.expires_at):'Nessuna imminente'}</h3><p class="muted">${nextExpiry?`${nextExpiry.points_remaining} punti scadono per primi`:(p.settings.points_expiry_days?`Validità ${p.settings.points_expiry_days} giorni dall’accredito`:'Nessuna scadenza impostata')}</p></div>
   </div>
@@ -4456,6 +4456,7 @@ function requestMenjaClubForm(){
   const customer=myCustomer();
   const settings=menjaClubSettings();
   genericForm(`Voglio il Menja Club · ${euro(settings.price)}`,[
+    {type:'note',html:'<strong>Regole Menja Club:</strong> aderendo al Club, quando Massimo conferma il pagamento e attiva l’iscrizione, hai diritto anche al <strong>nostro menu condimenti riservato</strong>, oltre a base gratis, punti doppi e buono compleanno. Il menu è accessibile solo ai clienti privati con Menja Club attivo; la Fidelity gratuita da sola non lo include.'},
     {name:'birth_date',label:'Data di nascita per buono compleanno (facoltativa)',type:'date',full:true},
     {name:'note',label:'Nota per Menja i Mut (facoltativa)',type:'textarea'}
   ],{birth_date:customer?.birth_date||''},async v=>{
@@ -4677,7 +4678,7 @@ function demoActivateMenjaClub(membershipId,v){
     state.menja_club_vouchers.push({id:uid(),membership_id:membership.id,customer_id:customer.id,type:'welcome',title:'Buono benvenuto · 1 base gratis',code:demoMenjaClubCode(),status:'available',valid_from:todayISO(),expires_at:welcomeUntil,created_at:now.toISOString()});
   }
   demoEnsureBirthdayVoucher(membership);
-  state.notifications.push({id:uid(),recipient_role:'cliente',recipient_customer_id:customer.id,title:'Menja Club attivo',body:`Benvenuto nel Menja Club: hai 1 base gratis, punti doppi per ${membership.double_points_days_snapshot} giorni e accesso anticipato a offerte e assaggi.`,link_section:'fidelity',created_at:now.toISOString()});
+  state.notifications.push({id:uid(),recipient_role:'cliente',recipient_customer_id:customer.id,title:'Menja Club attivo',body:`Benvenuto nel Menja Club: hai 1 base gratis, punti doppi per ${membership.double_points_days_snapshot} giorni, diritto al menu condimenti riservato e accesso anticipato a offerte e assaggi.`,link_section:'fidelity',created_at:now.toISOString()});
   saveDemo();
   return membership;
 }
@@ -5133,6 +5134,7 @@ function closeModal(){
 }
 function genericForm(title,fields,initial,onSubmit){
   openModal(title,`<form id="genericForm" class="form-grid">${fields.map(f=>{
+    if(f.type==='note') return `<div class="notice full">${f.html||esc(f.label||'')}</div>`;
     const v=initial?.[f.name]??f.value??'';
     if(f.type==='select') return `<label class="${f.full?'full':''}">${esc(f.label)}<select name="${f.name}" ${f.required?'required':''}>${f.options.map(o=>`<option value="${esc(o.value)}" ${String(o.value)===String(v)?'selected':''}>${esc(o.label)}</option>`).join('')}</select></label>`;
     if(f.type==='textarea') return `<label class="full">${esc(f.label)}<textarea name="${f.name}" rows="3">${esc(v)}</textarea></label>`;
@@ -5963,7 +5965,7 @@ function customerAlerts(){
   ];
   if(isPrivateCustomer()){
     const fidelity=fidelityProgress(profile.customer_id);
-    const club=menjaClubCurrent(profile.customer_id); const clubStatus=menjaClubEffectiveStatus(club); cards.push(clickableCard({icon:'fidelity',title:'Fidelity',value:fidelity.balance+' punti',sub:clubStatus==='active'?(menjaClubDoubleActive(club)?'Menja Club · punti doppi attivi':'Menja Club attivo'):clubStatus==='requested'?'Menja Club richiesto':(fidelity.rewardAvailable?'premio disponibile':fidelity.missing+' punti al premio'),action:"go('fidelity')",label:'Apri la tua Fidelity e Menja Club',cls:'alert-card'}));
+    const club=menjaClubCurrent(profile.customer_id); const clubStatus=menjaClubEffectiveStatus(club); cards.push(clickableCard({icon:'fidelity',title:'Fidelity',value:fidelity.balance+' punti',sub:clubStatus==='active'?(menjaClubDoubleActive(club)?'Menja Club · punti doppi e menu condimenti':'Menja Club attivo · menu condimenti incluso'):clubStatus==='requested'?'Menja Club richiesto · menu dopo attivazione':(fidelity.rewardAvailable?'premio disponibile · menu con Club attivo':fidelity.missing+' punti al premio · menu con Club attivo'),action:"go('fidelity')",label:'Apri la tua Fidelity e Menja Club',cls:'alert-card'}));
   }
   return `<section class="section customer-alerts"><div class="section-head"><h2>Da controllare</h2><button type="button" class="text-action" onclick="showNotifications()">Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''} <span aria-hidden="true">›</span></button></div><div class="grid">${cards.join('')}</div></section>`;
 }
