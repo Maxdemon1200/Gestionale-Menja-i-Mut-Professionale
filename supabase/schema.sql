@@ -5419,8 +5419,8 @@ begin
   if profile_row.customer_id is not null then
     select * into customer_row from public.customers where id=profile_row.customer_id for update;
   end if;
-  v_v_customer_type := coalesce(customer_row.type, profile_row.customer_type, 'privato');
-  if v_customer_type not in ('privato','azienda') then v_v_customer_type := 'privato'; end if;
+  v_customer_type := coalesce(customer_row.type, profile_row.customer_type, 'privato');
+  if v_customer_type not in ('privato','azienda') then v_customer_type := 'privato'; end if;
 
   if v_customer_type='privato' then
     if not public.is_valid_customer_birth_date(p_birth_date) then
@@ -7927,9 +7927,9 @@ alter table public.fidelity_settings
   alter column menja_club_price set default 10.00;
 alter table public.menja_club_memberships
   alter column price_snapshot set default 10.00;
-update public.fidelity_settings
-set menja_club_price = 10.00
-where id = 1 and menja_club_price is distinct from 10.00;
+-- Nessun UPDATE forzato dell'impostazione in schema.sql: su un database
+-- esistente usare la migrazione prezzo_10; rieseguire lo schema non deve
+-- sovrascrivere un prezzo Club diverso scelto successivamente dall'admin.
 
 
 -- HACCP / Controllo ASL (migrazione 20270101_haccp_controllo_asl)
@@ -8067,49 +8067,172 @@ do $$ begin
   exception when duplicate_object then null; end;
 end $$;
 
--- Correzione abbonamento Menja Club attivo da 5,00 € a 10,00 €
--- Menja i Mut — correzione abbonamento Menja Club attivo: da 5,00 € a 10,00 €.
--- Idempotente: aggiorna solo membership attive ancora registrate a 5,00 €
--- e la fattura/pagamento già collegati. Non crea nuovi pagamenti e non
--- modifica richieste, membership scadute/rifiutate/annullate o altri dati.
+-- La correzione one-off dell'abbonamento attivo da 5,00 € a 10,00 € resta
+-- solo nella migrazione 20270101_menja_club_attivo_prezzo_10.sql, già
+-- applicata al database reale. Non è incorporata in schema.sql: rieseguire
+-- lo schema non deve riscrivere membership/pagamenti/fatture, e in una
+-- installazione fresca i default Club sono già 10,00 €.
 
-update public.fidelity_settings
-set menja_club_price = 10.00
-where id = 1
-  and menja_club_price is distinct from 10.00;
+-- Audit anomalie 01/01/2027 (stessa logica della migrazione dedicata)
+-- Menja i Mut — audit anomalie 01/01/2027.
+-- Correzioni sicure e idempotenti: nessuna modifica a prezzi, membership,
+-- pagamenti o dati operativi. Da eseguire una volta dopo le migrazioni
+-- Menja Club condimenti/HACCP Controllo ASL già pubblicate.
+begin;
 
-with target as (
-  select id, customer_id, invoice_id, payment_id
-  from public.menja_club_memberships
-  where status = 'active'
-    and (expires_at is null or expires_at > now())
-    and (price_snapshot = 5.00 or price_paid = 5.00)
-), updated_payments as (
-  update public.payments p
-  set amount = 10.00
-  from target t
-  where p.id = t.payment_id
-    and p.customer_id = t.customer_id
-    and p.amount = 5.00
-    and p.voided_at is null
-  returning p.id
-), updated_invoices as (
-  update public.invoices i
-  set amount = 10.00,
-      paid_amount = 10.00,
-      status = 'pagata'
-  from target t
-  where i.id = t.invoice_id
-    and i.customer_id = t.customer_id
-    and i.amount = 5.00
-    and i.paid_amount = 5.00
-    and i.status <> 'annullata'
-  returning i.id
-)
-update public.menja_club_memberships m
-set price_snapshot = 10.00,
-    price_paid = 10.00,
-    updated_at = now()
-from target t
-where m.id = t.id
-  and (m.price_snapshot = 5.00 or m.price_paid = 5.00);
+-- 1) Ripara l'eventuale refuso v_v_customer_type presente solo in una
+--    versione incorporata in schema.sql. Se la funzione live è già corretta,
+--    questo blocco non la riscrive.
+do $$
+declare
+  v_def text;
+begin
+  select pg_get_functiondef(p.oid)
+    into v_def
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.proname = 'complete_my_customer_data'
+    and pg_get_function_identity_arguments(p.oid) = 'p_email text, p_phone text, p_birth_date date'
+  limit 1;
+
+  if v_def is null then
+    raise exception 'Funzione complete_my_customer_data(text,text,date) non trovata: applicare prima le migrazioni precedenti';
+  end if;
+
+  if position('v_v_customer_type' in v_def) > 0 then
+    execute replace(v_def, 'v_v_customer_type', 'v_customer_type');
+  end if;
+end $$;
+
+-- 2) Verifica/rende esplicita la dicitura "offerte in anteprima" nella
+--    notifica di attivazione Club. A differenza della migrazione precedente,
+--    non è un no-op silenzioso se funzione o testo atteso mancano.
+do $$
+declare
+  v_def text;
+begin
+  select pg_get_functiondef(p.oid)
+    into v_def
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.proname = 'menja_club_activate_internal'
+    and pg_get_function_identity_arguments(p.oid) =
+      'p_membership_id uuid, p_amount numeric, p_payment_method text, p_paid_at date, p_birth_date date, p_note text'
+  limit 1;
+
+  if v_def is null then
+    raise exception 'Funzione menja_club_activate_internal non trovata: applicare prima la migrazione Menja Club';
+  end if;
+
+  if position('accesso anticipato a offerte e assaggi' in v_def) > 0 then
+    v_def := replace(v_def, 'accesso anticipato a offerte e assaggi', 'offerte in anteprima');
+    execute v_def;
+  end if;
+
+  select pg_get_functiondef(p.oid)
+    into v_def
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.proname = 'menja_club_activate_internal'
+    and pg_get_function_identity_arguments(p.oid) =
+      'p_membership_id uuid, p_amount numeric, p_payment_method text, p_paid_at date, p_birth_date date, p_note text'
+  limit 1;
+
+  if position('offerte in anteprima' in coalesce(v_def,'')) = 0 then
+    raise exception 'Dicitura offerte in anteprima non presente nella funzione di attivazione Menja Club';
+  end if;
+end $$;
+
+-- 3) Grant espliciti: RLS resta la protezione per riga, ma anon/public non
+--    devono dipendere dai default privileges del progetto.
+do $$
+declare
+  r record;
+begin
+  for r in
+    select tablename
+    from pg_tables
+    where schemaname = 'public'
+  loop
+    execute format('revoke all on table public.%I from public, anon', r.tablename);
+    execute format('grant select, insert, update, delete on table public.%I to authenticated', r.tablename);
+  end loop;
+end $$;
+
+-- Funzioni interne recenti: niente esecuzione anonima.
+do $$
+begin
+  if to_regprocedure('public.consume_ingredient_lot_v2(uuid,uuid,numeric,numeric,text)') is not null then
+    revoke all on function public.consume_ingredient_lot_v2(uuid,uuid,numeric,numeric,text) from public, anon;
+    grant execute on function public.consume_ingredient_lot_v2(uuid,uuid,numeric,numeric,text) to authenticated;
+  end if;
+  if to_regprocedure('public.guard_blocked_base_lot_allocation()') is not null then
+    revoke all on function public.guard_blocked_base_lot_allocation() from public, anon, authenticated;
+  end if;
+  if to_regprocedure('public.guard_blocked_ingredient_lot_usage()') is not null then
+    revoke all on function public.guard_blocked_ingredient_lot_usage() from public, anon, authenticated;
+  end if;
+end $$;
+
+-- 4) Policy recenti esplicitamente solo per utenti autenticati.
+do $$
+begin
+  if to_regclass('public.menja_club_toppings') is not null then
+    drop policy if exists menja_club_toppings_admin_all on public.menja_club_toppings;
+    create policy menja_club_toppings_admin_all on public.menja_club_toppings
+      for all to authenticated
+      using (public.is_admin()) with check (public.is_admin());
+
+    drop policy if exists menja_club_toppings_active_member_read on public.menja_club_toppings;
+    create policy menja_club_toppings_active_member_read on public.menja_club_toppings
+      for select to authenticated
+      using (active = true and public.is_active_menja_club_member());
+  end if;
+
+  if to_regclass('public.haccp_company_profile') is not null then
+    drop policy if exists haccp_company_profile_admin_all on public.haccp_company_profile;
+    create policy haccp_company_profile_admin_all on public.haccp_company_profile
+      for all to authenticated
+      using (public.is_admin()) with check (public.is_admin());
+  end if;
+
+  if to_regclass('public.haccp_documents') is not null then
+    drop policy if exists haccp_documents_admin_all on public.haccp_documents;
+    create policy haccp_documents_admin_all on public.haccp_documents
+      for all to authenticated
+      using (public.is_admin()) with check (public.is_admin());
+  end if;
+end $$;
+
+-- 5) Nuovi URL esterni solo HTTPS. NOT VALID evita di bloccare la migrazione
+--    per eventuali vecchi link HTTP già presenti; insert/update futuri sono
+--    comunque controllati dal vincolo.
+do $$
+begin
+  if to_regclass('public.menja_club_toppings') is not null
+     and not exists (
+       select 1 from pg_constraint
+       where conname = 'menja_club_toppings_image_url_https'
+         and conrelid = 'public.menja_club_toppings'::regclass
+     ) then
+    alter table public.menja_club_toppings
+      add constraint menja_club_toppings_image_url_https
+      check (image_url is null or image_url ~* '^https://') not valid;
+  end if;
+
+  if to_regclass('public.haccp_documents') is not null
+     and not exists (
+       select 1 from pg_constraint
+       where conname = 'haccp_documents_external_url_https'
+         and conrelid = 'public.haccp_documents'::regclass
+     ) then
+    alter table public.haccp_documents
+      add constraint haccp_documents_external_url_https
+      check (external_url is null or external_url ~* '^https://') not valid;
+  end if;
+end $$;
+
+commit;
