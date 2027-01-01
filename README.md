@@ -293,7 +293,7 @@ Impostazioni predefinite, modificabili dall’admin in **Fidelity privati → Mo
 - **punti doppi per 30 giorni**, accreditati automaticamente dal database al ritiro e una sola volta per ordine;
 - **1 base gratis al compleanno**, con data di nascita facoltativa: l’attivazione non viene bloccata se manca e il buono viene preparato quando la data viene inserita;
 - **diritto al menu di ispirazione ai condimenti riservato** con ricette, ingredienti, dosi e preparazione da ispirarsi o copiare a casa, incluso solo con Menja Club attivo; **i condimenti non sono acquistabili né ordinabili, non hanno prezzo e non entrano in carrello/ordine**;
-- accesso anticipato a offerte e assaggi;
+- offerte in anteprima;
 - durata iscrizione predefinita 365 giorni, validità buono benvenuto 90 giorni e buono compleanno 30 giorni dal compleanno.
 
 Il cliente privato preme **Voglio il Menja Club** nella sezione Fidelity: la richiesta crea anche un messaggio automatico in chat e una sola notifica/push dedicata all’admin. L’admin vede richieste, soci attivi, buoni disponibili e incassi in **Fidelity privati → Menja Club**; premendo **Attiva dopo pagamento** registra fattura pagata e pagamento/incasso, crea i buoni e attiva punti doppi e anteprime. Il cliente vede stato, scadenza punti doppi e buoni disponibili/in arrivo/usati/scaduti. **Usa buono** richiede conferma admin e il database impedisce il doppio utilizzo.
@@ -576,7 +576,7 @@ Migrazione da eseguire una volta in Supabase SQL Editor: `supabase/migrations/20
 
 ### Menja Club (versione 20261227-menja-club1)
 
-Menja Club facoltativo a 10,00 € solo per clienti privati, mai aziende: richiesta dalla Fidelity con chat/notifica admin, attivazione admin dopo incasso al ritiro, buono benvenuto, punti doppi automatici per 30 giorni, buono compleanno, anteprime offerte/assaggi, buoni anti-doppio-uso e impostazioni modificabili. Migrazione: `supabase/migrations/20261227_menja_club.sql`.
+Menja Club facoltativo a 10,00 € solo per clienti privati, mai aziende: richiesta dalla Fidelity con chat/notifica admin, attivazione admin dopo incasso al ritiro, buono benvenuto, punti doppi automatici per 30 giorni, buono compleanno, offerte in anteprima, buoni anti-doppio-uso e impostazioni modificabili. Migrazione: `supabase/migrations/20261227_menja_club.sql`.
 
 ### Ordini senza fascia oraria cliente e simulazione (versione 20261227-ordini-simulazione1)
 
@@ -896,3 +896,5 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Sicurezza: tabelle `haccp_company_profile` e `haccp_documents` con RLS solo admin; bucket `haccp-documents` privato e policy Storage solo admin. Backup JSON include metadati/percorso documenti, non i file caricati.
 - Migration da eseguire una volta su Supabase: `supabase/migrations/20270101_haccp_controllo_asl.sql`. Stessa logica aggiunta a `supabase/schema.sql`. Nessun dato reale modificato in fase di implementazione.
 - **Correzione abbonamento attivo Menja Club a 10,00 € (versione 20270101-club-attivo10-1):** su segnalazione di Massimo, la membership attiva ancora mostrata a 5,00 € viene corretta a **10,00 €** in snapshot, importo pagato, fattura collegata, pagamento collegato e Incassi Club. La migration idempotente `supabase/migrations/20270101_menja_club_attivo_prezzo_10.sql` aggiorna solo membership attive non scadute registrate a 5,00 € e i relativi record già collegati, senza creare o duplicare pagamenti e senza modificare richieste o membership non attive. Stessa logica aggiunta a `supabase/schema.sql`.
+
+- **Dicitura Menja Club “Offerte in anteprima” (versione 20270101-club-offerte-anteprima1):** su correzione di Massimo, “Offerte e assaggi in anteprima” diventa **“Offerte in anteprima”** in regole, benefici, testi admin/cliente e notifiche di attivazione. Migration idempotente `supabase/migrations/20270101_menja_club_offerte_anteprima.sql` aggiorna solo il testo delle future notifiche generate dal database, senza modificare notifiche o dati esistenti; stessa dicitura aggiornata in `supabase/schema.sql`.

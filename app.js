@@ -4772,7 +4772,7 @@ function menjaClubBenefitsHtml(price,doubleDays,multiplier){
     <li><strong>${pointsText} per ${doubleDays} giorni</strong><span>accredito automatico a ogni ritiro</span></li>
     <li><strong>1 base gratis al compleanno</strong><span>buono dedicato nel tuo profilo</span></li>
     <li><strong>Diritto al menu di ispirazione ai condimenti</strong><span>incluso con Menja Club attivo: ricette da ispirarsi o copiare a casa, non acquistabili né ordinabili</span></li>
-    <li><strong>Offerte e assaggi in anteprima</strong><span>novità riservate ai soci privati</span></li>
+    <li><strong>Offerte in anteprima</strong><span>novità riservate ai soci privati</span></li>
   </ul><p class="notice club-rules-note"><strong>Regola del menu:</strong> è un menu di ispirazione incluso per i soli clienti privati con Menja Club attivo. I condimenti non sono acquistabili né ordinabili, non hanno prezzo e non si aggiungono a carrello/ordine: servono solo a ispirarsi o copiare le ricette a casa. Non è compreso nella Fidelity gratuita e non è accessibile con richiesta in attesa, iscrizione scaduta o account azienda.</p><p class="club-price"><strong>${euro(price)}</strong><span>una tantum · paghi al ritiro</span></p>`;
 }
 function menjaClubVoucherCards(customerId,admin=false){
@@ -5305,7 +5305,7 @@ function demoActivateMenjaClub(membershipId,v){
     state.menja_club_vouchers.push({id:uid(),membership_id:membership.id,customer_id:customer.id,type:'welcome',title:'Buono benvenuto · 1 base gratis',code:demoMenjaClubCode(),status:'available',valid_from:todayISO(),expires_at:welcomeUntil,created_at:now.toISOString()});
   }
   demoEnsureBirthdayVoucher(membership);
-  state.notifications.push({id:uid(),recipient_role:'cliente',recipient_customer_id:customer.id,title:'Menja Club attivo',body:`Benvenuto nel Menja Club: hai 1 base gratis, punti doppi per ${membership.double_points_days_snapshot} giorni, diritto al menu di ispirazione ai condimenti riservato (ricette da copiare a casa, non acquistabili né ordinabili) e accesso anticipato a offerte e assaggi.`,link_section:'fidelity',created_at:now.toISOString()});
+  state.notifications.push({id:uid(),recipient_role:'cliente',recipient_customer_id:customer.id,title:'Menja Club attivo',body:`Benvenuto nel Menja Club: hai 1 base gratis, punti doppi per ${membership.double_points_days_snapshot} giorni, diritto al menu di ispirazione ai condimenti riservato (ricette da copiare a casa, non acquistabili né ordinabili) e offerte in anteprima.`,link_section:'fidelity',created_at:now.toISOString()});
   saveDemo();
   return membership;
 }
