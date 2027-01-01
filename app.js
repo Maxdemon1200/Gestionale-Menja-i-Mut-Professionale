@@ -3,10 +3,13 @@ const CFG = window.MENJA_CONFIG || {};
 const CONFIGURED = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
 const HAS_SUPABASE = Boolean(CONFIGURED && window.supabase);
 const sb = HAS_SUPABASE ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY) : null;
-const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts','lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs'];
-const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts','lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs']);
+const TABLES = ['profiles','customers','products','orders','order_items','productions','lots','lot_allocations','ingredients','suppliers','ingredient_lots','production_ingredient_usages','stock_movements','deliveries','invoices','payments','haccp_items','haccp_days','haccp_checks','chat_messages','notifications','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','menja_club_toppings','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts','lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs'];
+const OPTIONAL_TABLES = new Set(['suppliers','customer_product_prices','fidelity_settings','fidelity_accounts','fidelity_transactions','fidelity_point_lots','menja_club_memberships','menja_club_vouchers','menja_club_toppings','order_reminder_settings','mrp_settings','product_recipe_items','product_dough_settings','supplier_orders','supplier_order_items','supplier_order_receipts','lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs']);
 let fidelityMigrationMissing = false;
 let menjaClubMigrationMissing = false;
+let clubToppingsMigrationMissing = false;
+let clubToppingCategory='Tutte';
+const clubToppingImageUrls=new Map();
 let pricingMigrationMissing = false;
 let suppliersMigrationMissing = false;
 let orderReminderMigrationMissing = false;
@@ -584,6 +587,170 @@ function menjaClubVoucherLabel(v){ return v?.type==='birthday'?'Buono compleanno
 function menjaClubVoucherStatusLabel(status){ return {scheduled:'In arrivo',available:'Disponibile',used:'Usato',expired:'Scaduto',cancelled:'Annullato'}[status]||status; }
 function menjaClubDoubleActive(m){ return menjaClubEffectiveStatus(m)==='active'&&m.double_points_until&&new Date(m.double_points_until)>=new Date(); }
 function menjaClubRequests(){ return menjaClubMemberships().filter(m=>m.status==='requested'&&state.customers.find(c=>c.id===m.customer_id)?.type==='privato'); }
+const CLUB_TOPPING_CATEGORIES=['Classiche','Sarde','Vegetariane','Piccanti','Premium','Dolci','Altre'];
+function clubToppings(){ return [...(state.menja_club_toppings||[])].sort((a,b)=>Number(a.sort_order||0)-Number(b.sort_order||0)||String(a.name||'').localeCompare(String(b.name||''),'it')); }
+function clubToppingIsActiveMember(customerId){ return state.customers.find(c=>c.id===customerId)?.type==='privato'&&menjaClubEffectiveStatus(menjaClubCurrent(customerId))==='active'; }
+function clubToppingLines(text){ return String(text||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean); }
+function clubToppingImageHtml(t,cls='club-topping-image'){
+  const url=t?.image_url||clubToppingImageUrls.get(t?.image_path)||'';
+  if(url) return `<img class="${cls}" src="${esc(url)}" alt="${esc(t.name||'Condimento Menja Club')}" loading="lazy" decoding="async">`;
+  if(t?.image_path) return `<div class="${cls} club-topping-placeholder" data-club-topping-image="${esc(t.image_path)}" role="img" aria-label="Foto ${esc(t.name||'condimento')}">🍕</div>`;
+  return `<div class="${cls} club-topping-placeholder" role="img" aria-label="Nessuna foto per ${esc(t?.name||'condimento')}">🍕</div>`;
+}
+async function hydrateClubToppingImages(root=document){
+  if(!HAS_SUPABASE) return;
+  const nodes=[...root.querySelectorAll('[data-club-topping-image]')];
+  await Promise.all(nodes.map(async node=>{
+    const path=node.dataset.clubToppingImage; if(!path) return;
+    let url=clubToppingImageUrls.get(path);
+    if(!url){
+      const {data,error}=await sb.storage.from('menja-club-toppings').createSignedUrl(path,3600);
+      if(error||!data?.signedUrl) return;
+      url=data.signedUrl; clubToppingImageUrls.set(path,url);
+    }
+    const img=document.createElement('img'); img.className=node.className; img.src=url; img.alt=node.getAttribute('aria-label')||'Foto condimento'; img.loading='lazy'; img.decoding='async';
+    node.replaceWith(img);
+  }));
+}
+function clubToppingCardHtml(t,{admin=false,preview=false}={}){
+  const meta=[t.category||'Altre',t.prep_minutes?`${t.prep_minutes} min`:'',t.difficulty||''].filter(Boolean).join(' · ');
+  return `<article class="club-topping-card ${t.active===false?'inactive':''}">
+    ${clubToppingImageHtml(t)}
+    <div class="club-topping-body"><span class="eyebrow">${esc(meta)}</span><h3>${esc(t.name)}</h3>
+    ${t.description?`<p>${esc(t.description)}</p>`:''}
+    <div class="row club-topping-actions"><button type="button" class="primary" onclick="clubToppingDetail('${t.id}')">Ingredienti e preparazione</button>
+    ${admin?`<button type="button" onclick="clubToppingForm('${t.id}')">Modifica</button><button type="button" onclick="clubToppingDuplicate('${t.id}')">Duplica</button><button type="button" onclick="clubToppingMove('${t.id}',-1)" aria-label="Sposta su">↑</button><button type="button" onclick="clubToppingMove('${t.id}',1)" aria-label="Sposta giù">↓</button><button type="button" class="danger" onclick="clubToppingDelete('${t.id}')">Elimina</button>`:''}</div>
+    ${admin?`<p class="muted">${t.active===false?'⚪ Nascosto ai soci':'🟢 Visibile ai soci attivi'} · ordine ${Number(t.sort_order||0)}</p>`:''}
+    ${preview?'<p class="muted">Anteprima amministratore</p>':''}</div></article>`;
+}
+function clubToppingDetail(id){
+  const t=clubToppings().find(x=>x.id===id); if(!t) return toast('Condimento non trovato.');
+  if(!isAdmin()&&!(isPrivateCustomer()&&clubToppingIsActiveMember(profile.customer_id)&&t.active!==false)) return toast('Menu condimenti riservato ai soci Menja Club attivi.');
+  const ingredients=clubToppingLines(t.ingredients), steps=clubToppingLines(t.preparation);
+  openModal(t.name,`<div class="club-topping-detail">${clubToppingImageHtml(t,'club-topping-detail-image')}
+    <p class="eyebrow">${esc([t.category,t.prep_minutes?t.prep_minutes+' minuti':'',t.difficulty].filter(Boolean).join(' · '))}</p>
+    ${t.description?`<p>${esc(t.description)}</p>`:''}
+    <h3>Ingredienti e dosi</h3>${ingredients.length?`<ul>${ingredients.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'<p class="muted">Ingredienti da completare.</p>'}
+    <h3>Preparazione</h3>${steps.length?`<ol>${steps.map(x=>`<li>${esc(x)}</li>`).join('')}</ol>`:'<p class="muted">Preparazione da completare.</p>'}
+    <div class="row"><button class="primary" onclick="closeModal();go('new-order')">Ordina le basi</button><button onclick="closeModal()">Chiudi</button></div></div>`);
+  hydrateClubToppingImages($('#modalBackdrop'));
+}
+function clubToppingsCustomerSection(customerId){
+  const active=clubToppingIsActiveMember(customerId);
+  if(!active){
+    return `<section class="section club-toppings-locked"><div class="section-head"><div><span class="eyebrow">Solo Menja Club</span><h2>🍕 Menu condimenti</h2><p class="muted">Idee, ingredienti, dosi e preparazione per condire le tue basi come un professionista.</p></div><span class="pill">🔒 Riservato ai soci</span></div>
+      <div class="club-topping-blur" aria-hidden="true">${[1,2,3].map(()=>'<article><div>🍕</div><span></span><span></span></article>').join('')}</div>
+      <p><strong>Attiva il Menja Club</strong> per vedere tutto il menu condimenti, oltre a base gratis, punti doppi e buono compleanno.</p></section>`;
+  }
+  const rows=clubToppings().filter(t=>t.active!==false);
+  const categories=['Tutte',...new Set(rows.map(t=>t.category||'Altre'))];
+  if(!categories.includes(clubToppingCategory)) clubToppingCategory='Tutte';
+  const visible=clubToppingCategory==='Tutte'?rows:rows.filter(t=>(t.category||'Altre')===clubToppingCategory);
+  return `<section class="section club-toppings-section"><div class="section-head"><div><span class="eyebrow">Menja Club attivo</span><h2>🍕 Menu condimenti</h2><p class="muted">Scegli un’idea, segui ingredienti e dosi e prepara la tua pizza a casa.</p></div><span class="pill green">${rows.length} idee</span></div>
+    ${clubToppingsMigrationMissing?'<div class="notice error">Menu condimenti in attivazione tecnica.</div>':rows.length?`<div class="club-topping-filters">${categories.map(c=>`<button type="button" class="${c===clubToppingCategory?'primary':''}" onclick="clubToppingCategory='${esc(c)}';render()">${esc(c)}</button>`).join('')}</div><div class="club-toppings-grid">${visible.map(t=>clubToppingCardHtml(t)).join('')}</div>`:emptyState('Menu in preparazione','Massimo sta preparando le prime idee di condimento per i soci Menja Club.','','')}
+  </section>`;
+}
+function clubToppingsAdminSection(){
+  const rows=clubToppings(), visible=rows.filter(t=>t.active!==false).length;
+  return `<div class="club-toppings-admin"><div class="section-head"><div><span class="eyebrow">Contenuto riservato ai soci attivi</span><h3 class="club-subtitle">🍕 Menu condimenti Menja Club</h3><p class="muted">Aggiungi idee con foto, ingredienti, dosi e preparazione. I privati non soci vedono solo l’invito bloccato; le aziende non lo vedono mai.</p></div><button type="button" class="primary" onclick="clubToppingForm()">+ Aggiungi condimento</button></div>
+  ${clubToppingsMigrationMissing?'<div class="notice error"><strong>Da attivare su Supabase:</strong> esegui <code>supabase/migrations/20270101_menja_club_condimenti.sql</code>. Fino ad allora non puoi salvare condimenti reali.</div>':''}
+  <p class="muted">${visible} visibili ai soci · ${rows.length-visible} nascosti</p>
+  ${rows.length?`<div class="club-toppings-grid">${rows.map(t=>clubToppingCardHtml(t,{admin:true})).join('')}</div>`:emptyState('Nessun condimento ancora','Premi “Aggiungi condimento” e crea la prima idea per i soci Menja Club.','','')}
+  </div>`;
+}
+async function clubToppingMove(id,direction){
+  if(!isAdmin()) return;
+  const rows=clubToppings(), i=rows.findIndex(t=>t.id===id), j=i+direction;
+  if(i<0||j<0||j>=rows.length) return;
+  const a=rows[i],b=rows[j],ao=Number(a.sort_order||0),bo=Number(b.sort_order||0);
+  try{
+    await dbUpdate('menja_club_toppings',a.id,{sort_order:bo===ao?ao+direction:bo});
+    await dbUpdate('menja_club_toppings',b.id,{sort_order:ao});
+    render();
+  }catch(e){toast(friendlyError(e));}
+}
+async function clubToppingDuplicate(id){
+  if(!isAdmin()) return;
+  const t=clubToppings().find(x=>x.id===id); if(!t) return;
+  const {id:_id,created_at:_c,updated_at:_u,created_by:_b,...copy}=t;
+  try{ await dbInsert('menja_club_toppings',{...copy,name:t.name+' (copia)',active:false,sort_order:Math.max(0,...clubToppings().map(x=>Number(x.sort_order||0)))+10}); toast('Condimento duplicato e nascosto: modificalo e attivalo quando è pronto.'); render(); }
+  catch(e){toast(friendlyError(e));}
+}
+async function clubToppingDelete(id){
+  if(!isAdmin()) return;
+  const t=clubToppings().find(x=>x.id===id); if(!t||!confirm(`Eliminare definitivamente “${t.name}” dal menu condimenti?`)) return;
+  try{
+    await dbDelete('menja_club_toppings',id);
+    if(HAS_SUPABASE&&t.image_path) await sb.storage.from('menja-club-toppings').remove([t.image_path]);
+    clubToppingImageUrls.delete(t.image_path); toast('Condimento eliminato.'); render();
+  }catch(e){toast(friendlyError(e));}
+}
+function clubToppingForm(id=''){
+  if(!isAdmin()) return;
+  if(clubToppingsMigrationMissing&&HAS_SUPABASE) return toast('Esegui prima la migrazione Menu condimenti su Supabase.');
+  const t=clubToppings().find(x=>x.id===id)||{category:'Classiche',difficulty:'Facile',prep_minutes:10,active:true,sort_order:Math.max(0,...clubToppings().map(x=>Number(x.sort_order||0)))+10};
+  openModal(id?'Modifica condimento':'Nuovo condimento Menja Club',`<form id="clubToppingForm" class="form-grid">
+    <label class="full">Nome condimento<input name="name" required maxlength="120" value="${esc(t.name||'')}" placeholder="Es. Alghero Rossa"></label>
+    <label>Categoria<select name="category">${CLUB_TOPPING_CATEGORIES.map(c=>`<option ${c===t.category?'selected':''}>${c}</option>`).join('')}</select></label>
+    <label>Difficoltà<select name="difficulty">${['Facile','Media','Difficile'].map(c=>`<option ${c===t.difficulty?'selected':''}>${c}</option>`).join('')}</select></label>
+    <label>Tempo preparazione (minuti)<input name="prep_minutes" type="number" min="1" max="240" value="${esc(t.prep_minutes||10)}"></label>
+    <label>Ordine nel menu<input name="sort_order" type="number" step="1" value="${esc(t.sort_order||0)}"></label>
+    <label>Visibilità<select name="active"><option value="true" ${t.active!==false?'selected':''}>Visibile ai soci attivi</option><option value="false" ${t.active===false?'selected':''}>Nascosto / bozza</option></select></label>
+    <label class="full">Descrizione breve<textarea name="description" rows="3" maxlength="600" placeholder="Racconta il condimento in poche parole">${esc(t.description||'')}</textarea></label>
+    <label class="full">Ingredienti e dosi (uno per riga)<textarea name="ingredients" rows="7" placeholder="Salsa di pomodoro — 80 g&#10;Mozzarella julienne — 90 g&#10;Basilico — 4 foglie">${esc(t.ingredients||'')}</textarea></label>
+    <label class="full">Preparazione (un passaggio per riga)<textarea name="preparation" rows="7" placeholder="Stendi la salsa sulla base precotta&#10;Aggiungi la mozzarella&#10;Inforna a 240°C per 5 minuti">${esc(t.preparation||'')}</textarea></label>
+    <label class="full">Foto dal telefono o computer<input name="photo" type="file" accept="image/jpeg,image/png,image/webp"><small class="muted">JPG, PNG o WebP, massimo 5 MB. La foto resta privata: la vedono solo admin e soci attivi.</small></label>
+    <label class="full">Oppure indirizzo foto (URL)<input name="image_url" type="url" value="${esc(t.image_url||'')}" placeholder="https://…"></label>
+    ${id&&(t.image_path||t.image_url)?'<label class="full checkbox-row"><input name="remove_photo" type="checkbox" value="1"> Rimuovi la foto attuale</label>':''}
+    <div class="full club-topping-preview"><strong>Anteprima socio</strong><div id="clubToppingPreview"></div></div>
+    <div class="full row"><button class="primary">Salva condimento</button><button type="button" onclick="closeModal()">Annulla</button></div></form>`,{modalClass:'wide-modal'});
+  const form=$('#clubToppingForm');
+  const preview=()=>{
+    const f=new FormData(form), file=form.elements.photo.files?.[0];
+    const draft={...t,name:f.get('name')||'Nome condimento',category:f.get('category'),difficulty:f.get('difficulty'),prep_minutes:f.get('prep_minutes'),description:f.get('description'),image_url:file?URL.createObjectURL(file):(f.get('remove_photo')?'':f.get('image_url')),image_path:file||f.get('remove_photo')||f.get('image_url')?'':t.image_path,active:f.get('active')==='true',sort_order:f.get('sort_order')};
+    $('#clubToppingPreview').innerHTML=clubToppingCardHtml(draft,{preview:true});
+    hydrateClubToppingImages(form);
+  };
+  form.addEventListener('input',preview); form.addEventListener('change',preview); preview();
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const submit=form.querySelector('button.primary'); if(submit.disabled) return;
+    submit.disabled=true; submit.textContent='Salvataggio…';
+    const f=new FormData(form), file=form.elements.photo.files?.[0];
+    let uploadedPath='', oldPath=t.image_path||'';
+    try{
+      const row={name:String(f.get('name')||'').trim(),category:f.get('category'),difficulty:f.get('difficulty'),prep_minutes:f.get('prep_minutes')?Number(f.get('prep_minutes')):null,sort_order:Number(f.get('sort_order')||0),active:f.get('active')==='true',description:String(f.get('description')||'').trim()||null,ingredients:String(f.get('ingredients')||'').trim()||null,preparation:String(f.get('preparation')||'').trim()||null,image_url:String(f.get('image_url')||'').trim()||null,image_path:oldPath||null};
+      if(!row.name) throw new Error('Inserisci il nome del condimento.');
+      if(row.image_url&&!/^https?:\/\//i.test(row.image_url)) throw new Error('L’indirizzo foto deve iniziare con https://');
+      if(file){
+        if(!['image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('Foto non valida: usa JPG, PNG o WebP.');
+        if(file.size>5*1024*1024) throw new Error('Foto troppo grande: massimo 5 MB.');
+        if(HAS_SUPABASE){
+          const ext=file.type==='image/png'?'png':file.type==='image/webp'?'webp':'jpg';
+          uploadedPath=`${id||uid()}/${Date.now()}.${ext}`;
+          const {error}=await sb.storage.from('menja-club-toppings').upload(uploadedPath,file,{contentType:file.type,upsert:false});
+          if(error) throw error;
+          row.image_path=uploadedPath; row.image_url=null;
+        }else{
+          row.image_url=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});
+          row.image_path=null;
+        }
+      }else if(f.get('remove_photo')){
+        row.image_url=null; row.image_path=null;
+      }else if(row.image_url){
+        row.image_path=null;
+      }
+      if(id) await dbUpdate('menja_club_toppings',id,row); else await dbInsert('menja_club_toppings',row);
+      if(HAS_SUPABASE&&oldPath&&oldPath!==row.image_path) await sb.storage.from('menja-club-toppings').remove([oldPath]);
+      clubToppingImageUrls.delete(oldPath);
+      closeModal(); toast('Condimento salvato nel Menu Menja Club.'); render();
+    }catch(err){
+      if(HAS_SUPABASE&&uploadedPath) await sb.storage.from('menja-club-toppings').remove([uploadedPath]);
+      toast(friendlyError(err)); submit.disabled=false; submit.textContent='Salva condimento';
+    }
+  };
+}
+
 function fidelityAccount(customerId){ return state.fidelity_accounts?.find(a=>a.customer_id===customerId) || {customer_id:customerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}; }
 function fidelityTransactions(customerId=null){ return [...(state.fidelity_transactions||[])].filter(t=>!customerId||t.customer_id===customerId).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)); }
 function fidelityNextExpiry(customerId){ return [...(state.fidelity_point_lots||[])].filter(l=>l.customer_id===customerId&&Number(l.points_remaining)>0&&l.expires_at).sort((a,b)=>new Date(a.expires_at)-new Date(b.expires_at))[0]||null; }
@@ -645,7 +812,7 @@ function demoSeed(){
     haccp_days:[],haccp_checks:[],chat_messages:[],notifications:[],
     fidelity_settings:[{id:1,enabled:true,points_per_base:1,points_per_euro:0,reward_threshold:20,reward_description:'1 base pizza precotta gratis',points_expiry_days:365,accrual_event:'ritirato',...MENJA_CLUB_DEFAULTS}],
     fidelity_accounts:[{customer_id:privateCustomerId,points_balance:0,lifetime_earned:0,lifetime_redeemed:0}],mrp_settings:[{id:1,horizon_days:14,safety_bases:0,batch_multiple:1,include_new_orders:true}],product_recipe_items:[],product_dough_settings:[],supplier_orders:[],supplier_order_items:[],supplier_order_receipts:[],lot_recall_events:[],inventory_sessions:[],inventory_items:[],payment_reminders:[],recurring_orders:[],recurring_order_items:[],recurring_order_occurrences:[],backup_runs:[],
-    fidelity_transactions:[],fidelity_point_lots:[],menja_club_memberships:[],menja_club_vouchers:[],order_reminder_settings:[{id:1,enabled:true,reminder_time:'18:00',timezone:'Europe/Rome'}]
+    fidelity_transactions:[],fidelity_point_lots:[],menja_club_memberships:[],menja_club_vouchers:[],menja_club_toppings:[],order_reminder_settings:[{id:1,enabled:true,reminder_time:'18:00',timezone:'Europe/Rome'}]
   };
 }
 function loadDemo(){
@@ -742,7 +909,7 @@ async function reconcileLoadedRows(table,previousRows,freshRows){
 }
 async function loadDataInner(){
   if(!HAS_SUPABASE){ saveDemo(); processAdminAlarmNotifications(); return; }
-  fidelityMigrationMissing=false; menjaClubMigrationMissing=false; pricingMigrationMissing=false;
+  fidelityMigrationMissing=false; menjaClubMigrationMissing=false; clubToppingsMigrationMissing=false; pricingMigrationMissing=false;
   suppliersMigrationMissing=false; orderReminderMigrationMissing=false; purchaseMigrationMissing=false; doughMigrationMissing=false; operationsMigrationMissing=false; dataTruncatedTables=[];
   const previous=state;
   const specs={
@@ -755,7 +922,7 @@ async function loadDataInner(){
     customer_product_prices:{limit:1000,order:['updated_at',false]},fidelity_settings:{limit:1,order:null},
     fidelity_accounts:{limit:1000,order:['updated_at',false]},fidelity_transactions:{limit:PAGE_SIZE},
     fidelity_point_lots:{limit:500,order:['expires_at',true],apply:q=>q.gt('points_remaining',0)},
-    menja_club_memberships:{limit:500},menja_club_vouchers:{limit:500,order:['valid_from',true]},
+    menja_club_memberships:{limit:500},menja_club_vouchers:{limit:500,order:['valid_from',true]},menja_club_toppings:{limit:500,order:['sort_order',true]},
     order_reminder_settings:{limit:1,order:null},mrp_settings:{limit:1,order:null},product_recipe_items:{limit:1000,order:['updated_at',false]},product_dough_settings:{limit:200,order:['updated_at',false],secondaryOrder:false},supplier_orders:{limit:200},supplier_order_items:{limit:1000},supplier_order_receipts:{limit:1000},lot_recall_events:{limit:200},inventory_sessions:{limit:100},inventory_items:{limit:1000,order:['updated_at',false]},payment_reminders:{limit:200},recurring_orders:{limit:200,order:['next_date',true]},recurring_order_items:{limit:1000},recurring_order_occurrences:{limit:500,order:['scheduled_date',true]},backup_runs:{limit:100}
   };
   if(warehouseMovementsUnlocked) specs.stock_movements={limit:100,order:['movement_date',false]};
@@ -771,6 +938,7 @@ async function loadDataInner(){
         else if(table==='product_dough_settings') doughMigrationMissing=isMissingSchemaObject(error,['product_dough_settings']);
         else if(['lot_recall_events','inventory_sessions','inventory_items','payment_reminders','recurring_orders','recurring_order_items','recurring_order_occurrences','backup_runs'].includes(table)) operationsMigrationMissing=true;
         else if(['mrp_settings','product_recipe_items','supplier_orders','supplier_order_items','supplier_order_receipts'].includes(table)) purchaseMigrationMissing=true;
+        else if(table==='menja_club_toppings') clubToppingsMigrationMissing=true;
         else if(table.startsWith('menja_club_')) menjaClubMigrationMissing=true;
         else fidelityMigrationMissing=true;
       }
@@ -1582,6 +1750,7 @@ function setupRealtime(){
     .on('postgres_changes',{event:'*',schema:'public',table:'fidelity_accounts'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_memberships'},async()=>{await loadData(); if(!isInteracting()) render();})
     .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_vouchers'},async()=>{await loadData(); if(!isInteracting()) render();})
+    .on('postgres_changes',{event:'*',schema:'public',table:'menja_club_toppings'},async()=>{clubToppingImageUrls.clear();await loadData(); if(!isInteracting()) render();})
     .subscribe();
 }
 function renderSection(){
@@ -1589,7 +1758,7 @@ function renderSection(){
   return fn ? fn() : '<div class="card">Sezione non disponibile.</div>';
 }
 function bindSection(){
-  const fn={chat:bindChat,haccp:bindHaccp,'new-order':bindNewOrder,approvals:bindApprovals}[section];
+  const fn={chat:bindChat,haccp:bindHaccp,'new-order':bindNewOrder,approvals:bindApprovals,fidelity:hydrateClubToppingImages}[section];
   if(fn) fn();
 }
 function table(headers,rows){
@@ -3976,6 +4145,7 @@ function menjaClubBenefitsHtml(price,doubleDays,multiplier){
     <li><strong>1 base gratis subito</strong><span>buono benvenuto appena attivo</span></li>
     <li><strong>${pointsText} per ${doubleDays} giorni</strong><span>accredito automatico a ogni ritiro</span></li>
     <li><strong>1 base gratis al compleanno</strong><span>buono dedicato nel tuo profilo</span></li>
+    <li><strong>Menu condimenti riservato</strong><span>idee, ingredienti, dosi e preparazione</span></li>
     <li><strong>Offerte e assaggi in anteprima</strong><span>novità riservate ai soci privati</span></li>
   </ul><p class="club-price"><strong>${euro(price)}</strong><span>una tantum · paghi al ritiro</span></p>`;
 }
@@ -4056,6 +4226,7 @@ function menjaClubAdminSection(){
       <div class="card"><h3>Buoni disponibili</h3><div class="kpi">${availableVouchers.length}</div></div>
       <div class="card"><h3>Incassi Club</h3><div class="kpi">${euro(revenue)}</div><p class="muted">${euro(settings.price)} · punti x${String(settings.multiplier).replace('.',',')} per ${settings.doubleDays} giorni</p></div>
     </div>
+    ${clubToppingsAdminSection()}
     <h3 class="club-subtitle">Richieste Menja Club</h3>
     ${requests.length?`<div class="club-requests">${requests.map(m=>{
       const c=state.customers.find(x=>x.id===m.customer_id);
@@ -4102,6 +4273,7 @@ function viewFidelity(){
     <div class="card feature-card"><span class="eyebrow">Scadenza</span><h3>${nextExpiry?fmtDate(nextExpiry.expires_at):'Nessuna imminente'}</h3><p class="muted">${nextExpiry?`${nextExpiry.points_remaining} punti scadono per primi`:(p.settings.points_expiry_days?`Validità ${p.settings.points_expiry_days} giorni dall’accredito`:'Nessuna scadenza impostata')}</p></div>
   </div>
   ${menjaClubCustomerSection(customerId)}
+  ${clubToppingsCustomerSection(customerId)}
   <section class="section"><div class="section-head"><div><span class="eyebrow">I tuoi progressi</span><h2>Ordini che hanno generato punti</h2></div><button class="primary" onclick="go('new-order')">Nuovo ordine</button></div>
     ${earnOrders.length?`<div class="info-cards">${earnOrders.map(t=>{const order=state.orders.find(o=>o.id===t.order_id);const bases=state.order_items.filter(i=>i.order_id===t.order_id).reduce((a,i)=>a+Number(i.quantity||0),0);return `<article class="info-card compact"><div class="info-icon">${navIcon('fidelity')}</div><div><span class="eyebrow">${fmtDate(order?.requested_date||t.created_at)}</span><h3>${bases||'—'} basi · ${euro(order?.total||0)}</h3><p>Saldo dopo l’ordine: ${t.balance_after} punti</p></div><div class="points-plus">+${t.points}</div></article>`;}).join('')}</div>`:emptyState('I tuoi punti partiranno dal primo ritiro','Ordina le basi, ritirale e vedrai qui i punti accreditati automaticamente.','Fai un ordine','new-order')}
   </section>
@@ -4668,7 +4840,7 @@ function viewBackup(){
   ${paginationMigrationMissing?'<div class="notice error">Migrazione paginazione non ancora eseguita: aggregati server non disponibili, uso i dati caricati a pagine.</div>':''}${HAS_SUPABASE&&!warehouseMovementsUnlocked?'<div class="notice error">Attenzione: i movimenti di magazzino sono bloccati e NON saranno inclusi nel backup JSON. Sbloccali in Magazzino prima di scaricare un backup completo.</div>':''}<div class="notice">Il file JSON contiene dati personali e aziendali in chiaro: conservalo in un luogo sicuro, fuori dal telefono. Non include password/account di accesso e non si ripristina automaticamente su Supabase.</div><div class="row"><button class="primary" onclick="exportBackup()">Scarica backup JSON</button><button onclick="installApp()">Installa app sul telefono</button><button onclick="exportCsv('ordini')">CSV ordini</button><button onclick="exportCsv('clienti')">CSV clienti</button><button onclick="exportCsv('lotti')">CSV lotti</button><button onclick="exportCsv('fidelity')">CSV Fidelity privati</button>
   ${!HAS_SUPABASE?'<label style="display:inline-block">Ripristina demo<input type="file" accept="application/json" onchange="importBackup(event)"></label>':''}</div></div>
   <section class="section card"><h3>Verifica e ripristino guidato</h3>${opsBackupVerifyHtml()}<div class="row"><label class="file-button">Verifica file backup<input type="file" accept="application/json,.json" onchange="opsVerifyBackupFile(event)" hidden></label></div><p class="muted">La verifica non modifica dati. Su Supabase il ripristino è guidato e non distruttivo: prima prova su progetto separato, mai sovrascrittura diretta.</p></section>
-  <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity e il Menja Club sono visibili solo ai clienti privati e solo per i propri punti, richieste e buoni; le aziende sono bloccate in interfaccia, RLS e funzioni database; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
+  <section class="section card"><h3>Sicurezza</h3><p>Admin vede tutto. Ogni cliente, tramite Supabase Auth + RLS, può leggere solo righe con il proprio <code>customer_id</code>: ordini, consegne, fatture, pagamenti e chat; la Fidelity e il Menja Club sono visibili solo ai clienti privati e solo per i propri punti, richieste e buoni; il menu condimenti attivo è leggibile via RLS solo da admin e privati con Menja Club attivo, mentre foto caricate stanno in bucket Storage privato con URL firmati; le aziende sono bloccate in interfaccia, RLS e funzioni database; il prezzo personalizzato è leggibile solo dal cliente interessato e modificabile solo dall’amministratore, mentre il database impone il prezzo corretto nelle righe ordine. La chiave nel frontend deve essere solo <strong>anon/public</strong>, mai service_role.</p></section>`;
 }
 async function exportBackup(){
   const omitted=HAS_SUPABASE&&!warehouseMovementsUnlocked?['stock_movements']:[];

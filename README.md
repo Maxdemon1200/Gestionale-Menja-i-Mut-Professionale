@@ -865,3 +865,12 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - **Nessun campo tagliato**: nome, telefono, email, prezzo e storico non usano più i puntini; restano interi e, se necessario, vanno a capo dentro la propria cella. Il nome riduce automaticamente il carattere in base a lunghezza totale e parola più lunga; tipo, stato e badge dati mancanti stanno sotto il nome e non gli rubano spazio.
 - **Telefono**: griglia regolare a due colonne uguali — nome intero a tutta larghezza, telefono/prezzo ed email/storico allineati, azioni a tutta larghezza. Su schermi intermedi griglia a tre colonne uguali. Sempre una riga compatta per cliente, senza scorrimento laterale.
 - Nessuna migrazione necessaria; nessun dato reale modificato in fase di implementazione.
+
+
+### Menu condimenti Menja Club 01/01/2027 (versione 20270101-club-condimenti1)
+- Richiesta di Massimo: chi aderisce al Menja Club deve avere un **menu di condimenti** a cui ispirarsi, aggiunto da Massimo nel gestionale nell'area Menja Club.
+- **Admin (Fidelity e Menja Club → Menu condimenti):** crea, modifica, duplica, riordina (↑/↓), nasconde/attiva ed elimina condimenti con nome, descrizione, ingredienti e dosi (uno per riga), preparazione (un passaggio per riga), tempo, difficoltà, categoria, ordine, visibilità e **anteprima socio** mentre compila.
+- **Foto:** caricamento da telefono/computer JPG/PNG/WebP fino a 5 MB nel bucket Storage **privato** `menja-club-toppings` (free tier, URL firmati temporanei) oppure URL esterno https. Rimozione/sostituzione foto gestita; eliminando il condimento viene rimosso anche il file caricato.
+- **Soci attivi:** privati con Menja Club attivo vedono menu, filtri per categoria, schede con foto e dettaglio ingredienti/preparazione. **Non soci, richieste in attesa e scaduti:** vedono solo invito con anteprima sfocata bloccata e nessun dato condimento viene loro restituito dal server. **Aziende:** nessuna sezione Fidelity/Club/menu, come prima.
+- **Sicurezza server:** tabella `menja_club_toppings` con RLS — admin tutto, select solo `active=true` per privati approvati con membership Club attiva e non scaduta (`is_active_menja_club_member()`); policy Storage analoghe per le foto collegate a condimenti attivi. Realtime sulla tabella.
+- Migration da eseguire una volta su Supabase: `supabase/migrations/20270101_menja_club_condimenti.sql` (stessa logica aggiunta a `supabase/schema.sql`). Nessun dato reale modificato in fase di implementazione; nessun condimento di esempio inserito.
