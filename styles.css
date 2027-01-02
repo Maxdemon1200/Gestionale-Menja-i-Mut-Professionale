@@ -1568,3 +1568,204 @@ button:disabled{cursor:wait;opacity:.62}
   .asl-filters .row{grid-template-columns:minmax(0,1fr)}
   .asl-doc-checklist>div{align-items:flex-start}
 }
+
+/* ===== Nomi e parole sempre interi in tutta l'app (20270102-parole-intere1) =====
+   Regola finale e globale: nessun nome, titolo, pulsante, voce di menu,
+   cella o scheda viene tagliato con puntini o spezzato a metà parola.
+   Se lo spazio non basta, il testo va a capo tra parole, il carattere si
+   riduce o il blocco si riorganizza. Solo email, URL, codici e messaggi
+   con stringhe senza spazi possono andare a capo dentro la stringa, così
+   restano comunque visibili per intero invece di uscire dalla schermata. */
+html,body{width:100%;max-width:100%;overflow-x:clip}
+@supports not (overflow:clip){html,body{overflow-x:hidden}}
+body *,body *::before,body *::after{
+  word-break:normal!important;
+  hyphens:none!important;
+  text-overflow:clip!important;
+  -webkit-line-clamp:unset!important;
+  line-clamp:unset!important;
+}
+body :where(h1,h2,h3,h4,h5,h6,p,li,dt,dd,label,legend,summary,button,a,span,strong,small,em,th,td,option){
+  overflow-wrap:normal!important;
+}
+body :where(div,section,article,header,footer,main,aside,nav,form,fieldset,ul,ol,li,table,thead,tbody,tr,th,td,button,a,label,span,strong,small){
+  min-width:0;
+  max-width:100%;
+}
+body :where(img,svg,video,canvas){max-width:100%}
+body :where(button,a,.pill,.badge,.customer-type-pill,.customer-state-text,.customer-club-state,.customer-club-legend,.alert-row-value,.club-price strong,.clickable-card .kpi,.grid .card .kpi,.customer-history-lines strong,.paid-toggle-text strong,.date-picker-btn,.calendar-btn,.supplier-contact-actions a,.ingredients-add,.logout-btn-header,.section-head button,.customers-head .primary,.missing-data-solicit){
+  white-space:normal!important;
+  overflow:visible;
+}
+body button{height:auto;line-height:1.22;text-align:center}
+body button.small{line-height:1.2}
+body select{text-overflow:clip!important}
+body :where(.customer-email,.account-email,.ops-code,.supplier-data dd,.asl-company-grid strong,.approval-link span,.storage-tables span,.bubble,pre,code,a[href^="mailto:"],a[href^="http://"],a[href^="https://"]){
+  overflow-wrap:anywhere!important;
+}
+body :where(.conv span,.conv strong>*,.app-brand strong,.app-brand small,.bottom-nav button>span:last-child,.customer-compact-name strong,.customer-compact-cell,.customer-compact-history,.customer-compact-history span,.customer-compact-name .missing-data-badge,.prod-sticky-summary strong,.prod-step-title small,.prod-lot-summary){
+  overflow:visible!important;
+  text-overflow:clip!important;
+  white-space:normal!important;
+}
+body :where(.conv,.more-item,.quick-actions button,.clickable-card,.alert-row,.customer-history-order,.customer-history-kpis .card,.customers-compact,.prod-step,.club-topping-card){
+  overflow-x:clip;
+  overflow-y:visible;
+}
+
+/* Struttura generale: le colonne possono restringersi senza tagliare testo */
+.layout{grid-template-columns:270px minmax(0,1fr)}
+.main{min-width:0;max-width:100%}
+.sidebar{min-width:0;overflow-x:clip}
+.brand h2,.brand p,.account-card-head strong,.account-card-head span,.more-profile strong,.more-profile span{overflow-wrap:normal!important}
+.nav button,.sidebar-settings{align-items:center}
+.nav button>span:last-child,.sidebar-settings>span:last-child{flex:1 1 auto;min-width:0;text-align:left;line-height:1.2}
+.nav .badge,.sidebar-settings .badge{flex:0 0 auto;white-space:normal}
+.topbar,.section-head,.ingredients-head-actions,.customers-head{flex-wrap:wrap}
+.topbar>div:first-child,.section-head>div:first-child,.customers-head>div:first-child{flex:1 1 220px;min-width:0}
+.topbar h1,.section-head h2,.customers-head h2{line-height:1.12}
+.row{flex-wrap:wrap}
+.row>button{flex:0 1 auto}
+.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
+.form-grid,.advanced-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.toolbar{grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.table-wrap{max-width:100%;overflow-x:auto}
+th,td{overflow-wrap:normal!important}
+.modal{max-width:100%;overflow-x:clip;overflow-y:auto}
+.modal h2,.modal h3{line-height:1.18}
+.toast{overflow-wrap:normal!important}
+
+/* Dashboard dello screenshot: Gestisci ordini a tutta larghezza,
+   Produzione e Aggiorna affiancati con spazio sufficiente per le parole. */
+.hero-actions{display:flex;flex-wrap:wrap;gap:11px}
+.hero-actions .big-btn{flex:1 1 150px;min-width:0;padding:13px 12px;font-size:clamp(.96rem,2.6vw,1.06rem);line-height:1.2}
+.hero-summary{display:flex;flex-wrap:wrap;gap:8px}
+.hero-summary button{flex:0 1 auto;max-width:100%;padding:9px 13px;line-height:1.2}
+.quick-actions button,.clickable-card,.alert-row,.more-item{overflow-x:clip;overflow-y:visible}
+.quick-actions strong,.quick-actions small,.clickable-card-title,.clickable-card-sub,.alert-row-body strong,.alert-row-body small,.more-item>span:last-child{overflow-wrap:normal!important}
+.alert-row-value{flex:0 1 auto;text-align:right;line-height:1.15}
+.bottom-nav button{overflow:visible}
+.bottom-nav button>span:last-child{line-height:1.08;text-align:center}
+.app-brand{min-width:0;overflow:visible}
+.app-brand>span{min-width:0;overflow:visible}
+.app-brand strong,.app-brand small{line-height:1.15}
+
+/* Liste, chat, produzione e schede operative */
+.conv strong{display:flex;flex-wrap:wrap;align-items:flex-start}
+.conv strong>span:first-child{flex:1 1 150px;min-width:0;line-height:1.25}
+.conv>span{display:block;line-height:1.35}
+.prod-sticky-summary{flex-wrap:wrap;height:auto}
+.prod-sticky-summary>*{min-width:0}
+.prod-sticky-summary strong,.prod-step-title strong,.prod-step-title small,.prod-lot-summary{line-height:1.25}
+.ops-tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr));gap:8px}
+.ops-tabs button{min-width:0;padding-inline:9px;line-height:1.2}
+.purchase-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr))}
+.supplier-metrics,.club-status-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr))}
+.timeline li{padding-inline:2px;line-height:1.18}
+.customer-compact-name strong,.customer-compact-cell,.customer-compact-history strong,.customer-compact-history span{overflow-wrap:normal!important}
+.customer-compact-name.name-xxxlong strong{overflow-wrap:normal!important}
+.customer-email{overflow-wrap:anywhere!important}
+.customer-compact-actions .customer-icon-btn{overflow:visible}
+
+@media(max-width:1100px){
+  .layout{grid-template-columns:232px minmax(0,1fr)}
+}
+@media(max-width:860px){
+  .layout{display:block}
+  .main,.customer-app .main,.admin-app .main{width:min(100%,760px);max-width:100%}
+  .app-header{grid-template-columns:minmax(0,1fr) auto;overflow:visible}
+  .app-header-actions{flex:0 1 auto;min-width:0}
+  .app-brand strong{font-size:clamp(.9rem,4vw,1.02rem)}
+  .admin-mobile-hero{padding:22px 18px;overflow-x:clip;overflow-y:visible}
+  .admin-mobile-hero h2{font-size:clamp(1.72rem,7.4vw,2.12rem);line-height:1.08}
+  .admin-mobile-hero .hero-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .admin-mobile-hero .hero-actions .big-btn{width:100%;min-height:56px;padding:12px 9px;font-size:clamp(.94rem,4.2vw,1.04rem)}
+  .admin-mobile-hero .hero-actions .big-btn:first-child{grid-column:1/-1}
+  .customer-hero .hero-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .customer-hero .hero-actions .big-btn{width:100%}
+  .hero-summary>span[aria-hidden="true"]{display:none}
+  .hero-summary button{font-size:.94rem}
+  .grid,.customer-app .grid,.quick-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .quick-actions button{padding:13px;gap:9px}
+  .quick-actions .app-icon{--icon-size:42px}
+  .quick-actions strong{font-size:clamp(.88rem,3.9vw,.98rem);line-height:1.18}
+  .quick-actions small{font-size:clamp(.74rem,3.3vw,.84rem);line-height:1.28}
+  .clickable-card{padding:13px;gap:9px}
+  .clickable-card-title{font-size:clamp(.84rem,3.8vw,.96rem)}
+  .clickable-card .kpi,.grid .card .kpi{font-size:clamp(1.12rem,5.4vw,1.5rem);line-height:1.12}
+  .more-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:18px 6px}
+  .more-item{font-size:.78rem;padding-inline:2px;overflow:visible}
+  .more-item>span:last-child{line-height:1.16;text-align:center}
+  .alert-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:11px;padding:13px 12px}
+  .alert-row-body{min-width:0}
+  .alert-row-value{grid-column:2;text-align:left;font-size:clamp(1rem,4.6vw,1.18rem)}
+  .alert-row .card-chevron{position:static;grid-column:3;grid-row:1/span 2;transform:none}
+  .section-head button{flex:0 1 auto}
+  .table-wrap{overflow-x:clip}
+  tbody td{grid-template-columns:minmax(78px,.36fr) minmax(0,1fr);overflow-wrap:normal!important}
+  tbody td>*{overflow-wrap:normal!important}
+  tbody td .customer-email,tbody td a[href^="mailto:"],tbody td a[href^="http"]{overflow-wrap:anywhere!important}
+  .chat-layout{grid-template-columns:minmax(0,1fr)}
+  .supplier-grid,.club-benefits{grid-template-columns:minmax(0,1fr)}
+  .club-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .asl-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:640px){
+  .customer-compact-row{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"name name" "phone price" "email email" "history history" "actions actions"}
+  .customer-email,.customer-compact-history{border-top:1px solid rgba(232,200,119,.08)}
+  .customer-compact-history{justify-content:flex-start}
+  .approval-person,.club-request-card,.club-member-head,.supplier-card-head,.supplier-detail-head{flex-wrap:wrap}
+  .club-voucher{flex-wrap:wrap}
+  .club-voucher-side{justify-items:start}
+}
+@media(max-width:430px){
+  .main,.customer-app .main,.admin-app .main{padding-inline:12px}
+  .app-header{gap:6px;padding-inline:8px}
+  .app-brand{gap:8px}
+  .app-brand img{width:44px;height:44px;flex:0 0 auto}
+  .app-brand strong{font-size:.94rem}
+  .app-header-actions{gap:5px}
+  .icon-btn{width:46px;height:46px;flex:0 0 auto}
+  .logout-btn-header{min-height:48px;padding-inline:10px;gap:6px;font-size:.92rem}
+  .admin-mobile-hero{padding:20px 16px;border-radius:28px}
+  .admin-mobile-hero .hero-actions{gap:9px}
+  .admin-mobile-hero .hero-actions .big-btn{min-height:54px;padding-inline:7px;font-size:.96rem}
+  .hero-summary button{padding-inline:11px;font-size:.92rem}
+  .quick-actions button,.clickable-card{padding:12px}
+  .quick-actions .app-icon{--icon-size:40px}
+  .more-item{font-size:.76rem}
+  .bottom-nav{left:max(7px,env(safe-area-inset-left));right:max(7px,env(safe-area-inset-right));padding-inline:5px}
+  .bottom-nav button{font-size:.66rem;padding-inline:1px}
+  .bottom-nav .app-icon{--icon-size:39px}
+  .asl-tabs{grid-template-columns:minmax(0,1fr)}
+  .supplier-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:380px){
+  .logout-btn-header .app-icon{display:none}
+  .app-brand img{width:42px;height:42px}
+  .app-brand strong{font-size:.9rem}
+  .icon-btn{width:44px;height:44px}
+  .logout-btn-header{padding-inline:9px}
+  .more-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:16px 4px}
+  .more-item{font-size:.73rem}
+  .more-item .app-icon{--icon-size:min(54px,16vw)}
+  .customer-compact-cell{font-size:.81rem}
+}
+@media(max-width:340px){
+  .grid,.customer-app .grid,.quick-actions{grid-template-columns:minmax(0,1fr)}
+  .admin-mobile-hero .hero-actions{grid-template-columns:minmax(0,1fr)}
+  .admin-mobile-hero .hero-actions .big-btn:first-child{grid-column:auto}
+  .customer-hero .hero-actions{grid-template-columns:minmax(0,1fr)}
+  .more-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+  .more-item{font-size:.7rem}
+  .bottom-nav button{font-size:.62rem}
+  .bottom-nav .app-icon{--icon-size:37px}
+  tbody td{grid-template-columns:minmax(0,1fr);gap:3px}
+  .supplier-metrics,.club-status-grid,.purchase-metrics{grid-template-columns:minmax(0,1fr)}
+  .timeline{grid-template-columns:repeat(5,minmax(0,1fr));font-size:.68rem}
+}
+.row.asl-doc-actions>button,.row.birthday-actions>button,.row.club-request-actions>button,.row.club-topping-actions>button,.row.customer-detail-actions>button,.row.customer-fidelity-actions>button,.row.ops-sticky-actions>button,.supplier-actions>button,.club-actions>button{flex:1 1 132px;min-width:0}
+@media print{
+  body *,body *::before,body *::after{word-break:normal!important;hyphens:none!important;text-overflow:clip!important}
+  th,td{overflow-wrap:normal!important}
+}

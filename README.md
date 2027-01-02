@@ -489,7 +489,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache corrente: `20270101-audit1` (la sezione Web Push è stata introdotta in una versione precedente).
+Versione frontend/cache corrente: `20270102-parole-intere1` (la sezione Web Push è stata introdotta in una versione precedente).
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -905,3 +905,11 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - **Migrazione da eseguire una volta su Supabase:** `supabase/migrations/20270101_audit_anomalie.sql` (transazionale/idempotente; stessa logica in fondo a `supabase/schema.sql`). Ripara eventuale refuso funzione, verifica in modo non silenzioso “offerte in anteprima”, rende espliciti grant tabelle con revoca `anon/public`, limita le policy recenti ad `authenticated`, revoca esecuzione anonima di funzioni interne recenti e richiede HTTPS per nuovi URL foto/documenti (`NOT VALID` per non bloccare eventuali vecchi link HTTP).
 - **Ordine migrazioni:** installazione fresca da `schema.sql` ⇒ non applicare la cartella migrazioni. Database esistente ⇒ applicare solo le migrazioni nuove nell’ordine documentato; non rieseguire migrazioni vecchie dopo le nuove e non usare l’ordine alfabetico come ordine di dipendenza.
 - **Anomalie residue note:** costi prodotto ancora leggibili via API dai clienti approvati (serve vista/RPC o privilegi di colonna con adeguamento app); backup senza Auth/password, subscription push e file Storage, senza ripristino Supabase automatico/testato; password movimenti magazzino solo protezione interfaccia; documenti/etichette/HACCP da validare con consulente; asset sorgente logo Club duplicato non riferito in `assets/`; handler inline con ID/categorie controllati restano un pattern da sostituire gradualmente con `data-*`/listener.
+
+
+### Nomi e parole sempre interi 02/01/2027 (versione 20270102-parole-intere1)
+- Su segnalazione di Massimo dallo screenshot Dashboard telefono, dove **Gestisci**, **Produzione** e **Aggiorna** si spezzavano a metà parola, è stata aggiunta una regola CSS finale globale per tutta l’app: `word-break:normal`, `hyphens:none`, niente ellipsis/line-clamp e testo che va a capo solo tra parole.
+- Dashboard telefono riorganizzata: **Gestisci ordini** a tutta larghezza; **Produzione** e **Aggiorna** affiancati con spazio sufficiente. A 340 px anche questi pulsanti si impilano.
+- Riorganizzati/ridimensionati header, menu inferiore e Altro, card KPI, azioni rapide, avvisi, liste Clienti, chat, tabelle-card, modali, Produzione, Controlli e QR, Fornitori, Menja Club e HACCP/ASL per larghezze telefono 320–430 px, tablet e desktop, senza scorrimento laterale della pagina.
+- Nomi lunghi restano interi e vanno a capo tra parole dentro la propria cella; nella lista Clienti su telefono email e storico hanno una riga intera. Solo email, URL, codici e messaggi con stringhe senza spazi possono andare a capo dentro la stringa, per restare visibili per intero senza uscire dalla schermata.
+- Stessa regola applicata alle stampe generate. Nessuna migrazione e nessun dato reale modificato.

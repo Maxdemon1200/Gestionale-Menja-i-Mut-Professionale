@@ -4517,7 +4517,7 @@ function printAslFascicolo(mode='completo'){
     header{display:flex;gap:16px;align-items:center;border-bottom:3px solid #b9822e;padding-bottom:12px;margin-bottom:16px}
     header img{width:128px;height:76px;object-fit:contain;background:#000} h1{font-size:20pt;margin:0 0 4px} h2{font-size:14pt;margin:0 0 9px;color:#5b430f}
     .meta{color:#444}.print-section{break-inside:auto;margin:0 0 20px}.print-section>h2{break-after:avoid;border-bottom:1px solid #c9a24b;padding-bottom:5px}
-    table{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:8.6pt} th,td{border:1px solid #aaa;padding:5px 6px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+    table{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:8.6pt} th,td{border:1px solid #aaa;padding:5px 6px;text-align:left;vertical-align:top;overflow-wrap:normal;word-break:normal;hyphens:none}
     th{background:#f3ead2} thead{display:table-header-group} tr{break-inside:avoid} hr{border:0;border-top:1px solid #ddd;margin:5px 0}
     .pill{display:inline-block;border:1px solid #777;border-radius:99px;padding:1px 6px;font-size:8pt;font-weight:700}.pill.green{background:#e4f4e8}.pill.red{background:#fbe3e3}.pill.amber{background:#fff0c9}
     .muted{color:#555}.text-danger{color:#9b1111;font-weight:700}.empty,.empty-print{border:1px dashed #999;padding:10px;color:#444}
@@ -5506,7 +5506,7 @@ async function exportBackup(){
     const sha256=await opsBackupChecksum(exported);
     const fileName='backup-gestionale-menja-i-mut-'+todayISO()+'.json';
     download(fileName,JSON.stringify({
-      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20270101-audit1',
+      exported_at:new Date().toISOString(),app:'Gestionale Menja i Mut',version:'20270102-parole-intere1',
       pagination:'server-range-1000',counts,truncated_tables:[],omitted_tables:omitted,
       complete:!omitted.length,complete_scope:'tabelle applicative del gestionale; esclusi account/password Auth, push_subscriptions e file Storage',excluded_tables:['push_subscriptions'],sha256,state:exported
     },null,2));
@@ -6794,7 +6794,7 @@ async function createInvoiceFromOrder(id){
 async function cancelOwnOrder(id){ if(!confirm('Annullare questo ordine? Sparirà subito dalla tua area.'))return; try{await dbUpdate('orders',id,{status:'annullato'}); removeCancelledOrderFromUi(id); if(HAS_SUPABASE) await loadData(); removeCancelledOrderFromUi(id); toast('Ordine annullato e rimosso.'); render();}catch(e){toast(friendlyError(e));} }
 function printDocument(title,body){
   const w=window.open('','_blank'); if(!w) return toast('Consenti le finestre pop-up per stampare.');
-  w.document.write(`<!doctype html><html lang="it"><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font-family:Arial,sans-serif;color:#111;margin:32px}header{display:flex;gap:18px;align-items:center;border-bottom:3px solid #c9a24b;padding-bottom:14px}img{width:150px;height:90px;object-fit:contain;background:#000}table{width:100%;border-collapse:collapse;margin:18px 0}th,td{border:1px solid #bbb;padding:8px;text-align:left}.muted{color:#555}.big{font-size:22px;font-weight:800}@media print{button{display:none}}</style></head><body><header><img src="${location.origin}${location.pathname.replace(/[^/]*$/,'')}assets/logo-originale.jpg"><div><h1>Menja i Mut — Pizza Lab</h1><p>Base pizza precotta artigianale · Alghero</p></div></header>${body}<p class="muted">Documento generato dal Gestionale Menja i Mut il ${fmtDate(todayISO())}. Verificare dati fiscali/etichetta con consulente prima dell’uso ufficiale.</p><button onclick="print()">Stampa / salva PDF</button></body></html>`);
+  w.document.write(`<!doctype html><html lang="it"><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{font-family:Arial,sans-serif;color:#111;margin:32px}header{display:flex;gap:18px;align-items:center;border-bottom:3px solid #c9a24b;padding-bottom:14px}img{width:150px;height:90px;object-fit:contain;background:#000}table{width:100%;border-collapse:collapse;margin:18px 0}th,td{border:1px solid #bbb;padding:8px;text-align:left;overflow-wrap:normal;word-break:normal;hyphens:none}h1,h2,h3,p,strong,span{overflow-wrap:normal;word-break:normal;hyphens:none}.muted{color:#555}.big{font-size:22px;font-weight:800}@media print{button{display:none}}</style></head><body><header><img src="${location.origin}${location.pathname.replace(/[^/]*$/,'')}assets/logo-originale.jpg"><div><h1>Menja i Mut — Pizza Lab</h1><p>Base pizza precotta artigianale · Alghero</p></div></header>${body}<p class="muted">Documento generato dal Gestionale Menja i Mut il ${fmtDate(todayISO())}. Verificare dati fiscali/etichetta con consulente prima dell’uso ufficiale.</p><button onclick="print()">Stampa / salva PDF</button></body></html>`);
   w.document.close();
 }
 function printOrder(id){ const o=state.orders.find(x=>x.id===id); if(!o||isCancelledOrder(o)){ removeCancelledOrderFromUi(id); return; } const items=state.order_items.filter(i=>i.order_id===id); const lots=state.lot_allocations.filter(a=>a.order_id===id).map(a=>allocationLotCode(a)).join(', ');
