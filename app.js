@@ -2008,11 +2008,8 @@ function openCustomerPrices(){
   </div>`,{modalClass:'customer-prices-modal'});
   updatePushButtons();
 }
-function customerProfileField({name,label,value='',type='text',required=false,full=false,autocomplete='',inputmode='',maxlength=180,hint=''}){
-  return `<label class="${full?'full':''}"><span>${esc(label)}${required?' *':''}</span><input name="${name}" type="${type}" value="${esc(value||'')}" ${required?'required':''} maxlength="${maxlength}" ${autocomplete?`autocomplete="${autocomplete}"`:''} ${inputmode?`inputmode="${inputmode}"`:''}>${hint?`<small class="muted">${esc(hint)}</small>`:''}</label>`;
-}
-function customerProfileReadonlyField(label,value,hint=''){
-  return `<label class="customer-profile-readonly"><span>${esc(label)} 🔒</span><input type="text" value="${esc(value||'—')}" readonly aria-readonly="true" tabindex="-1">${hint?`<small class="muted">${esc(hint)}</small>`:''}</label>`;
+function customerProfileDataItem(label,value,email=false){
+  return `<div><dt>${esc(label)}</dt><dd${email?' class="account-email"':''}>${esc(value||'—')}</dd></div>`;
 }
 function openCustomerProfile(){
   if(isAdmin()) return openMoreMenu();
@@ -2025,35 +2022,25 @@ function openCustomerProfile(){
   const accountMail=accountEmail()||customer.email||'';
   const contactMail=customer.email||profile.contact_email||'';
   const birthDate=customer.birth_date||profile.birth_date||'';
-  const editableFields=isBusiness?[
-    customerProfileField({name:'name',label:'Ragione sociale',value:customer.name||profile.full_name,required:true,full:true,autocomplete:'organization',maxlength:160}),
-    customerProfileField({name:'contact_name',label:'Referente',value:customer.contact_name||'',autocomplete:'name',maxlength:120}),
-    customerProfileField({name:'phone',label:'Telefono',value:customer.phone||profile.phone,type:'tel',required:true,autocomplete:'tel',inputmode:'tel',maxlength:30,hint:'Esempio: 333 1234567 oppure +39 333 1234567.'}),
-    customerProfileField({name:'address',label:'Indirizzo sede',value:customer.address||'',full:true,autocomplete:'street-address',maxlength:220}),
-    customerProfileField({name:'delivery_address',label:'Indirizzo di consegna',value:customer.delivery_address||customer.address||'',full:true,autocomplete:'street-address',maxlength:220,hint:'Se vuoto, useremo l’indirizzo sede.'}),
-    customerProfileField({name:'vat_number',label:'Partita IVA',value:customer.vat_number||'',maxlength:32,autocomplete:'off'}),
-    customerProfileField({name:'fiscal_code',label:'Codice fiscale',value:customer.fiscal_code||'',maxlength:32,autocomplete:'off'}),
-    customerProfileField({name:'sdi_code',label:'Codice SDI',value:customer.sdi_code||'',maxlength:16,autocomplete:'off'}),
-    customerProfileField({name:'pec',label:'PEC',value:customer.pec||'',type:'email',maxlength:180,autocomplete:'email',inputmode:'email',hint:'La PEC aziendale è modificabile; l’email di accesso resta bloccata.'})
-  ]:[
-    customerProfileField({name:'name',label:'Nome e cognome',value:customer.name||profile.full_name,required:true,full:true,autocomplete:'name',maxlength:140}),
-    customerProfileField({name:'phone',label:'Telefono',value:customer.phone||profile.phone,type:'tel',required:true,autocomplete:'tel',inputmode:'tel',maxlength:30,hint:'Esempio: 333 1234567 oppure +39 333 1234567.'}),
-    customerProfileField({name:'address',label:'Indirizzo',value:customer.address||customer.delivery_address||'',full:true,autocomplete:'street-address',maxlength:220}),
-    customerProfileField({name:'fiscal_code',label:'Codice fiscale (facoltativo)',value:customer.fiscal_code||'',maxlength:32,autocomplete:'off'})
+  const dataItems=[
+    customerProfileDataItem('Tipo cliente',accountRole()),
+    customerProfileDataItem('Email di accesso',accountMail,true),
+    ...(contactMail&&contactMail.toLowerCase()!==accountMail.toLowerCase()?[customerProfileDataItem('Email di contatto',contactMail,true)]:[]),
+    ...(isBusiness&&customer.contact_name?[customerProfileDataItem('Referente',customer.contact_name)]:[]),
+    customerProfileDataItem('Telefono',customer.phone||profile.phone),
+    ...(!isBusiness?[customerProfileDataItem('Data di nascita',birthDate?fmtDate(birthDate):'—')]:[]),
+    customerProfileDataItem(isBusiness?'Indirizzo sede':'Indirizzo',customer.address||customer.delivery_address),
+    ...(isBusiness?[customerProfileDataItem('Indirizzo di consegna',customer.delivery_address||customer.address)]:[]),
+    ...(isBusiness&&customer.vat_number?[customerProfileDataItem('Partita IVA',customer.vat_number)]:[]),
+    ...(customer.fiscal_code?[customerProfileDataItem('Codice fiscale',customer.fiscal_code)]:[]),
+    ...(isBusiness&&customer.sdi_code?[customerProfileDataItem('Codice SDI',customer.sdi_code)]:[]),
+    ...(isBusiness&&customer.pec?[customerProfileDataItem('PEC',customer.pec,true)]:[]),
+    ...(privateCustomer?[customerProfileDataItem('Punti Fidelity',fidelity.balance+' punti'),customerProfileDataItem('Menja Club',clubStatus==='active'?'Attivo fino al '+fmtDate(club.expires_at):clubStatus==='requested'?'Richiesta in attesa':clubStatus==='expired'?'Scaduto':'Non attivo')]:[])
   ];
   openModal('Il mio profilo',`<div class="customer-profile-sheet">
     <div class="customer-profile-head"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong><span>${esc(accountRole())}</span>${accountMail?`<span class="account-email">${esc(accountMail)}</span>`:''}</div>${privateCustomer&&clubStatus==='active'?menjaClubLogo('club-logo club-logo-profile',''):''}</div>
-    ${privateCustomer?`<div class="customer-profile-summary"><div><span>Punti Fidelity</span><strong>${fidelity.balance} punti</strong></div><div><span>Menja Club</span><strong>${clubStatus==='active'?'Attivo fino al '+esc(fmtDate(club.expires_at)):clubStatus==='requested'?'Richiesta in attesa':clubStatus==='expired'?'Scaduto':'Non attivo'}</strong></div></div>`:''}
-    <form id="customerProfileForm" class="form-grid customer-profile-form" novalidate>
-      <div class="notice full"><strong>Puoi modificare i tuoi dati.</strong> Email${isBusiness?'':' e data di nascita'} non sono modificabili da qui: per correggerle scrivici in chat. Tipo cliente, approvazione e prezzi personalizzati restano gestiti da Menja i Mut.</div>
-      <div class="notice error full" id="customerProfileError" role="alert" hidden></div>
-      ${customerProfileReadonlyField('Tipo cliente',accountRole(),'Non modificabile dal cliente.')}
-      ${customerProfileReadonlyField('Email di accesso',accountMail,'Non modificabile dal cliente.')}
-      ${contactMail&&contactMail.toLowerCase()!==accountMail.toLowerCase()?customerProfileReadonlyField('Email di contatto',contactMail,'Non modificabile dal cliente.'):''}
-      ${!isBusiness?customerProfileReadonlyField('Data di nascita',birthDate?fmtDate(birthDate):'—','Non modificabile dal cliente: serve per Fidelity, Menja Club e buono compleanno.'):''}
-      ${editableFields.join('')}
-      <div class="full customer-profile-save-actions"><button type="submit" class="primary big-btn">Salva modifiche</button><button type="button" onclick="openCustomerProfile()">Annulla modifiche</button></div>
-    </form>
+    <div class="notice"><strong>Dati in sola lettura.</strong> Per correggere i dati del profilo scrivici in chat.</div>
+    <dl class="customer-profile-data">${dataItems.join('')}</dl>
     <div class="customer-profile-actions">
       <button type="button" onclick="closeModal();go('dashboard')">${navIcon('dashboard')}<span>Home · tutte le icone</span></button>
       <button type="button" onclick="closeModal();go('orders')">${navIcon('orders')}<span>I miei ordini</span></button>
@@ -2064,68 +2051,6 @@ function openCustomerProfile(){
     ${logoutButton('logout-btn logout-btn-large')}
   </div>`,{modalClass:'customer-profile-modal'});
   updatePushButtons();
-  const form=document.getElementById('customerProfileForm');
-  if(form) form.onsubmit=saveCustomerProfile;
-}
-async function saveCustomerProfile(event){
-  event.preventDefault();
-  const form=event.currentTarget;
-  const errorBox=document.getElementById('customerProfileError');
-  const submit=form.querySelector('button[type="submit"]');
-  const fail=message=>{ if(errorBox){errorBox.textContent=message;errorBox.hidden=false;errorBox.scrollIntoView({behavior:'smooth',block:'center'});} toast(message); };
-  if(submit?.disabled) return;
-  const customer=myCustomer();
-  if(!customer) return fail('Scheda cliente non collegata: scrivici in chat per sistemarla.');
-  const isBusiness=customer.type==='azienda';
-  const raw=Object.fromEntries(new FormData(form));
-  const clean=value=>String(value||'').trim().replace(/\s+/g,' ');
-  const values={
-    name:clean(raw.name), contact_name:isBusiness?clean(raw.contact_name):clean(raw.name),
-    phone:clean(raw.phone), address:clean(raw.address),
-    delivery_address:isBusiness?(clean(raw.delivery_address)||clean(raw.address)):clean(raw.address),
-    vat_number:isBusiness?clean(raw.vat_number).toUpperCase():'',
-    fiscal_code:clean(raw.fiscal_code).toUpperCase(),
-    sdi_code:isBusiness?clean(raw.sdi_code).toUpperCase():'',
-    pec:isBusiness?clean(raw.pec).toLowerCase():''
-  };
-  if(values.name.length<2) return fail(isBusiness?'Inserisci la ragione sociale.':'Inserisci nome e cognome.');
-  if(!isValidCustomerPhone(values.phone)) return fail('Inserisci un numero di telefono valido. Esempio: 333 1234567 oppure +39 333 1234567.');
-  if(values.vat_number&&!/^[A-Z0-9]{5,32}$/.test(values.vat_number)) return fail('Controlla la partita IVA: usa solo lettere e numeri, senza spazi.');
-  if(values.fiscal_code&&!/^[A-Z0-9]{5,32}$/.test(values.fiscal_code)) return fail('Controlla il codice fiscale: usa solo lettere e numeri, senza spazi.');
-  if(values.sdi_code&&!/^[A-Z0-9]{6,7}$/.test(values.sdi_code)) return fail('Il codice SDI deve avere 6 o 7 caratteri, solo lettere e numeri.');
-  if(values.pec&&!isValidCustomerEmail(values.pec)) return fail('Inserisci un indirizzo PEC valido oppure lascia il campo vuoto.');
-  const originalText=submit?.textContent;
-  if(submit){submit.disabled=true;submit.textContent='Salvataggio…';}
-  if(errorBox) errorBox.hidden=true;
-  try{
-    if(HAS_SUPABASE){
-      const {data,error}=await sb.rpc('update_my_customer_profile',{
-        p_name:values.name,p_contact_name:values.contact_name||null,p_phone:values.phone,
-        p_address:values.address||null,p_delivery_address:values.delivery_address||null,
-        p_vat_number:values.vat_number||null,p_fiscal_code:values.fiscal_code||null,
-        p_sdi_code:values.sdi_code||null,p_pec:values.pec||null
-      });
-      if(error){
-        if(/update_my_customer_profile|function.*does not exist|schema cache/i.test(error.message||'')) throw new Error('Aggiornamento profilo non ancora attivo sul database: avvisa Menja i Mut.');
-        throw error;
-      }
-      await loadData();
-      toast(data?.changed?'Profilo aggiornato. Menja i Mut ha ricevuto la notifica.':'Nessuna modifica da salvare.');
-    }else{
-      const before={...customer};
-      Object.assign(customer,values);
-      Object.assign(profile,{full_name:values.name,phone:values.phone,delivery_address:values.delivery_address,vat_number:values.vat_number});
-      const changed=['name','contact_name','phone','address','delivery_address','vat_number','fiscal_code','sdi_code','pec'].filter(key=>String(before[key]||'')!==String(values[key]||''));
-      if(changed.length) state.notifications.push({id:uid(),recipient_role:'admin',recipient_customer_id:customer.id,title:'Profilo cliente aggiornato',body:values.name+' ha aggiornato: '+changed.join(', ')+'.',link_section:'customers',created_at:new Date().toISOString(),read_at:null});
-      saveDemo();
-      toast(changed.length?'Profilo aggiornato. Menja i Mut ha ricevuto la notifica.':'Nessuna modifica da salvare.');
-    }
-    render();
-    openCustomerProfile();
-  }catch(err){
-    fail(friendlyError(err));
-    if(submit){submit.disabled=false;submit.textContent=originalText||'Salva modifiche';}
-  }
 }
 
 async function refreshDashboardNow(){
