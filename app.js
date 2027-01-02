@@ -1689,10 +1689,20 @@ function initials(){
   return name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'M';
 }
 function mobilePrimaryItems(items){
-  const wanted=isAdmin()?['dashboard','orders','production','chat']:['dashboard','new-order','orders','chat'];
+  const wanted=['dashboard','orders','production','chat'];
   return wanted.map(id=>items.find(i=>i[0]===id)).filter(Boolean);
 }
+function customerSectionNav(){
+  if(isAdmin()||section==='dashboard') return '';
+  return `<nav class="customer-section-nav" aria-label="Torna alla home o apri le funzioni principali">
+    <button type="button" class="customer-home-back" onclick="go('dashboard')" aria-label="Torna alla home con tutte le icone"><span aria-hidden="true">‹</span>${navIcon('dashboard')}<strong>Home</strong></button>
+    <button type="button" class="${section==='new-order'?'active':''}" onclick="go('new-order')" ${section==='new-order'?'aria-current="page"':''}>${navIcon('new-order')}<span>Ordina</span></button>
+    <button type="button" class="${section==='chat'?'active':''}" onclick="go('chat')" ${section==='chat'?'aria-current="page"':''}>${navIcon('chat')}<span>Chat</span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button>
+    <button type="button" onclick="openCustomerProfile()">${navIcon('profile')}<span>Profilo</span></button>
+  </nav>`;
+}
 function bottomNav(items){
+  if(!isAdmin()) return '';
   const primary=mobilePrimaryItems(items);
   const inPrimary=primary.some(i=>i[0]===section);
   return `<nav class="bottom-nav" aria-label="Navigazione principale">${primary.map(([id,label])=>`<button data-section="${id}" class="${section===id?'active':''}" ${section===id?'aria-current="page"':''}>${navIcon(id)}<span>${shortNavLabel(id,label)}</span>${navBadge(id)?`<span class="badge">${navBadge(id)}</span>`:''}</button>`).join('')}<button class="${!inPrimary?'active':''}" onclick="openMoreMenu()" aria-haspopup="dialog">${navIcon('more')}<span>Altro</span>${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button></nav>`;
@@ -1724,6 +1734,8 @@ function render(){
     <div class="row"><button class="primary" onclick="refresh()">Controlla approvazione</button><button onclick="enableNotifications()"><span data-push-label>Attiva notifiche push</span></button>${logoutButton('logout-btn')}</div><p class="muted">Attiva le push ora: ti avviseremo quando l’account sarà approvato.</p><p class="muted">Se sei stato appena approvato, premi “Controlla approvazione” senza registrarti di nuovo.</p></section></main>`; return;
   }
   if(!isAdmin()&&myCustomer()&&myCustomer().active===false){ app.innerHTML=`<main class="auth-wrap"><section class="auth-card"><div class="auth-hero"><img class="logo" src="assets/logo-originale.jpg" alt="Logo Menja i Mut"><span class="eyebrow">Account disattivato</span><h1>Area cliente non attiva</h1></div><p class="muted">Il tuo account è stato disattivato da Menja i Mut: non puoi ordinare o chattare finché non viene riattivato.</p><div class="row">${logoutButton('logout-btn')}</div></section></main>`; return; }
+  document.body.classList.toggle('customer-no-bottom-nav',!isAdmin());
+  document.body.classList.toggle('admin-has-bottom-nav',isAdmin());
   const items=navItems();
   const allowedSections=new Set([...items.map(i=>i[0]),...(isAdmin()?['new-order']:[])]);
   if(!allowedSections.has(section)) section='dashboard';
@@ -1739,10 +1751,11 @@ function render(){
     </aside>
     <main class="main">
       <header class="app-header"><button class="app-brand" onclick="go('dashboard')" aria-label="Vai alla home"><img src="assets/logo-originale.jpg" alt=""><span><strong>Menja i Mut</strong><small>${isAdmin()?'Pizza Lab · Admin':esc(myCustomer()?.type==='azienda'?'Area azienda':'Area privata')}</small></span></button>
-      <div class="app-header-actions"><span class="online-dot" title="Area sicura attiva" aria-label="Area sicura attiva"></span><button class="icon-btn" onclick="showNotifications()" aria-label="Apri notifiche">${navIcon('notifications')}${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button>${logoutButton('logout-btn logout-btn-header','Esci')}<button class="avatar-btn" onclick="openMoreMenu()" aria-label="Apri profilo e menu Altro"><span class="avatar">${esc(initials())}</span></button></div></header>
+      <div class="app-header-actions"><span class="online-dot" title="Area sicura attiva" aria-label="Area sicura attiva"></span><button class="icon-btn" onclick="showNotifications()" aria-label="Apri notifiche">${navIcon('notifications')}${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button>${logoutButton('logout-btn logout-btn-header','Esci')}<button class="avatar-btn" onclick="${isAdmin()?'openMoreMenu()':'openCustomerProfile()'}" aria-label="${isAdmin()?'Apri profilo e menu Altro':'Apri il mio profilo'}"><span class="avatar">${esc(initials())}</span></button></div></header>
       <div class="topbar ${!isAdmin()&&section==='dashboard'?'customer-home-topbar':''}"><div><h1>${esc(items.find(i=>i[0]===section)?.[1]||(section==='new-order'?'Nuovo ordine':'Gestionale'))}</h1>
       <p>${isAdmin()?'Controllo completo di Menja i Mut':'Vedi solo ordini, consegne, fatture e chat della tua area'}</p></div>
       <div class="row desktop-actions"><button class="pill" onclick="showNotifications()" aria-label="Apri notifiche">${unreadNotifications()} notifiche</button><button onclick="refresh()">Aggiorna</button></div></div>
+      ${customerSectionNav()}
       ${dataLoadError?`<div class="notice error" role="alert" style="margin-bottom:14px"><strong>Aggiornamento non riuscito.</strong> ${esc(dataLoadError)} <button class="small" onclick="refresh()">Riprova aggiornamento</button></div>`:``}${isAdmin()&&dataTruncatedTables.length&&['dashboard','backup'].includes(section)?`<div class="notice" role="status" style="margin-bottom:14px"><strong>Nessuna azione necessaria:</strong> alcuni elenchi molto lunghi sono mostrati a pagine per restare veloci. I totali Dashboard arrivano dal server e non sono tagliati.</div>`:``}<div id="content">${renderSection()}</div>
     </main>${bottomNav(items)}</div>`;
   restoreSidebarScroll();
@@ -1990,7 +2003,7 @@ function openCustomerPrices(){
       <div>${navIcon('products')}<div><strong>${esc(product.name)}</strong><span>${esc(product.format||'Base precotta')}${product.weight_g?' · '+esc(product.weight_g)+' g':''}</span>${price.hasCustom?'<span class="pill green">Il tuo prezzo personalizzato</span>':''}</div></div>
       <div class="customer-price-value"><strong>${euro(price.unit)}${priceVatSuffix(customer)}</strong><span>a base</span></div>
     </article>`;}).join(''):emptyState('Catalogo in preparazione','Le basi disponibili appariranno qui appena attive.','','')}
-    <button type="button" class="primary big-btn customer-price-order" onclick="closeModal();go('new-order')">Ordina le basi</button>
+    <div class="customer-modal-home-actions"><button type="button" onclick="closeModal();go('dashboard')">${navIcon('dashboard')}<span>Home</span></button><button type="button" class="primary big-btn customer-price-order" onclick="closeModal();go('new-order')">Ordina le basi</button></div>
   </div>`,{modalClass:'customer-prices-modal'});
   updatePushButtons();
 }
@@ -2011,6 +2024,7 @@ function openCustomerProfile(){
     <div class="customer-profile-head"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong><span>${esc(accountRole())}</span>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}</div>${privateCustomer&&clubStatus==='active'?menjaClubLogo('club-logo club-logo-profile',''):''}</div>
     <dl class="customer-profile-data">${rows.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
     <div class="customer-profile-actions">
+      <button type="button" onclick="closeModal();go('dashboard')">${navIcon('dashboard')}<span>Home · tutte le icone</span></button>
       <button type="button" onclick="closeModal();go('orders')">${navIcon('orders')}<span>I miei ordini</span></button>
       <button type="button" onclick="closeModal();go('chat')">${navIcon('chat')}<span>Chat con noi</span></button>
       <button type="button" onclick="closeModal();showNotifications()">${navIcon('notifications')}<span>Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</span></button>

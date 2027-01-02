@@ -1975,3 +1975,45 @@ body select{width:100%;height:auto;white-space:normal;text-overflow:clip;padding
   .customer-home-icon-label{font-size:.67rem}.customer-home-icon-sub{font-size:.59rem}
 }
 @media(prefers-reduced-motion:reduce){.customer-home-icon .app-icon,.club-logo-home-icon{transition:none}.customer-home-icon:active .app-icon,.customer-home-icon:active .club-logo-home-icon{transform:none}}
+
+
+/* ===== Cliente senza barra inferiore (20270102-cliente-senza-barra1) =====
+   Le icone complete sono nella home: ai clienti niente bottom navigation.
+   Nelle sezioni resta una riga evidente Home + scorciatoie; l'admin conserva
+   la sua barra mobile. */
+.customer-section-nav{display:flex;align-items:stretch;gap:9px;margin:0 0 16px;min-width:0;max-width:100%}
+.customer-section-nav button{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;min-height:54px;padding:7px 13px;border:1px solid rgba(247,223,159,.28);border-radius:18px;background:linear-gradient(155deg,rgba(43,33,17,.92),rgba(16,15,12,.96));color:var(--cream);font-weight:900;line-height:1.15;overflow-wrap:normal;word-break:normal;hyphens:none}
+.customer-section-nav button .app-icon{--icon-size:38px;flex:0 0 auto}
+.customer-section-nav button.active{border-color:rgba(247,223,159,.72);background:linear-gradient(155deg,rgba(247,223,159,.28),rgba(43,33,17,.96));color:#fff3d6}
+.customer-section-nav .badge{position:absolute;top:-7px;right:-5px;z-index:2}
+.customer-section-nav .customer-home-back{flex:1 1 auto;justify-content:flex-start;padding-inline:15px;border-color:rgba(247,223,159,.62);background:linear-gradient(145deg,#f7df9f,#c9a24b);color:#241a08;box-shadow:0 14px 32px rgba(201,162,75,.28)}
+.customer-section-nav .customer-home-back>span:first-child{font-size:1.65rem;line-height:1}
+.customer-section-nav .customer-home-back strong{font-size:1.05rem}
+.customer-modal-home-actions{display:grid;grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr);gap:10px}
+.customer-modal-home-actions>button:first-child{display:flex;align-items:center;justify-content:center;gap:9px;min-height:56px}
+.customer-modal-home-actions>button:first-child .app-icon{--icon-size:40px}
+@media(max-width:860px){
+  .customer-app .main{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+  .customer-app .form-actions{bottom:calc(12px + env(safe-area-inset-bottom))}
+  body.customer-no-bottom-nav .toast{bottom:calc(18px + env(safe-area-inset-bottom))}
+  .customer-app .chat-layout{height:calc(100dvh - 306px);min-height:400px}
+  .customer-section-nav{position:sticky;top:calc(86px + env(safe-area-inset-top));z-index:50;padding:7px;border:1px solid rgba(247,223,159,.24);border-radius:23px;background:rgba(15,13,10,.9);backdrop-filter:blur(18px) saturate(1.25);box-shadow:0 18px 42px rgba(0,0,0,.42)}
+  .customer-section-nav button{min-height:52px;padding-inline:9px;border-radius:16px}
+}
+@media(max-width:430px){
+  .customer-section-nav{gap:6px;padding:6px}
+  .customer-section-nav button{gap:5px;padding-inline:6px;font-size:.82rem}
+  .customer-section-nav button .app-icon{--icon-size:34px}
+  .customer-section-nav .customer-home-back{padding-inline:10px}
+  .customer-modal-home-actions{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:360px){
+  .customer-section-nav button{font-size:.76rem;padding-inline:4px}
+  .customer-section-nav button .app-icon{--icon-size:31px}
+  .customer-section-nav .customer-home-back strong{font-size:.96rem}
+}
+@media(max-width:320px){
+  .customer-section-nav{gap:4px}
+  .customer-section-nav button{gap:3px;font-size:.7rem}
+  .customer-section-nav button .app-icon{--icon-size:28px}
+}
