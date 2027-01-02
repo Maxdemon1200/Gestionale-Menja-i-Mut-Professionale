@@ -1886,9 +1886,6 @@ body select{width:100%;height:auto;white-space:normal;text-overflow:clip;padding
 .club-logo-summary img{width:100%;height:100%;object-fit:contain}
 .customer-home-progress{display:block;height:8px;margin-top:8px;border-radius:999px;background:rgba(0,0,0,.28);overflow:hidden}
 .customer-home-progress>span{display:block;height:100%;border-radius:inherit;background:#fff}
-.customer-home-facts{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}
-.customer-home-facts span{flex:1 1 170px;min-width:0;padding:10px 13px;border:1px solid rgba(247,223,159,.2);border-radius:16px;background:rgba(255,255,255,.055);color:var(--muted2);line-height:1.3;overflow-wrap:normal;word-break:normal;hyphens:none}
-.customer-home-facts strong{color:var(--cream)}
 .customer-home-apps{border:1px solid rgba(247,223,159,.24);border-radius:34px;padding:clamp(18px,3vw,28px);background:linear-gradient(155deg,rgba(43,33,17,.92),rgba(14,13,11,.97) 62%);box-shadow:0 24px 60px rgba(0,0,0,.34),inset 0 1px 0 rgba(255,255,255,.09)}
 .customer-home-apps-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:20px}
 .customer-home-apps-head h2{margin:2px 0 0;font-size:clamp(1.35rem,3.6vw,2rem);line-height:1.15}
@@ -1977,7 +1974,7 @@ body select{width:100%;height:auto;white-space:normal;text-overflow:clip;padding
 @media(prefers-reduced-motion:reduce){.customer-home-icon .app-icon,.club-logo-home-icon{transition:none}.customer-home-icon:active .app-icon,.customer-home-icon:active .club-logo-home-icon{transform:none}}
 
 
-/* ===== Cliente senza barra inferiore (20270102-cliente-senza-barra1) =====
+/* ===== Cliente senza barra inferiore (20270102-home-cliente-pulita1) =====
    Le icone complete sono nella home: ai clienti niente bottom navigation.
    Nelle sezioni resta una riga evidente Home + scorciatoie; l'admin conserva
    la sua barra mobile. */

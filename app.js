@@ -1998,7 +1998,7 @@ function openCustomerPrices(){
   const customer=myCustomer();
   const products=sortedProducts(true);
   openModal('Basi e prezzi',`<div class="customer-price-list">
-    <p class="notice"><strong>${customer?.type==='azienda'?'Prezzi aziende':'Prezzi privati'}:</strong> ${customer?.type==='azienda'?'ordine minimo 50 basi, consegna':'ordine minimo 2 basi, ritiro in sede'}. La Classica è sempre la prima.</p>
+    <p class="notice"><strong>${customer?.type==='azienda'?'Prezzi aziende':'Prezzi privati'}:</strong> ${customer?.type==='azienda'?'ordine minimo 50 basi, consegna':'ordine minimo 2 basi, ritiro in sede'}. La Classica è sempre la prima. Condire e infornare a 220–250°C per 4–8 minuti.</p>
     ${products.length?products.map(product=>{const price=effectivePrice(customer,product);return `<article class="customer-price-card">
       <div>${navIcon('products')}<div><strong>${esc(product.name)}</strong><span>${esc(product.format||'Base precotta')}${product.weight_g?' · '+esc(product.weight_g)+' g':''}</span>${price.hasCustom?'<span class="pill green">Il tuo prezzo personalizzato</span>':''}</div></div>
       <div class="customer-price-value"><strong>${euro(price.unit)}${priceVatSuffix(customer)}</strong><span>a base</span></div>
@@ -2120,7 +2120,6 @@ function viewDashboard(){
           <span class="customer-summary-label">Da pagare</span><strong>${euro(unpaidSummary.residual)}</strong><span>${unpaidSummary.openCount?unpaidSummary.openCount+' ordini da saldare':'saldo in regola'}</span>
         </button>
       </div>
-      <div class="customer-home-facts"><span><strong>${esc(heroProduct?.format||'Ø 30 cm')}</strong> ${esc(heroProduct?.name||'base classica')}</span><span><strong>${euro(heroPrice.unit)}${customer?.type==='azienda'?' + IVA':''}</strong> ${heroPrice.hasCustom?'tuo prezzo · ':''}${customer?.type==='azienda'?'minimo 50 · consegna':'minimo 2 · ritiro'}</span><span><strong>4–8 min</strong> in forno</span></div>
     </section>
     <section class="customer-home-apps" aria-label="Accesso immediato alle funzioni">
       <div class="customer-home-apps-head"><div><span class="eyebrow">Tocca un’icona</span><h2>Tutto subito, senza cercare</h2></div>${unreadNotifications()?`<button type="button" class="pill" onclick="showNotifications()">${unreadNotifications()} notifiche nuove</button>`:''}</div>
