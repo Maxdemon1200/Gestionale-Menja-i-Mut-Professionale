@@ -1695,10 +1695,10 @@ function mobilePrimaryItems(items){
 function customerSectionNav(){
   if(isAdmin()||section==='dashboard') return '';
   return `<nav class="customer-section-nav" aria-label="Torna alla home o apri le funzioni principali">
-    <button type="button" class="customer-home-back" onclick="go('dashboard')" aria-label="Torna alla home con tutte le icone"><span aria-hidden="true">‹</span>${navIcon('dashboard')}<strong>Home</strong></button>
-    <button type="button" class="${section==='new-order'?'active':''}" onclick="go('new-order')" ${section==='new-order'?'aria-current="page"':''}>${navIcon('new-order')}<span>Ordina</span></button>
-    <button type="button" class="${section==='chat'?'active':''}" onclick="go('chat')" ${section==='chat'?'aria-current="page"':''}>${navIcon('chat')}<span>Chat</span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button>
-    <button type="button" onclick="openCustomerProfile()">${navIcon('profile')}<span>Profilo</span></button>
+    <button type="button" class="customer-home-back" onclick="go('dashboard')" aria-label="Torna alla home con tutte le icone">${navIcon('dashboard')}<span class="customer-section-nav-label">Home</span></button>
+    <button type="button" class="${section==='new-order'?'active':''}" onclick="go('new-order')" ${section==='new-order'?'aria-current="page"':''}>${navIcon('new-order')}<span class="customer-section-nav-label">Ordina</span></button>
+    <button type="button" class="${section==='chat'?'active':''}" onclick="go('chat')" ${section==='chat'?'aria-current="page"':''}>${navIcon('chat')}<span class="customer-section-nav-label">Chat</span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button>
+    <button type="button" onclick="openCustomerProfile()">${navIcon('profile')}<span class="customer-section-nav-label">Profilo</span></button>
   </nav>`;
 }
 function bottomNav(items){

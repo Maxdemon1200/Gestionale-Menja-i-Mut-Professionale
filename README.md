@@ -489,7 +489,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache corrente: `20270102-home-cliente-pulita1` (la sezione Web Push è stata introdotta in una versione precedente).
+Versione frontend/cache corrente: `20270102-barra-cliente-apple1` (la sezione Web Push è stata introdotta in una versione precedente).
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -920,3 +920,5 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - **Cliente senza barra inferiore (versione 20270102-cliente-senza-barra1):** su richiesta di Massimo, rimossa la bottom navigation per clienti privati e aziende, perché tutte le icone principali sono già nella home cliente stile iPhone. L'amministratore conserva la barra mobile. In ogni sezione cliente diversa dalla home compare in alto una riga evidente con **‹ Home** a tutta evidenza e scorciatoie Ordina, Chat con badge messaggi non letti e Profilo; header conserva notifiche con badge, Esci e avatar che per il cliente apre direttamente il profilo. Anche Basi e prezzi e Profilo hanno azione Home. Recupero spazio inferiore su telefono: padding pagina, azioni form, toast/chat e safe-area non riservano più spazio alla barra rimossa. Nessuna migrazione e nessun dato reale modificato.
 
 - **Home cliente più pulita (versione 20270102-home-cliente-pulita1):** su richiesta di Massimo, rimosse dalla home cliente le tre righe informative sotto i widget (formato/Classica, prezzo con minimo e ritiro/consegna, 4–8 minuti in forno), ritenute inutili nella prima pagina. Le informazioni restano disponibili in **Basi e prezzi** (formato, prezzo effettivo, minimo, ritiro/consegna e cottura 4–8 minuti a 220–250°C) e nella schermata **Ordina basi**. Nessuna migrazione e nessun dato reale modificato.
+
+- **Barra scorciatoie cliente stile Apple (versione 20270102-barra-cliente-apple1):** su segnalazione di Massimo dallo screenshot Fidelity, la riga Home / Ordina / Chat / Profilo nelle sezioni cliente è stata rifatta come dock premium stile Apple: quattro colonne sempre uguali su telefono 320–430 px, tablet e desktop, icona grande sopra e scritta intera sotto, senza tagli, overflow o parole spezzate. Home resta dorata ed evidente, la sezione attiva è evidenziata e il badge Chat resta dentro il pulsante senza essere tagliato. Nessuna migrazione e nessun dato reale modificato.
