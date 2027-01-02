@@ -662,7 +662,7 @@ function clubToppingDetail(id){
 function clubToppingsCustomerSection(customerId){
   const active=clubToppingIsActiveMember(customerId);
   if(!active){
-    return `<section class="section club-toppings-locked"><div class="section-head"><div><span class="eyebrow">Solo Menja Club</span><h2>🍕 Menu di ispirazione ai condimenti</h2><p class="muted">Idee e ricette da ispirarsi o copiare a casa. <strong>Non è un menu acquistabile:</strong> i condimenti non si ordinano e non hanno prezzo.</p></div><span class="pill">🔒 Riservato ai soci</span></div>
+    return `<section class="section club-toppings-locked" id="club-inspiration-home-target"><div class="section-head"><div><span class="eyebrow">Solo Menja Club</span><h2>🍕 Menu di ispirazione ai condimenti</h2><p class="muted">Idee e ricette da ispirarsi o copiare a casa. <strong>Non è un menu acquistabile:</strong> i condimenti non si ordinano e non hanno prezzo.</p></div><span class="pill">🔒 Riservato ai soci</span></div>
       <div class="club-topping-blur" aria-hidden="true">${[1,2,3].map(()=>'<article><div>🍕</div><span></span><span></span></article>').join('')}</div>
       <p><strong>Nelle regole del Menja Club è incluso anche il diritto al nostro menu di ispirazione ai condimenti:</strong> aderendo e con iscrizione attiva potrai vedere ricette da copiare a casa, oltre a base gratis, punti doppi e buono compleanno. I condimenti mostrati non sono acquistabili né ordinabili. La Fidelity gratuita da sola non include il menu; richieste in attesa o iscrizioni scadute non danno accesso.</p></section>`;
   }
@@ -670,7 +670,7 @@ function clubToppingsCustomerSection(customerId){
   const categories=['Tutte',...new Set(rows.map(t=>t.category||'Altre'))];
   if(!categories.includes(clubToppingCategory)) clubToppingCategory='Tutte';
   const visible=clubToppingCategory==='Tutte'?rows:rows.filter(t=>(t.category||'Altre')===clubToppingCategory);
-  return `<section class="section club-toppings-section"><div class="section-head"><div><span class="eyebrow">Menja Club attivo</span><h2>🍕 Menu di ispirazione ai condimenti</h2><p class="muted">È un diritto incluso nel tuo Menja Club attivo. <strong>Non è acquistabile né ordinabile:</strong> scegli un’idea, ispirati o copia ingredienti, dosi e preparazione e realizza la pizza a casa.</p></div><span class="pill green">${rows.length} idee</span></div>
+  return `<section class="section club-toppings-section" id="club-inspiration-home-target"><div class="section-head"><div><span class="eyebrow">Menja Club attivo</span><h2>🍕 Menu di ispirazione ai condimenti</h2><p class="muted">È un diritto incluso nel tuo Menja Club attivo. <strong>Non è acquistabile né ordinabile:</strong> scegli un’idea, ispirati o copia ingredienti, dosi e preparazione e realizza la pizza a casa.</p></div><span class="pill green">${rows.length} idee</span></div>
     ${clubToppingsMigrationMissing?'<div class="notice error">Menu di ispirazione ai condimenti in attivazione tecnica.</div>':rows.length?`<div class="club-topping-filters">${categories.map(c=>`<button type="button" class="${c===clubToppingCategory?'primary':''}" onclick="clubToppingCategory='${esc(c)}';render()">${esc(c)}</button>`).join('')}</div><div class="club-toppings-grid">${visible.map(t=>clubToppingCardHtml(t)).join('')}</div>`:emptyState('Menu di ispirazione in preparazione','Massimo sta preparando le prime ricette di condimento da copiare a casa per i soci Menja Club. Non saranno acquistabili né ordinabili.','','')}
   </section>`;
 }
@@ -1740,7 +1740,7 @@ function render(){
     <main class="main">
       <header class="app-header"><button class="app-brand" onclick="go('dashboard')" aria-label="Vai alla home"><img src="assets/logo-originale.jpg" alt=""><span><strong>Menja i Mut</strong><small>${isAdmin()?'Pizza Lab · Admin':esc(myCustomer()?.type==='azienda'?'Area azienda':'Area privata')}</small></span></button>
       <div class="app-header-actions"><span class="online-dot" title="Area sicura attiva" aria-label="Area sicura attiva"></span><button class="icon-btn" onclick="showNotifications()" aria-label="Apri notifiche">${navIcon('notifications')}${unreadNotifications()?`<span class="badge">${unreadNotifications()}</span>`:''}</button>${logoutButton('logout-btn logout-btn-header','Esci')}<button class="avatar-btn" onclick="openMoreMenu()" aria-label="Apri profilo e menu Altro"><span class="avatar">${esc(initials())}</span></button></div></header>
-      <div class="topbar"><div><h1>${esc(items.find(i=>i[0]===section)?.[1]||(section==='new-order'?'Nuovo ordine':'Gestionale'))}</h1>
+      <div class="topbar ${!isAdmin()&&section==='dashboard'?'customer-home-topbar':''}"><div><h1>${esc(items.find(i=>i[0]===section)?.[1]||(section==='new-order'?'Nuovo ordine':'Gestionale'))}</h1>
       <p>${isAdmin()?'Controllo completo di Menja i Mut':'Vedi solo ordini, consegne, fatture e chat della tua area'}</p></div>
       <div class="row desktop-actions"><button class="pill" onclick="showNotifications()" aria-label="Apri notifiche">${unreadNotifications()} notifiche</button><button onclick="refresh()">Aggiorna</button></div></div>
       ${dataLoadError?`<div class="notice error" role="alert" style="margin-bottom:14px"><strong>Aggiornamento non riuscito.</strong> ${esc(dataLoadError)} <button class="small" onclick="refresh()">Riprova aggiornamento</button></div>`:``}${isAdmin()&&dataTruncatedTables.length&&['dashboard','backup'].includes(section)?`<div class="notice" role="status" style="margin-bottom:14px"><strong>Nessuna azione necessaria:</strong> alcuni elenchi molto lunghi sono mostrati a pagine per restare veloci. I totali Dashboard arrivano dal server e non sono tagliati.</div>`:``}<div id="content">${renderSection()}</div>
@@ -1830,6 +1830,10 @@ function navIcon(id){
     notifications:'<path d="M18 16.2v-5.1a6 6 0 1 0-12 0v5.1L4.3 19h15.4z"/><path d="M10 20.2a2.25 2.25 0 0 0 4 0"/><circle class="icon-fill" cx="17.8" cy="5.2" r="2.15"/>',
     settings:'<circle cx="12" cy="12" r="3.15"/><path d="M12 3.4v2.6M12 18v2.6M3.4 12H6M18 12h2.6M5.9 5.9l1.85 1.85M16.25 16.25l1.85 1.85M18.1 5.9l-1.85 1.85M7.75 16.25 5.9 18.1"/>',
     logout:'<path d="M14.5 4.5h3.2a2.3 2.3 0 0 1 2.3 2.3v10.4a2.3 2.3 0 0 1-2.3 2.3h-3.2"/><path d="M10.8 16.8 15.6 12l-4.8-4.8M15.2 12H4"/>',
+    profile:'<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-4 3.7-6 7.5-6s6.7 2 7.5 6"/><path class="icon-soft" d="M8.5 20.5c.45-2.2 1.65-3.3 3.5-3.3s3.05 1.1 3.5 3.3z"/>',
+    prices:'<path d="M4 4h7.2L20 12.8 12.8 20 4 11.2z"/><circle class="icon-fill" cx="8.2" cy="8.2" r="1.7"/><path d="M9.5 15.5l5-5M9.7 10.2h.01M14.3 15.8h.01"/>',
+    inspiration:'<path d="M12 3.5 14 8l4.8.5-3.6 3.2 1 4.7L12 13.9l-4.2 2.5 1-4.7L5.2 8.5 10 8z"/><path class="icon-fill" d="M18.8 15.8l.7 1.7 1.7.7-1.7.7-.7 1.7-.7-1.7-1.7-.7 1.7-.7z"/>',
+    refresh:'<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 3.8v4.6h-4.6"/>',
     lock:'<rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8.2 10V7.8a3.8 3.8 0 0 1 7.6 0V10"/><circle class="icon-fill" cx="12" cy="14.3" r="1.35"/><path d="M12 15.4v1.7"/>'
   };
   const palette={
@@ -1839,7 +1843,7 @@ function navIcon(id){
     approvals:['#86efac','#15803d'], customers:['#93c5fd','#1d4ed8'], products:['#fcd34d','#92400e'],
     lots:['#c4b5fd','#6d28d9'], ingredients:['#fde68a','#b45309'], suppliers:['#7dd3fc','#075985'], warehouse:['#fbbf24','#78350f'],
     operations:['#fde68a','#92400e'], haccp:['#5eead4','#0f766e'], stats:['#a5b4fc','#4338ca'], backup:['#d6d3d1','#44403c'],
-    notifications:['#fca5a5','#b91c1c'], settings:['#e7e5e4','#57534e'], logout:['#fca5a5','#991b1b'], lock:['#f7df9f','#92400e']
+    notifications:['#fca5a5','#b91c1c'], profile:['#93c5fd','#1d4ed8'], prices:['#fcd34d','#b45309'], inspiration:['#f0abfc','#a21caf'], refresh:['#a5b4fc','#4338ca'], settings:['#e7e5e4','#57534e'], logout:['#fca5a5','#991b1b'], lock:['#f7df9f','#92400e']
   };
   const [a,b]=palette[id]||palette.dashboard;
   return `<span class="app-icon icon-${id}" style="--icon-a:${a};--icon-b:${b}" aria-hidden="true"><svg class="nav-icon" viewBox="0 0 24 24" focusable="false">${glyphs[id]||glyphs.dashboard}</svg></span>`;
@@ -1963,6 +1967,61 @@ async function openDatabaseStorageDetails(){
   openModal('Spazio database Supabase',databaseStorageSection(true)+`<div class="notice"><strong>Come ti avviso:</strong> controllo automatico ogni giorno alle 08:00 Europe/Rome. Al 70%, 85% e 95% ricevi notifica in Dashboard, push e, ad app aperta, allarme con 2 sirene. Massimo un avviso per soglia al mese, così non ti riempio di notifiche.</div>`);
 }
 
+
+/* ---------- Home cliente stile iPhone ---------- */
+function customerHomeIcon({icon,label,sub='',action,badge=0,club=false}){
+  return `<button type="button" class="customer-home-icon" onclick="${action}" aria-label="${esc(label+(sub?': '+sub:''))}">
+    <span class="customer-home-icon-art">${club?menjaClubLogo('club-logo club-logo-home-icon',''):navIcon(icon)}${badge?`<span class="badge customer-home-badge">${badge}</span>`:''}</span>
+    <span class="customer-home-icon-label">${esc(label)}</span>${sub?`<span class="customer-home-icon-sub">${esc(sub)}</span>`:''}
+  </button>`;
+}
+function goCustomerFidelityTarget(target=''){
+  go('fidelity');
+  if(!target) return;
+  setTimeout(()=>document.getElementById(target)?.scrollIntoView({behavior:'smooth',block:'start'}),80);
+}
+function openCustomerPrices(){
+  if(isAdmin()) return go('products');
+  const customer=myCustomer();
+  const products=sortedProducts(true);
+  openModal('Basi e prezzi',`<div class="customer-price-list">
+    <p class="notice"><strong>${customer?.type==='azienda'?'Prezzi aziende':'Prezzi privati'}:</strong> ${customer?.type==='azienda'?'ordine minimo 50 basi, consegna':'ordine minimo 2 basi, ritiro in sede'}. La Classica è sempre la prima.</p>
+    ${products.length?products.map(product=>{const price=effectivePrice(customer,product);return `<article class="customer-price-card">
+      <div>${navIcon('products')}<div><strong>${esc(product.name)}</strong><span>${esc(product.format||'Base precotta')}${product.weight_g?' · '+esc(product.weight_g)+' g':''}</span>${price.hasCustom?'<span class="pill green">Il tuo prezzo personalizzato</span>':''}</div></div>
+      <div class="customer-price-value"><strong>${euro(price.unit)}${priceVatSuffix(customer)}</strong><span>a base</span></div>
+    </article>`;}).join(''):emptyState('Catalogo in preparazione','Le basi disponibili appariranno qui appena attive.','','')}
+    <button type="button" class="primary big-btn customer-price-order" onclick="closeModal();go('new-order')">Ordina le basi</button>
+  </div>`,{modalClass:'customer-prices-modal'});
+  updatePushButtons();
+}
+function openCustomerProfile(){
+  if(isAdmin()) return openMoreMenu();
+  const customer=myCustomer()||{};
+  const privateCustomer=isPrivateCustomer();
+  const club=privateCustomer?menjaClubCurrent(profile.customer_id):null;
+  const clubStatus=privateCustomer?menjaClubEffectiveStatus(club):'';
+  const fidelity=privateCustomer?fidelityProgress(profile.customer_id):null;
+  const rows=[
+    ['Nome account',accountName()],['Tipo cliente',accountRole()],['Email',accountEmail()||customer.email||'—'],
+    ['Telefono',customer.phone||profile.phone||'—'],
+    ...(customer.type==='azienda'?[['Azienda',customer.name||'—'],['Partita IVA / codice fiscale',customer.vat_number||customer.fiscal_code||'—'],['Indirizzo consegna',customer.delivery_address||customer.address||'—']]:[['Indirizzo',customer.address||'—'],['Data di nascita',customer.birth_date?fmtDate(customer.birth_date):'—']]),
+    ...(privateCustomer?[['Punti Fidelity',fidelity.balance+' punti'],['Menja Club',clubStatus==='active'?'Attivo fino al '+fmtDate(club.expires_at):clubStatus==='requested'?'Richiesta in attesa':clubStatus==='expired'?'Scaduto':'Non attivo']]:[])
+  ];
+  openModal('Il mio profilo',`<div class="customer-profile-sheet">
+    <div class="customer-profile-head"><span class="avatar" aria-hidden="true">${esc(initials())}</span><div><strong>${esc(accountName())}</strong><span>${esc(accountRole())}</span>${accountEmail()?`<span class="account-email">${esc(accountEmail())}</span>`:''}</div>${privateCustomer&&clubStatus==='active'?menjaClubLogo('club-logo club-logo-profile',''):''}</div>
+    <dl class="customer-profile-data">${rows.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+    <div class="customer-profile-actions">
+      <button type="button" onclick="closeModal();go('orders')">${navIcon('orders')}<span>I miei ordini</span></button>
+      <button type="button" onclick="closeModal();go('chat')">${navIcon('chat')}<span>Chat con noi</span></button>
+      <button type="button" onclick="closeModal();showNotifications()">${navIcon('notifications')}<span>Notifiche${unreadNotifications()?' ('+unreadNotifications()+')':''}</span></button>
+      <button type="button" onclick="enableNotifications()">${navIcon('settings')}<span data-push-label>Attiva notifiche push</span></button>
+    </div>
+    <p class="muted">Per correggere nome, telefono, email o indirizzo scrivici in chat: aggiorneremo la tua scheda senza farti creare un nuovo account.</p>
+    ${logoutButton('logout-btn logout-btn-large')}
+  </div>`,{modalClass:'customer-profile-modal'});
+  updatePushButtons();
+}
+
 async function refreshDashboardNow(){
   if(dashboardRefreshing) return; dashboardRefreshing=true; render();
   try{ await loadData(); toast('Dashboard aggiornata.'); }
@@ -1984,30 +2043,78 @@ function viewDashboard(){
   const ordersOpen=dashboardAggregates?Number(dashboardAggregates.orders_open||0):orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)).length;
   const ordersNew=dashboardAggregates&&dashboardAggregates.orders_new!==undefined?Number(dashboardAggregates.orders_new||0):orders.filter(o=>o.status==='nuovo').length;
   if(!isAdmin()){
-    const customer=myCustomer(); const firstName=String(profile.full_name||customer?.name||'').trim().split(/\s+/)[0]||'';
-    const open=orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status)); const openCount=dashboardAggregates?Number(dashboardAggregates.orders_open||0):open.length;
+    const customer=myCustomer(); const privateCustomer=isPrivateCustomer();
+    const firstName=String(profile.full_name||customer?.name||'').trim().split(/\s+/)[0]||'';
+    const open=orders.filter(o=>['nuovo','confermato','in_produzione','pronto'].includes(o.status));
+    const openCount=dashboardAggregates?Number(dashboardAggregates.orders_open||0):open.length;
     const latest=[...orders].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
-    const fidelity=isPrivateCustomer()?fidelityProgress(profile.customer_id):null;
+    const fidelity=privateCustomer?fidelityProgress(profile.customer_id):null;
+    const club=privateCustomer?menjaClubCurrent(profile.customer_id):null;
+    const clubStatus=privateCustomer?menjaClubEffectiveStatus(club):'';
+    const availableVouchers=privateCustomer?menjaClubVouchers(profile.customer_id).filter(v=>menjaClubVoucherStatus(v)==='available').length:0;
     const heroProduct=mainProduct(); const heroPrice=effectivePrice(customer,heroProduct);
     const hour=new Date().getHours(); const greeting=hour<12?'Buongiorno':hour<18?'Buon pomeriggio':'Buonasera';
-    return `<section class="customer-hero">
-      <div class="hero-copy"><span class="eyebrow">${esc(customer?.type==='azienda'?'Area aziende':'Area privati')} · Menja i Mut Pizza Lab</span>
-      <h2>${greeting}${firstName?', '+esc(firstName):''}</h2>
-      <p>${customer?.type==='azienda'?'Le tue basi artigianali, senza impasto e senza pensieri: ordina, segui la consegna e scrivici quando vuoi.':'La base è pronta. Tu pensa solo a condirla, infornarla e mangiare.'}</p>
-      <div class="hero-actions"><button class="primary big-btn" onclick="go('new-order')">Nuovo ordine</button><button class="glass-btn big-btn" onclick="go('chat')">Chat con noi${unreadChat()?' · '+unreadChat()+' nuovi':''}</button></div>
-      <div class="hero-facts"><span><strong>${esc(heroProduct?.format||'Ø 30 cm')}</strong> ${esc(heroProduct?.name||'base classica')}</span><span><strong>${euro(heroPrice.unit)}${customer?.type==='azienda'?' + IVA':''}</strong> ${heroPrice.hasCustom?'il tuo prezzo personalizzato · ':''}${customer?.type==='azienda'?'minimo 50 · consegna':'minimo 2 · ritiro'}</span><span><strong>4–8 min</strong> in forno</span></div></div>
-      <div class="hero-logo"><img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut"></div>
+    const unpaidSummary=dashboardAggregates?{residual:Number(dashboardAggregates.unpaid_residual||0),openCount:Number(dashboardAggregates.unpaid_open_count||0)}:paymentSummaryForOrders(orders,profile.customer_id);
+    const deliveries=state.deliveries.filter(d=>d.customer_id===profile.customer_id&&!d.hidden_at&&!cancelledOrderIds.has(d.order_id)&&!['consegnata','ritirata','fallita'].includes(d.status));
+    const nextDelivery=[...deliveries].sort((a,b)=>String(a.scheduled_date||'9999').localeCompare(String(b.scheduled_date||'9999')))[0];
+    const clubLabel=clubStatus==='active'?'Club attivo':clubStatus==='requested'?'Club richiesto':clubStatus==='expired'?'Club scaduto':'Menja Club';
+    const clubSub=clubStatus==='active'?(availableVouchers?availableVouchers+' buoni disponibili':'fino al '+fmtDate(club.expires_at)):clubStatus==='requested'?'in attesa di attivazione':clubStatus==='expired'?'da rinnovare':'vantaggi privati';
+    const icons=[
+      customerHomeIcon({icon:'new-order',label:'Ordina basi',sub:customer?.type==='azienda'?'minimo 50':'minimo 2',action:"go('new-order')"}),
+      customerHomeIcon({icon:'orders',label:'I miei ordini',sub:openCount?openCount+' in corso':'storico completo',action:"go('orders')",badge:openCount}),
+      customerHomeIcon({icon:'deliveries',label:customer?.type==='azienda'?'Consegne':'Ritiri',sub:nextDelivery?fmtDate(nextDelivery.scheduled_date):'date e documenti',action:"go('deliveries')"}),
+      customerHomeIcon({icon:'invoices',label:'Fatture',sub:unpaidSummary.residual>0?euro(unpaidSummary.residual)+' da pagare':'pagamenti',action:"go('invoices')"}),
+      ...(privateCustomer?[
+        customerHomeIcon({icon:'fidelity',label:'Punti Fidelity',sub:fidelity.balance+' punti',action:"goCustomerFidelityTarget()"}),
+        customerHomeIcon({label:'Menja Club',sub:clubSub,action:"goCustomerFidelityTarget('menja-club-home-target')",club:true}),
+        ...(clubStatus==='active'?[customerHomeIcon({icon:'inspiration',label:'Ispirazione',sub:'ricette da copiare',action:"goCustomerFidelityTarget('club-inspiration-home-target')"})]:[])
+      ]:[]),
+      customerHomeIcon({icon:'chat',label:'Chat',sub:'scrivici subito',action:"go('chat')",badge:unreadChat()}),
+      customerHomeIcon({icon:'prices',label:'Basi e prezzi',sub:euro(heroPrice.unit)+(customer?.type==='azienda'?' + IVA':''),action:'openCustomerPrices()'}),
+      customerHomeIcon({icon:'profile',label:'Profilo',sub:'dati account',action:'openCustomerProfile()'}),
+      customerHomeIcon({icon:'notifications',label:'Notifiche',sub:unreadNotifications()?unreadNotifications()+' nuove':'avvisi e novità',action:'showNotifications()',badge:unreadNotifications()}),
+      customerHomeIcon({icon:'refresh',label:'Aggiorna',sub:'dati in tempo reale',action:'refreshDashboardNow()'})
+    ].join('');
+    return `<div class="customer-iphone-home">
+    <section class="customer-home-widgets" aria-label="Le cose principali del tuo account">
+      <div class="customer-home-account">
+        <button type="button" class="customer-home-person" onclick="openCustomerProfile()" aria-label="Apri il mio profilo">
+          <span class="avatar" aria-hidden="true">${esc(initials())}</span>
+          <span class="customer-home-person-copy"><small>${greeting}${firstName?', '+esc(firstName):''}</small><strong>${esc(accountName())}</strong><span>${esc(accountRole())}${privateCustomer&&clubStatus==='active'?' · Menja Club attivo':''}</span></span>
+          <span class="card-chevron" aria-hidden="true">›</span>
+        </button>
+        <img class="customer-home-logo" src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut">
+      </div>
+      <div class="customer-home-summary">
+        ${privateCustomer?`<button type="button" class="customer-summary-widget is-points" onclick="goCustomerFidelityTarget()" aria-label="Apri punti Fidelity">
+          <span class="customer-summary-label">Punti Fidelity</span><strong>${fidelity.balance}</strong>
+          <span>${fidelity.rewardAvailable?'Premio disponibile':fidelity.missing+' punti al premio'}</span>
+          <span class="customer-home-progress" aria-hidden="true"><span style="width:${fidelity.pct}%"></span></span>
+        </button>
+        <button type="button" class="customer-summary-widget is-club" onclick="goCustomerFidelityTarget('menja-club-home-target')" aria-label="Apri Menja Club">
+          ${menjaClubLogo('club-logo club-logo-summary','')}<span class="customer-summary-label">${clubLabel}</span><strong>${clubStatus==='active'?'Attivo':clubStatus==='requested'?'Richiesto':clubStatus==='expired'?'Scaduto':'Scopri'}</strong><span>${esc(clubSub)}</span>
+        </button>`:`<button type="button" class="customer-summary-widget is-price" onclick="openCustomerPrices()" aria-label="Apri basi e prezzi">
+          <span class="customer-summary-label">Classica · il tuo prezzo</span><strong>${euro(heroPrice.unit)} + IVA</strong><span>minimo 50 basi · consegna</span>
+        </button>
+        <button type="button" class="customer-summary-widget is-delivery" onclick="go('deliveries')" aria-label="Apri consegne">
+          <span class="customer-summary-label">Prossima consegna</span><strong>${nextDelivery?fmtDate(nextDelivery.scheduled_date):'Nessuna'}</strong><span>${deliveries.length?deliveries.length+' appuntamenti aperti':'date e documenti'}</span>
+        </button>`}
+        <button type="button" class="customer-summary-widget is-orders" onclick="goOrdersFiltered('aperti')" aria-label="Apri ordini in corso">
+          <span class="customer-summary-label">Ordini in corso</span><strong>${openCount}</strong><span>${latest?'ultimo: '+esc(String(latest.status||'').replaceAll('_',' ')):'nessun ordine ancora'}</span>
+        </button>
+        <button type="button" class="customer-summary-widget is-balance" onclick="go('invoices')" aria-label="Apri fatture e pagamenti">
+          <span class="customer-summary-label">Da pagare</span><strong>${euro(unpaidSummary.residual)}</strong><span>${unpaidSummary.openCount?unpaidSummary.openCount+' ordini da saldare':'saldo in regola'}</span>
+        </button>
+      </div>
+      <div class="customer-home-facts"><span><strong>${esc(heroProduct?.format||'Ø 30 cm')}</strong> ${esc(heroProduct?.name||'base classica')}</span><span><strong>${euro(heroPrice.unit)}${customer?.type==='azienda'?' + IVA':''}</strong> ${heroPrice.hasCustom?'tuo prezzo · ':''}${customer?.type==='azienda'?'minimo 50 · consegna':'minimo 2 · ritiro'}</span><span><strong>4–8 min</strong> in forno</span></div>
     </section>
-    <div class="quick-actions" aria-label="Azioni rapide">
-      <button onclick="go('new-order')">${navIcon('new-order')}<span><strong>Ordina basi</strong><small>${customer?.type==='azienda'?'Consegna in azienda':'Prenota il ritiro'}</small></span></button>
-      <button onclick="go('orders')">${navIcon('orders')}<span><strong>I miei ordini</strong><small>${openCount?openCount+' in corso':'Storico e stati'}</small></span></button>
-      ${fidelity?`<button onclick="go('fidelity')">${menjaClubLogo('club-logo club-logo-quick','')}<span><strong>Fidelity</strong><small>${fidelity.balance} punti · premio a ${fidelity.threshold}</small></span></button>`:''}
-      <button onclick="go('chat')">${navIcon('chat')}<span><strong>Scrivici</strong><small>Risposta diretta</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button>
-    </div>
-    ${fidelity?`<button type="button" class="fidelity-strip clickable-strip" onclick="go('fidelity')" aria-label="Apri la tua Fidelity e Menja Club">${menjaClubLogo('club-logo club-logo-strip')}<div class="fidelity-strip-copy"><span class="eyebrow">Fidelity privati${menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='active'?' · Menja Club attivo':menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='requested'?' · Menja Club richiesto':''}</span><h3>${fidelity.rewardAvailable?'Hai un premio disponibile':fidelity.missing+' punti al premio'}</h3><p>${esc(fidelity.settings.reward_description)}${menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='active'?' · menu ispirazione condimenti incluso (non acquistabile)':menjaClubEffectiveStatus(menjaClubCurrent(profile.customer_id))==='requested'?' · menu ispirazione condimenti dopo l’attivazione Club':' · con Menja Club attivo anche menu ispirazione condimenti'}${menjaClubDoubleActive(menjaClubCurrent(profile.customer_id))?' · punti doppi fino al '+fmtDate(menjaClubCurrent(profile.customer_id).double_points_until):''}</p><div class="progress"><span style="width:${fidelity.pct}%"></span></div><span class="tap-hint">Apri Fidelity <span aria-hidden="true">›</span></span></div><div class="points-orb"><strong>${fidelity.balance}</strong><span>punti</span></div></button>`:''}
-    ${customerAlerts()}
-    <section class="section"><div class="section-head"><div><span class="eyebrow">Sempre sotto controllo</span><h2>${latest?'Il tuo ultimo ordine':'Inizia da qui'}</h2></div><button class="primary" onclick="go('${latest?'orders':'new-order'}')">${latest?'Tutti gli ordini':'Nuovo ordine'}</button></div>
-    ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>`;
+    <section class="customer-home-apps" aria-label="Accesso immediato alle funzioni">
+      <div class="customer-home-apps-head"><div><span class="eyebrow">Tocca un’icona</span><h2>Tutto subito, senza cercare</h2></div>${unreadNotifications()?`<button type="button" class="pill" onclick="showNotifications()">${unreadNotifications()} notifiche nuove</button>`:''}</div>
+      <div class="customer-home-icon-grid">${icons}</div>
+    </section>
+    <section class="section customer-home-latest"><div class="section-head"><div><span class="eyebrow">Sempre sotto controllo</span><h2>${latest?'Il tuo ultimo ordine':'Inizia da qui'}</h2></div><button class="primary" onclick="go('${latest?'orders':'new-order'}')">${latest?'Tutti gli ordini':'Nuovo ordine'}</button></div>
+    ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>
+    </div>`;
   }
   return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>${new Date().getHours()<12?'Buongiorno':new Date().getHours()<18?'Buon pomeriggio':'Buonasera'}, ${esc(String(accountName()).trim().split(/\s+/)[0]||'Massimo')}</h2><p class="hero-summary"><button type="button" onclick="goOrdersFiltered('nuovo')">${ordersNew} nuovi ordini <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="go('chat')">${unreadChat()} messaggi da leggere <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="openDashboardAlerts()">${dashboardActiveAlertCount()} cose da fare <span aria-hidden="true">›</span></button></p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button><button class="glass-btn big-btn" ${dashboardRefreshing?'disabled':''} onclick="refreshDashboardNow()">${dashboardRefreshing?'Aggiorno…':'↻ Aggiorna'}</button></div>${dashboardUpdatedAt?`<p class="muted" style="margin:8px 0 0">Aggiornata alle ${fmtTime(new Date(dashboardUpdatedAt).toISOString())}</p>`:''}</section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
     ${clickableCard({icon:'orders',title:'Ordini',value:ordersTotal,sub:ordersOpen+' da gestire · tocca per aprire',action:"goOrdersFiltered('aperti')",label:'Apri ordini e storico',cls:'kpi-card'})}
@@ -4847,7 +4954,7 @@ function menjaClubCustomerSection(customerId){
     ? '<div class="notice club-birthday-note"><strong>Compleanno da inserire:</strong> aggiungi la data di nascita per ricevere il buono compleanno. L’attivazione resta valida anche senza.</div>'
     : status==='active'&&customer.birth_date&&!menjaClubVouchers(customerId).some(v=>v.type==='birthday')
       ? '<div class="notice club-birthday-note"><strong>Buono compleanno:</strong> verrà preparato in base alla tua data di nascita.</div>' : '';
-  return `<section class="section menja-club-card">
+  return `<section class="section menja-club-card" id="menja-club-home-target">
     <div class="club-head"><div><span class="eyebrow">Menja Club · solo privati</span><h2>${status==='active'?'Il tuo Menja Club':status==='requested'?'Menja Club richiesto':'Vuoi vantaggi in più?'}</h2>${intro}</div>
     ${menjaClubLogo('club-logo club-logo-hero')}</div>
     ${menjaClubBenefitsHtml(price,doubleDays,multiplier)}
