@@ -1670,11 +1670,11 @@ function navItems(){
     ['dashboard','Dashboard'],['approvals','Approvazioni'],['customers','Clienti'],['products','Prodotti e listini'],
     ['orders','Ordini'],['production','Produzione'],['lots','Lotti'],['ingredients','Ingredienti'],['suppliers','Fornitori'],['purchase-orders','Ordini fornitori'],
     ['warehouse','Magazzino'],['operations','Controlli e QR'],['deliveries','Consegne / ritiri'],['invoices','Fatture e pagamenti'],
-    ['haccp','HACCP'],['fidelity','Fidelity privati'],['chat','Messaggi'],['stats','Statistiche'],['backup','Backup']
+    ['haccp','HACCP'],['fidelity','Fidelity privati'],['chat','Messaggi'],['share-app','Condividi app'],['stats','Statistiche'],['backup','Backup']
   ];
   const items=[['dashboard','La mia area'],['new-order','Nuovo ordine'],['orders','I miei ordini'],['deliveries','Consegne / ritiri'],['invoices','Fatture']];
   if(isPrivateCustomer()) items.push(['fidelity','Fidelity']);
-  items.push(['chat','Chat con Menja i Mut']);
+  items.push(['chat','Chat con Menja i Mut'],['share-app','Condividi app']);
   return items;
 }
 
@@ -1804,7 +1804,7 @@ function setupRealtime(){
     .subscribe();
 }
 function renderSection(){
-  const fn={dashboard:viewDashboard,approvals:viewApprovals,customers:viewCustomers,products:viewProducts,orders:viewOrders,'new-order':viewNewOrder,production:viewProduction,lots:viewLots,ingredients:viewIngredients,suppliers:viewSuppliers,'purchase-orders':viewPurchaseOrders,warehouse:viewWarehouse,operations:viewOperations,deliveries:viewDeliveries,invoices:viewInvoices,haccp:viewHaccp,fidelity:viewFidelity,chat:viewChat,stats:viewStats,backup:viewBackup}[section];
+  const fn={dashboard:viewDashboard,approvals:viewApprovals,customers:viewCustomers,products:viewProducts,orders:viewOrders,'new-order':viewNewOrder,production:viewProduction,lots:viewLots,ingredients:viewIngredients,suppliers:viewSuppliers,'purchase-orders':viewPurchaseOrders,warehouse:viewWarehouse,operations:viewOperations,deliveries:viewDeliveries,invoices:viewInvoices,haccp:viewHaccp,fidelity:viewFidelity,chat:viewChat,'share-app':viewShareApp,stats:viewStats,backup:viewBackup}[section];
   return fn ? fn() : '<div class="card">Sezione non disponibile.</div>';
 }
 function bindSection(){
@@ -1847,6 +1847,7 @@ function navIcon(id){
     prices:'<path d="M4 4h7.2L20 12.8 12.8 20 4 11.2z"/><circle class="icon-fill" cx="8.2" cy="8.2" r="1.7"/><path d="M9.5 15.5l5-5M9.7 10.2h.01M14.3 15.8h.01"/>',
     inspiration:'<path d="M12 3.5 14 8l4.8.5-3.6 3.2 1 4.7L12 13.9l-4.2 2.5 1-4.7L5.2 8.5 10 8z"/><path class="icon-fill" d="M18.8 15.8l.7 1.7 1.7.7-1.7.7-.7 1.7-.7-1.7-1.7-.7 1.7-.7z"/>',
     refresh:'<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 3.8v4.6h-4.6"/>',
+    'share-app':'<path d="M12 15.5V4.2"/><path d="m7.8 8 4.2-4.2L16.2 8"/><path d="M6.5 11.5H5.2A1.7 1.7 0 0 0 3.5 13.2v5.1A1.7 1.7 0 0 0 5.2 20h13.6a1.7 1.7 0 0 0 1.7-1.7v-5.1a1.7 1.7 0 0 0-1.7-1.7h-1.3"/>',
     lock:'<rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8.2 10V7.8a3.8 3.8 0 0 1 7.6 0V10"/><circle class="icon-fill" cx="12" cy="14.3" r="1.35"/><path d="M12 15.4v1.7"/>'
   };
   const palette={
@@ -1856,7 +1857,7 @@ function navIcon(id){
     approvals:['#86efac','#15803d'], customers:['#93c5fd','#1d4ed8'], products:['#fcd34d','#92400e'],
     lots:['#c4b5fd','#6d28d9'], ingredients:['#fde68a','#b45309'], suppliers:['#7dd3fc','#075985'], warehouse:['#fbbf24','#78350f'],
     operations:['#fde68a','#92400e'], haccp:['#5eead4','#0f766e'], stats:['#a5b4fc','#4338ca'], backup:['#d6d3d1','#44403c'],
-    notifications:['#fca5a5','#b91c1c'], profile:['#93c5fd','#1d4ed8'], prices:['#fcd34d','#b45309'], inspiration:['#f0abfc','#a21caf'], refresh:['#a5b4fc','#4338ca'], settings:['#e7e5e4','#57534e'], logout:['#fca5a5','#991b1b'], lock:['#f7df9f','#92400e']
+    notifications:['#fca5a5','#b91c1c'], profile:['#93c5fd','#1d4ed8'], prices:['#fcd34d','#b45309'], inspiration:['#f0abfc','#a21caf'], 'share-app':['#7dd3fc','#2563eb'], refresh:['#a5b4fc','#4338ca'], settings:['#e7e5e4','#57534e'], logout:['#fca5a5','#991b1b'], lock:['#f7df9f','#92400e']
   };
   const [a,b]=palette[id]||palette.dashboard;
   return `<span class="app-icon icon-${id}" style="--icon-a:${a};--icon-b:${b}" aria-hidden="true"><svg class="nav-icon" viewBox="0 0 24 24" focusable="false">${glyphs[id]||glyphs.dashboard}</svg></span>`;
@@ -2087,6 +2088,7 @@ function viewDashboard(){
       customerHomeIcon({icon:'prices',label:'Basi e prezzi',sub:euro(heroPrice.unit)+(customer?.type==='azienda'?' + IVA':''),action:'openCustomerPrices()'}),
       customerHomeIcon({icon:'profile',label:'Profilo',sub:'dati account',action:'openCustomerProfile()'}),
       customerHomeIcon({icon:'notifications',label:'Notifiche',sub:unreadNotifications()?unreadNotifications()+' nuove':'avvisi e novità',action:'showNotifications()',badge:unreadNotifications()}),
+      customerHomeIcon({icon:'share-app',label:'Condividi app',sub:'invita gli amici',action:"go('share-app')"}),
       customerHomeIcon({icon:'refresh',label:'Aggiorna',sub:'dati in tempo reale',action:'refreshDashboardNow()'})
     ].join('');
     return `<div class="customer-iphone-home">
@@ -2129,7 +2131,7 @@ function viewDashboard(){
     ${latest?customerOrderCards([latest]):emptyState('La tua prima pizza comincia qui','Ordina le basi precotte Menja i Mut e segui qui preparazione e ritiro o consegna.','Ordina ora','new-order')}</section>
     </div>`;
   }
-  return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>${new Date().getHours()<12?'Buongiorno':new Date().getHours()<18?'Buon pomeriggio':'Buonasera'}, ${esc(String(accountName()).trim().split(/\s+/)[0]||'Massimo')}</h2><p class="hero-summary"><button type="button" onclick="goOrdersFiltered('nuovo')">${ordersNew} nuovi ordini <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="go('chat')">${unreadChat()} messaggi da leggere <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="openDashboardAlerts()">${dashboardActiveAlertCount()} cose da fare <span aria-hidden="true">›</span></button></p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button><button class="glass-btn big-btn" ${dashboardRefreshing?'disabled':''} onclick="refreshDashboardNow()">${dashboardRefreshing?'Aggiorno…':'↻ Aggiorna'}</button></div>${dashboardUpdatedAt?`<p class="muted" style="margin:8px 0 0">Aggiornata alle ${fmtTime(new Date(dashboardUpdatedAt).toISOString())}</p>`:''}</section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button></div><div class="grid kpi-grid">
+  return `<section class="admin-mobile-hero"><span class="eyebrow">Menja i Mut · Pizza Lab</span><h2>${new Date().getHours()<12?'Buongiorno':new Date().getHours()<18?'Buon pomeriggio':'Buonasera'}, ${esc(String(accountName()).trim().split(/\s+/)[0]||'Massimo')}</h2><p class="hero-summary"><button type="button" onclick="goOrdersFiltered('nuovo')">${ordersNew} nuovi ordini <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="go('chat')">${unreadChat()} messaggi da leggere <span aria-hidden="true">›</span></button><span aria-hidden="true">·</span><button type="button" onclick="openDashboardAlerts()">${dashboardActiveAlertCount()} cose da fare <span aria-hidden="true">›</span></button></p><div class="hero-actions"><button class="primary big-btn" onclick="go('orders')">Gestisci ordini</button><button class="glass-btn big-btn" onclick="go('production')">Produzione</button><button class="glass-btn big-btn" ${dashboardRefreshing?'disabled':''} onclick="refreshDashboardNow()">${dashboardRefreshing?'Aggiorno…':'↻ Aggiorna'}</button></div>${dashboardUpdatedAt?`<p class="muted" style="margin:8px 0 0">Aggiornata alle ${fmtTime(new Date(dashboardUpdatedAt).toISOString())}</p>`:''}</section><div class="quick-actions admin-quick" aria-label="Azioni rapide amministratore"><button onclick="go('production')">${navIcon('production')}<span><strong>Nuova produzione</strong><small>Lotti e ingredienti</small></span></button><button onclick="go('ingredients')">${navIcon('ingredients')}<span><strong>Ingredienti</strong><small>Giacenze e scadenze</small></span></button><button onclick="go('chat')">${navIcon('chat')}<span><strong>Messaggi</strong><small>Chat clienti</small></span>${unreadChat()?`<span class="badge">${unreadChat()}</span>`:''}</button><button onclick="go('haccp')">${navIcon('haccp')}<span><strong>HACCP</strong><small>Controlli di oggi</small></span></button><button onclick="go('share-app')">${navIcon('share-app')}<span><strong>Condividi app</strong><small>Link e QR per gli amici</small></span></button></div><div class="grid kpi-grid">
     ${clickableCard({icon:'orders',title:'Ordini',value:ordersTotal,sub:ordersOpen+' da gestire · tocca per aprire',action:"goOrdersFiltered('aperti')",label:'Apri ordini e storico',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Valore ordini',value:euro(revenue),sub:'storico ordini · tocca per statistiche',action:"go('stats')",label:'Apri statistiche e fatturato',cls:'kpi-card'})}
     ${clickableCard({icon:'invoices',title:'Incassato',value:euro(statsPaid),sub:'pagamenti registrati · tocca per ordini pagati',action:"goOrdersPaymentFiltered('pagato')",label:'Apri ordini pagati',cls:'kpi-card'})}
@@ -2141,6 +2143,133 @@ function viewDashboard(){
   ${dashboardAlerts()}${birthdaysTodaySection()}${tomorrowOrdersSection()}${databaseStorageSection()}<section class="section"><div class="section-head"><div><h2>Ultimi ordini</h2><p class="muted">Gli ordini annullati spariscono automaticamente.</p></div><button onclick="go('orders')">Vedi tutti gli ordini</button></div>
   ${orders.length?ordersTable(orders.slice(0,8)):emptyState('Nessun ordine','Quando arriverà un ordine lo vedrai qui e in Cose da fare.','Apri ordini','orders')}</section>`;
 }
+
+/* ---------- Condividi app ---------- */
+const APP_SHARE_URL='https://menja-i-mut-pizza-lab.pages.dev/';
+const APP_SHARE_TITLE='Menja i Mut — Pizza Lab';
+function appShareInvite(){
+  return 'Ciao! Ti invito a provare Menja i Mut — Pizza Lab: basi pizza precotte artigianali, pronte da condire e infornare a casa in 4–8 minuti. Apri l’app, registrati e ordina le tue basi: '+APP_SHARE_URL;
+}
+function viewShareApp(){
+  const invite=appShareInvite();
+  const whatsapp='https://wa.me/?text='+encodeURIComponent(invite);
+  const email='mailto:?subject='+encodeURIComponent('Prova Menja i Mut — Pizza Lab')+'&body='+encodeURIComponent(invite);
+  return `<section class="share-app-page" aria-labelledby="share-app-title">
+    <div class="share-app-hero">
+      <div class="share-app-hero-copy">
+        <span class="eyebrow">Invita chi vuoi</span>
+        <h2 id="share-app-title">Condividi app con gli amici</h2>
+        <p>Mostra il QR, copia il link oppure invia subito l’invito. Chi lo riceve apre Menja i Mut e può registrarsi.</p>
+        <div class="share-app-primary-actions">
+          <button type="button" class="primary big-btn" onclick="shareAppNow()">${navIcon('share-app')}<span>Condividi ora</span></button>
+          <button type="button" class="big-btn" onclick="copyAppShareLink()"><span>Copia link</span></button>
+        </div>
+      </div>
+      <img src="assets/logo-originale.jpg" alt="Logo originale Menja i Mut">
+    </div>
+
+    <div class="share-app-grid">
+      <article class="share-app-card share-app-qr-card">
+        <span class="eyebrow">Inquadra e apri</span>
+        <h3>QR dell’app</h3>
+        <div class="share-app-qr-frame">${qrSvg(APP_SHARE_URL,280,'Codice QR per aprire Menja i Mut')}</div>
+        <strong>Menja i Mut — Pizza Lab</strong>
+        <span>La base è pronta. Tu pensa solo a mangiare.</span>
+        <div class="share-app-card-actions">
+          <button type="button" class="primary" onclick="downloadAppShareQr()">Scarica QR</button>
+          <button type="button" onclick="printAppShareQr()">Stampa QR</button>
+        </div>
+      </article>
+
+      <article class="share-app-card share-app-link-card">
+        <span class="eyebrow">Link diretto</span>
+        <h3>Invia il collegamento</h3>
+        <label class="share-app-field"><span>Link app</span>
+          <input id="appShareLink" type="url" readonly value="${APP_SHARE_URL}" onclick="this.select()" aria-label="Link diretto all’app Menja i Mut">
+        </label>
+        <div class="share-app-action-grid">
+          <button type="button" class="primary" onclick="copyAppShareLink()">Copia link</button>
+          <a class="button-link share-whatsapp" href="${whatsapp}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+          <a class="button-link" href="${email}">Email</a>
+          <button type="button" onclick="shareAppNow()">Altre app</button>
+        </div>
+        <label class="share-app-field share-app-invite-field"><span>Testo invito pronto</span>
+          <textarea id="appShareInvite" rows="6" readonly onclick="this.select()">${esc(invite)}</textarea>
+        </label>
+        <button type="button" class="big-btn share-app-copy-invite" onclick="copyAppShareInvite()">Copia invito completo</button>
+        <p class="muted">Il QR e il link portano sempre all’indirizzo ufficiale dell’app. Non contengono dati personali.</p>
+      </article>
+    </div>
+  </section>`;
+}
+async function copyShareText(text,successMessage){
+  try{
+    if(navigator.clipboard?.writeText){
+      await navigator.clipboard.writeText(text);
+    }else{
+      const field=document.createElement('textarea');
+      field.value=text; field.setAttribute('readonly','');
+      field.style.position='fixed'; field.style.opacity='0';
+      document.body.appendChild(field); field.select();
+      const copied=document.execCommand('copy');
+      field.remove();
+      if(!copied) throw new Error('Copia non riuscita');
+    }
+    toast(successMessage);
+    return true;
+  }catch(_){
+    toast('Copia non riuscita: tieni premuto sul testo e copialo manualmente.');
+    return false;
+  }
+}
+function copyAppShareLink(){ return copyShareText(APP_SHARE_URL,'Link app copiato. Ora puoi incollarlo dove vuoi.'); }
+function copyAppShareInvite(){ return copyShareText(appShareInvite(),'Invito copiato. Ora puoi incollarlo dove vuoi.'); }
+async function shareAppNow(){
+  const data={title:APP_SHARE_TITLE,text:appShareInvite(),url:APP_SHARE_URL};
+  if(navigator.share){
+    try{ await navigator.share(data); return; }
+    catch(err){ if(err?.name==='AbortError') return; }
+  }
+  await copyAppShareInvite();
+}
+function downloadAppShareQr(){
+  try{
+    const matrix=qrMatrix(APP_SHARE_URL), quiet=4, modules=matrix.length+quiet*2, scale=32;
+    const canvas=document.createElement('canvas');
+    canvas.width=modules*scale; canvas.height=modules*scale;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle='#000000';
+    matrix.forEach((row,y)=>row.forEach((value,x)=>{
+      if(value) ctx.fillRect((x+quiet)*scale,(y+quiet)*scale,scale,scale);
+    }));
+    const link=document.createElement('a');
+    link.download='qr-menja-i-mut-app.png';
+    link.href=canvas.toDataURL('image/png');
+    document.body.appendChild(link); link.click(); link.remove();
+    toast('QR scaricato: puoi inviarlo o stamparlo.');
+  }catch(_){ toast('Download QR non riuscito su questo dispositivo.'); }
+}
+function printAppShareQr(){
+  const w=window.open('','_blank');
+  if(!w) return toast('Consenti le finestre pop-up per stampare il QR.');
+  const logo=location.origin+location.pathname.replace(/[^/]*$/,'')+'assets/logo-originale.jpg';
+  w.document.write(`<!doctype html><html lang="it"><head><meta charset="utf-8"><title>QR Menja i Mut</title><style>
+    *{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#17130c;margin:0;padding:32px;background:#fff;text-align:center}
+    .poster{max-width:620px;margin:auto;border:4px solid #c9a24b;border-radius:32px;padding:34px 28px;background:linear-gradient(160deg,#fffaf0,#fff)}
+    img{width:190px;height:120px;object-fit:contain;background:#000;border-radius:18px}h1{font-size:38px;margin:18px 0 6px}
+    .claim{font-size:21px;font-weight:700;margin:0 0 24px}.qr{display:inline-block;padding:16px;background:#fff;border:2px solid #17130c;border-radius:22px}
+    .qr svg{display:block;width:min(72vw,390px);height:auto}.link{font-size:18px;font-weight:700;overflow-wrap:anywhere;margin:22px 0 8px}
+    .invite{font-size:16px;line-height:1.45;margin:12px auto 0;max-width:520px}button{margin-top:24px;padding:12px 22px;font-size:17px;font-weight:700}
+    @media print{body{padding:0}button{display:none}.poster{border-width:3px}}
+  </style></head><body><main class="poster"><img src="${logo}" alt="Logo Menja i Mut">
+  <h1>Menja i Mut — Pizza Lab</h1><p class="claim">La base è pronta. Tu pensa solo a mangiare.</p>
+  <div class="qr">${qrSvg(APP_SHARE_URL,390,'Codice QR per aprire Menja i Mut')}</div>
+  <p class="link">${APP_SHARE_URL}</p><p class="invite">Inquadra il QR, registrati e ordina le tue basi pizza precotte artigianali.</p>
+  <button onclick="print()">Stampa / salva PDF</button></main></body></html>`);
+  w.document.close();
+}
+
 function go(s){ closeSidebar(); section=s; if(location.hash!=='#'+s) history.pushState(null,'','#'+s); render(); window.scrollTo(0,0); if(HAS_SUPABASE&&profile?.approved&&(s==='dashboard'||s==='orders')&&Date.now()-dashboardUpdatedAt>10000){ void loadData().then(()=>{ if(section===s&&!isInteracting()) render(); if(s==='orders') void refreshOrdersPage(true); }).catch(()=>{}); } }
 function goOrdersFiltered(status='tutti',query='',payment='tutti'){ filters.orderStatus=normalizeOrderStatusFilter(status); filters.orders=query; filters.orderPayment=payment; go('orders'); void refreshOrdersPage(true); }
 function goOrdersPaymentFiltered(payment='da_pagare'){ goOrdersFiltered('tutti','',payment); }
@@ -7128,11 +7257,11 @@ function qrMatrix(text){
   set(8,size-8,1);
   return modules;
 }
-function qrSvg(text,size=180){
+function qrSvg(text,size=180,label='Codice QR'){
   const m=qrMatrix(text), n=m.length, quiet=4, total=n+quiet*2;
   let path='';
   m.forEach((row,y)=>row.forEach((v,x)=>{if(v)path+=`M${x+quiet} ${y+quiet}h1v1h-1z`;}));
-  return `<svg class="ops-qr" width="${size}" height="${size}" viewBox="0 0 ${total} ${total}" role="img" aria-label="Codice QR lotto"><rect width="${total}" height="${total}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
+  return `<svg class="ops-qr" width="${size}" height="${size}" viewBox="0 0 ${total} ${total}" role="img" aria-label="${esc(label)}"><rect width="${total}" height="${total}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
 }
 
 function opsTabs(){

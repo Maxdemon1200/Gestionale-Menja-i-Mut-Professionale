@@ -489,7 +489,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache corrente: `20270102-barra-cliente-apple1` (la sezione Web Push è stata introdotta in una versione precedente).
+Versione frontend/cache corrente: `20270102-condividi-app1` (la sezione Web Push è stata introdotta in una versione precedente).
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -922,3 +922,5 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - **Home cliente più pulita (versione 20270102-home-cliente-pulita1):** su richiesta di Massimo, rimosse dalla home cliente le tre righe informative sotto i widget (formato/Classica, prezzo con minimo e ritiro/consegna, 4–8 minuti in forno), ritenute inutili nella prima pagina. Le informazioni restano disponibili in **Basi e prezzi** (formato, prezzo effettivo, minimo, ritiro/consegna e cottura 4–8 minuti a 220–250°C) e nella schermata **Ordina basi**. Nessuna migrazione e nessun dato reale modificato.
 
 - **Barra scorciatoie cliente stile Apple (versione 20270102-barra-cliente-apple1):** su segnalazione di Massimo dallo screenshot Fidelity, la riga Home / Ordina / Chat / Profilo nelle sezioni cliente è stata rifatta come dock premium stile Apple: quattro colonne sempre uguali su telefono 320–430 px, tablet e desktop, icona grande sopra e scritta intera sotto, senza tagli, overflow o parole spezzate. Home resta dorata ed evidente, la sezione attiva è evidenziata e il badge Chat resta dentro il pulsante senza essere tagliato. Nessuna migrazione e nessun dato reale modificato.
+
+- **Condividi app (versione 20270102-condividi-app1):** su richiesta di Massimo, aggiunta l’area **Condividi app** per clienti privati, aziende e amministratore, raggiungibile dall’icona nella home cliente, dalle azioni rapide admin e dai menu. Mostra QR generato localmente per il link ufficiale `https://menja-i-mut-pizza-lab.pages.dev/`, link copiabile, testo invito pronto, condivisione con Web Share quando disponibile, pulsanti WhatsApp ed email, download QR PNG e stampa/salvataggio PDF del cartello QR. Nomi ed etichette interi in stile Apple su telefono 320–430 px, tablet e desktop; il QR non contiene dati personali. Nessuna migrazione e nessun dato reale modificato.

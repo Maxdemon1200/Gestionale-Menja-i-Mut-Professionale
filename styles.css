@@ -2018,3 +2018,57 @@ body select{width:100%;height:auto;white-space:normal;text-overflow:clip;padding
   .customer-section-nav .badge{top:3px;right:3px}
 }
 @media(prefers-reduced-motion:reduce){.customer-section-nav button{transition:none}.customer-section-nav button:active{transform:none}}
+
+/* ===== Condividi app (20270102-condividi-app1) ===== */
+.share-app-page{display:grid;gap:16px;min-width:0}
+.share-app-hero{display:grid;grid-template-columns:minmax(0,1fr) 190px;align-items:center;gap:22px;padding:26px;border:1px solid rgba(247,223,159,.28);border-radius:32px;background:radial-gradient(circle at 88% 12%,rgba(125,211,252,.24),transparent 34%),linear-gradient(150deg,rgba(48,37,18,.96),rgba(14,13,11,.98));box-shadow:0 22px 54px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.09);overflow:hidden}
+.share-app-hero-copy{min-width:0}
+.share-app-hero h2{margin:5px 0 9px;font-size:clamp(1.75rem,4vw,2.65rem);line-height:1.08;overflow-wrap:normal;word-break:normal;hyphens:none}
+.share-app-hero p{max-width:680px;margin:0;color:var(--muted2);font-size:1.02rem;line-height:1.5;overflow-wrap:normal;word-break:normal;hyphens:none}
+.share-app-hero>img{width:190px;height:190px;max-width:100%;object-fit:cover;border-radius:29%;box-shadow:0 18px 42px rgba(0,0,0,.45)}
+.share-app-primary-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+.share-app-primary-actions button{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-width:0;white-space:normal;overflow-wrap:normal;word-break:normal}
+.share-app-primary-actions .app-icon{--icon-size:38px;flex:0 0 auto}
+.share-app-grid{display:grid;grid-template-columns:minmax(300px,.82fr) minmax(0,1.18fr);gap:16px;align-items:stretch}
+.share-app-card{min-width:0;padding:24px;border:1px solid rgba(247,223,159,.22);border-radius:30px;background:linear-gradient(155deg,rgba(38,31,19,.96),rgba(17,16,13,.98));box-shadow:0 18px 44px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.07)}
+.share-app-card h3{margin:5px 0 18px;font-size:1.45rem;line-height:1.15;overflow-wrap:normal;word-break:normal;hyphens:none}
+.share-app-qr-card{display:flex;flex-direction:column;align-items:center;text-align:center}
+.share-app-qr-card .eyebrow,.share-app-qr-card h3{align-self:flex-start;text-align:left}
+.share-app-qr-frame{display:grid;place-items:center;width:min(100%,330px);padding:14px;border-radius:26px;background:#fff;box-shadow:0 16px 38px rgba(0,0,0,.34)}
+.share-app-qr-frame .ops-qr{display:block;width:100%;height:auto;border-radius:8px}
+.share-app-qr-card>strong{margin-top:18px;font-size:1.12rem;overflow-wrap:normal;word-break:normal}
+.share-app-qr-card>span:not(.eyebrow){margin-top:3px;color:var(--muted2);line-height:1.35;overflow-wrap:normal;word-break:normal}
+.share-app-card-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%;margin-top:20px}
+.share-app-card-actions button,.share-app-action-grid button,.share-app-action-grid .button-link,.share-app-copy-invite{min-width:0;min-height:52px;white-space:normal;overflow-wrap:normal;word-break:normal;hyphens:none}
+.share-app-field{display:grid;gap:7px;min-width:0;font-weight:900}
+.share-app-field>span{overflow-wrap:normal;word-break:normal}
+.share-app-field input,.share-app-field textarea{width:100%;min-width:0;max-width:100%}
+.share-app-field input{font-size:1rem;font-weight:800;overflow-wrap:anywhere}
+.share-app-invite-field{margin-top:18px}
+.share-app-field textarea{resize:vertical;line-height:1.45;overflow-wrap:normal;word-break:normal;hyphens:none}
+.share-app-action-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:12px}
+.share-app-action-grid .button-link{display:flex;align-items:center;justify-content:center;padding:10px;border:1px solid rgba(247,223,159,.28);border-radius:16px;background:rgba(255,255,255,.055);color:var(--cream);font-weight:900;text-align:center;text-decoration:none}
+.share-app-action-grid .share-whatsapp{background:linear-gradient(145deg,#34d399,#047857);border-color:rgba(167,243,208,.55);color:#fff}
+.share-app-copy-invite{width:100%;margin-top:12px}
+.share-app-link-card .muted{margin:14px 0 0;line-height:1.45;overflow-wrap:normal;word-break:normal}
+@media(max-width:900px){
+  .share-app-grid{grid-template-columns:minmax(0,1fr)}
+  .share-app-action-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:640px){
+  .share-app-hero{grid-template-columns:minmax(0,1fr) 104px;gap:14px;padding:20px;border-radius:28px}
+  .share-app-hero>img{width:104px;height:104px}
+  .share-app-primary-actions{display:grid;grid-template-columns:minmax(0,1fr)}
+  .share-app-primary-actions button{width:100%}
+  .share-app-card{padding:20px 16px;border-radius:27px}
+}
+@media(max-width:430px){
+  .share-app-hero{grid-template-columns:minmax(0,1fr);text-align:left}
+  .share-app-hero>img{width:92px;height:92px;justify-self:start}
+  .share-app-qr-frame{width:min(100%,300px);padding:11px}
+  .share-app-card-actions{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:340px){
+  .share-app-action-grid{grid-template-columns:minmax(0,1fr)}
+  .share-app-hero h2{font-size:1.62rem}
+}
