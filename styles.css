@@ -1769,3 +1769,87 @@ th,td{overflow-wrap:normal!important}
   body *,body *::before,body *::after{word-break:normal!important;hyphens:none!important;text-overflow:clip!important}
   th,td{overflow-wrap:normal!important}
 }
+
+/* ===== Selettore cliente Chat: nome sempre intero (20270102-parole-intere2) =====
+   La tendina nativa tagliava il nome selezionato (es. ALESSANDRO DI…)
+   perché nome e campo si dividevano la riga. Il selettore personalizzato
+   occupa tutta la larghezza disponibile su telefono e desktop; nome
+   selezionato e nomi in elenco vanno a capo e restano visibili per intero. */
+.chat-head{position:relative;gap:12px;overflow:visible}
+.chat-head-name{flex:1 1 auto;min-width:0;white-space:normal;overflow:visible;overflow-wrap:anywhere;line-height:1.25}
+.chat-customer-picker{position:relative;flex:1 1 100%;width:100%;min-width:0;max-width:100%}
+.chat-customer-picker>summary{
+  display:flex;align-items:center;gap:12px;width:100%;min-height:58px;
+  padding:9px 14px;border:1px solid rgba(232,200,119,.34);border-radius:16px;
+  background:linear-gradient(145deg,rgba(232,200,119,.14),rgba(0,0,0,.18));
+  color:var(--cream);cursor:pointer;list-style:none;text-align:left;
+}
+.chat-customer-picker>summary::-webkit-details-marker{display:none}
+.chat-customer-picker>summary:focus-visible,.chat-picker-option:focus-visible{
+  outline:3px solid rgba(232,200,119,.55);outline-offset:2px;
+}
+.chat-picker-current{display:grid;flex:1 1 auto;gap:1px;min-width:0}
+.chat-picker-current small{
+  color:var(--gold2);font-size:.72rem;font-weight:900;letter-spacing:.06em;
+  line-height:1.2;text-transform:uppercase;
+}
+.chat-picker-current strong,.chat-picker-name{
+  white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;
+  word-break:normal;hyphens:none;line-height:1.25;
+}
+.chat-picker-current strong{font-size:clamp(1rem,4.5vw,1.18rem)}
+.chat-picker-chevron{flex:0 0 auto;font-size:1.45rem;line-height:1;transition:transform .18s ease}
+.chat-customer-picker[open] .chat-picker-chevron{transform:rotate(180deg)}
+.chat-picker-list{
+  position:absolute;z-index:60;top:calc(100% + 8px);left:0;right:0;
+  max-height:min(58dvh,440px);overflow-x:clip;overflow-y:auto;overscroll-behavior:contain;
+  padding:6px;border:1px solid rgba(232,200,119,.34);border-radius:18px;
+  background:#111b21;box-shadow:0 24px 60px rgba(0,0,0,.58);
+}
+.chat-picker-option{
+  display:flex;align-items:flex-start;gap:10px;width:100%;min-height:50px;
+  padding:12px;border:0;border-radius:12px;background:transparent;color:var(--cream);
+  text-align:left;box-shadow:none;
+}
+.chat-picker-option:hover,.chat-picker-option.active{background:rgba(232,200,119,.13)}
+.chat-picker-name{flex:1 1 auto;min-width:0;font-weight:800}
+.chat-picker-option .badge,.chat-picker-check{flex:0 0 auto}
+.chat-picker-check{color:#6fe7a4;font-weight:950}
+@media(max-width:860px){
+  .chat-head{padding:12px}
+  .chat-customer-picker>summary{min-height:60px;padding:10px 13px}
+  .chat-picker-list{max-height:min(54dvh,420px)}
+}
+@media(prefers-reduced-motion:reduce){.chat-picker-chevron{transition:none}}
+
+/* Audit campi select/input: contenitori che si restringono senza uscire
+   dalla schermata e tendine native a tutta larghezza nei form. Il valore
+   selezionato di una select nativa non può andare a capo: dove il nome
+   deve restare sempre intero (Chat) si usa il selettore personalizzato. */
+body :where(input,select,textarea){box-sizing:border-box;min-width:0;max-width:100%}
+body select{width:100%;height:auto;white-space:normal;text-overflow:clip;padding-right:38px}
+.toolbar select{flex:1 1 220px;width:auto;min-width:min(220px,100%);max-width:100%}
+.customers-toolbar{grid-template-columns:minmax(240px,1.4fr) repeat(2,minmax(190px,1fr))}
+.customer-history-toolbar{grid-template-columns:minmax(0,1.4fr) repeat(3,minmax(170px,1fr))}
+@media(max-width:1240px){
+  .customers-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .customers-toolbar input{grid-column:1/-1}
+  .customer-history-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .customer-history-toolbar input{grid-column:1/-1}
+}
+@media(max-width:860px){
+  .toolbar input,.toolbar select{width:100%;min-width:0}
+  .customers-toolbar select{font-size:16px}
+}
+@media(max-width:760px){
+  .customer-history-toolbar{grid-template-columns:minmax(0,1fr)}
+  .customer-history-toolbar input{grid-column:auto}
+}
+@media(max-width:520px){
+  .customers-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .customers-toolbar select{font-size:16px;padding-inline:8px}
+}
+@media(max-width:360px){
+  .customers-toolbar{grid-template-columns:minmax(0,1fr)}
+  .customers-toolbar input{grid-column:auto}
+}

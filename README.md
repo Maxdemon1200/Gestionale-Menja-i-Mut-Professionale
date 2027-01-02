@@ -489,7 +489,7 @@ Limiti residui aggiuntivi: costi prodotto (`unit_cost`) ancora leggibili via API
 
 ## Web Push reali — attivazione Supabase
 
-Versione frontend/cache corrente: `20270102-parole-intere1` (la sezione Web Push è stata introdotta in una versione precedente).
+Versione frontend/cache corrente: `20270102-parole-intere2` (la sezione Web Push è stata introdotta in una versione precedente).
 
 Card dashboard telefono ridimensionate: icona sopra il testo, tipografia `clamp()`, parole non spezzate e valori come `0 punti` / `0,00 €` su una riga, griglia a due colonne senza scorrimento laterale.
 
@@ -913,3 +913,4 @@ Massimo ha approvato la paginazione di ordini, chat, notifiche e storico. L'app 
 - Riorganizzati/ridimensionati header, menu inferiore e Altro, card KPI, azioni rapide, avvisi, liste Clienti, chat, tabelle-card, modali, Produzione, Controlli e QR, Fornitori, Menja Club e HACCP/ASL per larghezze telefono 320–430 px, tablet e desktop, senza scorrimento laterale della pagina.
 - Nomi lunghi restano interi e vanno a capo tra parole dentro la propria cella; nella lista Clienti su telefono email e storico hanno una riga intera. Solo email, URL, codici e messaggi con stringhe senza spazi possono andare a capo dentro la stringa, per restare visibili per intero senza uscire dalla schermata.
 - Stessa regola applicata alle stampe generate. Nessuna migrazione e nessun dato reale modificato.
+- **Selettore cliente Chat con nome intero (versione 20270102-parole-intere2):** la verifica live ha mostrato che nella Chat admin la tendina nativa tagliava ancora il nome selezionato (es. “ALESSANDRO DI…”), perché nome e campo si dividevano la stessa riga e il valore selezionato di una `<select>` nativa non va a capo. Sostituita con un selettore personalizzato a tutta larghezza, visibile su telefono e desktop: il nome selezionato e tutti i nomi in elenco vanno a capo e restano visibili per intero, con badge messaggi non letti e segno sul cliente attivo; chiusura con Esc. Audit select/input (47 select, 126 input, 16 textarea nel frontend): campi con `min-width:0/max-width:100%`, tendine native a tutta larghezza nei form, filtri toolbar/Clienti/storico con colonne più larghe o impilate su telefono e carattere 16 px per evitare zoom/troncamenti. Nessuna migrazione e nessun dato reale modificato.
